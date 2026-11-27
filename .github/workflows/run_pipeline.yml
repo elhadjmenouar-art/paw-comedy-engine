@@ -11,7 +11,7 @@ permissions:
 jobs:
   produce-shorts:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -40,8 +40,10 @@ jobs:
         run: python -u video_and_qa.py
 
       - name: Upload Generated Shorts (Dry-Run Preview)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: corporate-paws-shorts
           path: output/
+          if-no-files-found: warn
           retention-days: 7
