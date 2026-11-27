@@ -1,13 +1,12 @@
 name: Corporate Paws Daily Engine
 
 on:
-  workflow_dispatch:  # للتشغيل اليدوي الفوري واختبار الجودة
+  workflow_dispatch:
   schedule:
-    - cron: '0 16 * * *'  # يعمل يومياً الساعة 17:00 بتوقيت الجزائر (قبل ذروة أمريكا)
+    - cron: '0 16 * * *'
 
 permissions:
   contents: read
-  models: read  # ضروري لعمل GitHub Models كعقل احتياطي مجاني تلقائياً
 
 jobs:
   produce-shorts:
@@ -36,9 +35,9 @@ jobs:
       - name: Run Video Production Pipeline
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: python video_and_qa.py
+        run: python -u video_and_qa.py
 
       - name: Upload Generated Shorts (Dry-Run Preview)
         uses: actions/upload-artifact@v4
