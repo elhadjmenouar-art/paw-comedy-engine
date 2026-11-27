@@ -1,17 +1,28 @@
 import asyncio
+import inspect
 import io
 import os
 import random
 import re
 import time
-import urllib.parse
 import requests
 import edge_tts
 from PIL import Image
 from faster_whisper import WhisperModel
+from huggingface_hub import InferenceClient
+from gradio_client import Client
 import config
 
 _WHISPER_MODEL = None
+_HF_ROUTER_EXHAUSTED = False
+_SPACE_CLIENTS = {}
+
+# نماذج مفتوحة المصدر ومجانية بدون قيود موافقة مسبقة (Ungated)
+HF_IMAGE_MODELS = [
+    "black-forest-labs/FLUX.1-schnell",
+    "stabilityai/stable-diffusion-xl-base-1.0",
+    "Qwen/Qwen-Image",
+]
 
 
 def get_whisper():
@@ -22,63 +33,144 @@ def get_whisper():
     return _WHISPER_MODEL
 
 
-def _save_valid_jpeg(raw_bytes: bytes, output_path: str) -> bool:
-    """يتحقق من صحة الصورة ويحولها إلى RGB JPEG قياسي يمنع أي خطأ في FFmpeg."""
-    if not raw_bytes or len(raw_bytes) < 10_000:
-        return False
+def _save_pil_image(img: Image.Image, output_path: str) -> bool:
+    """يتحقق من أبعاد الصورة ويحفظها كملف RGB JPEG قياسي يمنع أي خطأ في FFmpeg."""
     try:
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            if img.width < 256 or img.height < 256:
-                return False
-            img.convert("RGB").save(output_path, format="JPEG", quality=92)
+        if img.width < 256 or img.height < 256:
+            return False
+        img.convert("RGB").save(output_path, format="JPEG", quality=92)
         return os.path.exists(output_path) and os.path.getsize(output_path) > 10_000
     except Exception:
         return False
 
 
+def _save_valid_jpeg(raw_bytes: bytes, output_path: str) -> bool:
+    if not raw_bytes or len(raw_bytes) < 10_000:
+        return False
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            return _save_pil_image(img, output_path)
+    except Exception:
+        return False
+
+
+def _generate_via_hf_router(clean_prompt: str, output_path: str) -> bool:
+    """الطبقة 1: مكتبة huggingface_hub الرسمية مع التوجيه التلقائي للمزوّد النشط."""
+    global _HF_ROUTER_EXHAUSTED
+    if not config.HF_TOKEN or _HF_ROUTER_EXHAUSTED:
+        return False
+
+    client = InferenceClient(provider="auto", api_key=config.HF_TOKEN)
+
+    for model_id in HF_IMAGE_MODELS:
+        try:
+            print(f"[Image] HF Router (auto) -> {model_id}...")
+            try:
+                result = client.text_to_image(
+                    prompt=clean_prompt,
+                    model=model_id,
+                    width=768,
+                    height=1344,
+                )
+            except Exception as dim_err:
+                err_low = str(dim_err).lower()
+                if any(k in err_low for k in ("402", "payment", "credit", "quota")):
+                    raise
+                # إعادة المحاولة بدون تحديد أبعاد إذا رفض المزوّد الأبعاد المخصصة
+                result = client.text_to_image(prompt=clean_prompt, model=model_id)
+
+            if isinstance(result, Image.Image) and _save_pil_image(result, output_path):
+                return True
+            if isinstance(result, (bytes, bytearray)) and _save_valid_jpeg(result, output_path):
+                return True
+
+        except Exception as e:
+            err_msg = str(e)
+            print(f"[Image] HF Router ({model_id}) failed: {err_msg[:180]}")
+            if any(k in err_msg.lower() for k in ("402", "payment", "credit", "depleted")):
+                print("[Image] HF monthly inference credit reached; switching to free daily HF Spaces.")
+                _HF_ROUTER_EXHAUSTED = True
+                return False
+            time.sleep(1)
+
+    return False
+
+
+def _get_space_client(space_id: str, use_token: bool = True):
+    cache_key = (space_id, use_token)
+    if cache_key in _SPACE_CLIENTS:
+        return _SPACE_CLIENTS[cache_key]
+
+    kwargs = {}
+    if use_token and config.HF_TOKEN:
+        params = inspect.signature(Client.__init__).parameters
+        if "token" in params:
+            kwargs["token"] = config.HF_TOKEN
+        elif "hf_token" in params:
+            kwargs["hf_token"] = config.HF_TOKEN
+
+    client = Client(space_id, **kwargs)
+    _SPACE_CLIENTS[cache_key] = client
+    return client
+
+
+def _generate_via_hf_space(clean_prompt: str, output_path: str) -> bool:
+    """الطبقة 2: بديل مجاني يومي عبر ZeroGPU في المساحة الرسمية لـ FLUX.1-schnell."""
+    space_id = "black-forest-labs/FLUX.1-schnell"
+
+    for use_token in (True, False):
+        if use_token and not config.HF_TOKEN:
+            continue
+        try:
+            mode = "token" if use_token else "public"
+            print(f"[Image] HF Space ZeroGPU ({space_id} | {mode})...")
+            client = _get_space_client(space_id, use_token=use_token)
+            seed = random.randint(1, 999999)
+
+            res = client.predict(
+                prompt=clean_prompt,
+                seed=seed,
+                randomize_seed=True,
+                width=768,
+                height=1344,
+                num_inference_steps=4,
+                api_name="/infer",
+            )
+
+            if isinstance(res, (tuple, list)) and res:
+                res = res[0]
+            if isinstance(res, dict):
+                res = res.get("path") or res.get("url")
+
+            if isinstance(res, str):
+                if os.path.exists(res):
+                    with Image.open(res) as img:
+                        if _save_pil_image(img, output_path):
+                            return True
+                elif res.startswith("http"):
+                    resp = requests.get(res, timeout=45)
+                    if resp.status_code == 200 and _save_valid_jpeg(resp.content, output_path):
+                        return True
+        except Exception as e:
+            print(f"[Image] HF Space ({mode}) failed: {str(e)[:180]}")
+            _SPACE_CLIENTS.pop((space_id, use_token), None)
+            time.sleep(2)
+
+    return False
+
+
 def generate_image(prompt: str, output_path: str) -> str:
-    """توليد صورة واقعية عائلية مع فلتر أمان safe=true وبدائل تلقائية."""
+    """توليد صورة واقعية عائلية بدقة 9:16 عبر طبقتين مجانيتين موثوقتين."""
     clean_prompt = (
         f"{prompt}, family friendly, wholesome, photorealistic, 8k, sharp focus, "
-        f"expressive eyes, cinematic lighting, vertical portrait, no text, no watermark"
+        f"expressive eyes, cinematic lighting, vertical 9:16 portrait, no text, no watermark"
     )
-    encoded = urllib.parse.quote(clean_prompt)
 
-    # المحاولة 1: Pollinations (Flux ثم النموذج الافتراضي كبديل عند الضغط)
-    pollinations_models = ["flux", "flux", "", ""]
-    for attempt, model_name in enumerate(pollinations_models, start=1):
-        seed = random.randint(1, 999999)
-        model_param = f"&model={model_name}" if model_name else ""
-        url = (
-            f"https://image.pollinations.ai/prompt/{encoded}"
-            f"?width={config.VIDEO_WIDTH}&height={config.VIDEO_HEIGHT}"
-            f"{model_param}&nologo=true&safe=true&seed={seed}"
-        )
-        try:
-            resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=65)
-            if resp.status_code == 200 and _save_valid_jpeg(resp.content, output_path):
-                return output_path
-            print(f"[Image] Pollinations attempt {attempt} status={resp.status_code}")
-        except Exception as e:
-            print(f"[Image] Pollinations attempt {attempt} failed: {e}")
-        time.sleep(2)
+    if _generate_via_hf_router(clean_prompt, output_path):
+        return output_path
 
-    # المحاولة 2 (البديل الاحتياطي): Hugging Face Router API
-    if config.HF_TOKEN:
-        try:
-            print("[Image] Switching to Hugging Face fallback...")
-            hf_url = "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
-            resp = requests.post(
-                hf_url,
-                headers={"Authorization": f"Bearer {config.HF_TOKEN}"},
-                json={"inputs": clean_prompt},
-                timeout=70,
-            )
-            if resp.status_code == 200 and _save_valid_jpeg(resp.content, output_path):
-                return output_path
-            print(f"[Image] HF fallback status={resp.status_code}: {resp.text[:150]}")
-        except Exception as e:
-            print(f"[Image] HF fallback failed: {e}")
+    if _generate_via_hf_space(clean_prompt, output_path):
+        return output_path
 
     raise RuntimeError(f"Failed to generate valid image for prompt: {prompt[:60]}")
 
@@ -140,7 +232,6 @@ def generate_dynamic_ass(audio_path: str, ass_path: str) -> str:
                         end_t = start_t + 0.12
                     words.append((txt, start_t, end_t))
 
-    # Alignment=2 (أسفل الوسط) مع MarginV=480 يضع النص فوق أزرار Shorts وبعيداً عن وجه الشخصية
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {config.VIDEO_WIDTH}
