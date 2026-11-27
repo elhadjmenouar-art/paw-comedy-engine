@@ -30,7 +30,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           pip install --upgrade pip
-          pip install requests edge-tts faster-whisper pillow yt-dlp
+          pip install requests edge-tts faster-whisper pillow yt-dlp huggingface_hub gradio_client
 
       - name: Run Video Production Pipeline
         env:
