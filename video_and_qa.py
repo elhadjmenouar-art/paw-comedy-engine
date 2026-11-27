@@ -7,6 +7,14 @@ import brain_and_research as brain
 import media_engine as media
 
 
+def run_ffmpeg(cmd: list, step_name: str):
+    """يشغّل FFmpeg ويطبع رسالة الخطأ الدقيقة فقط في حال حدوث خلل."""
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        err_tail = (res.stderr or "")[-600:]
+        raise RuntimeError(f"FFmpeg failed during '{step_name}':\n{err_tail}")
+
+
 def get_audio_duration(audio_path: str) -> float:
     cmd = [
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -17,15 +25,15 @@ def get_audio_duration(audio_path: str) -> float:
 
 
 def build_scene_clip(image_path: str, audio_path: str, out_clip: str, scene_idx: int):
-    """يحرك الصورة بسلاسة (Zoom In/Out متناوب) بدقة 1080x1920 ومطابقة تامة لمدة الصوت."""
-    duration = get_audio_duration(audio_path) + 0.15
-    frames = max(1, int(duration * config.FPS))
+    """يحرك الصورة بحركة خطية ناعمة (Zoom In/Out) دون قفزات، مع تزامن صوتي تام."""
+    duration = get_audio_duration(audio_path) + 0.12
+    frames = max(1, int(duration * config.FPS) + 10)
 
-    # تناوب بين التقريب والتبعيد لمنع الملل
+    # حركة خطية ناعمة 100% مرتبطة برقم الإطار (on) لتفادي أي اهتزاز أو قفزة
     if scene_idx % 2 == 0:
-        zoom_expr = "min(zoom+0.0012,1.22)"
+        zoom_expr = f"1.0+0.16*(on/{frames})"
     else:
-        zoom_expr = "if(lte(zoom,1.0),1.22,max(1.0,zoom-0.0012))"
+        zoom_expr = f"1.16-0.16*(on/{frames})"
 
     vf = (
         f"scale=2160:3840:force_original_aspect_ratio=increase,"
@@ -37,14 +45,16 @@ def build_scene_clip(image_path: str, audio_path: str, out_clip: str, scene_idx:
 
     cmd = [
         "ffmpeg", "-y",
-        "-loop", "1", "-i", image_path,
+        "-i", image_path,
         "-i", audio_path,
         "-vf", vf,
-        "-c:v", "libx264", "-preset", "fast", "-crf", "20",
-        "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
-        "-shortest", out_clip
+        "-af", "apad",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-r", str(config.FPS),
+        "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+        "-t", f"{duration:.3f}",
+        out_clip
     ]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run_ffmpeg(cmd, f"build_scene_{scene_idx}")
 
 
 def qa_verify_video(video_path: str) -> bool:
@@ -64,11 +74,16 @@ def qa_verify_video(video_path: str) -> bool:
 
     duration = float(info["format"]["duration"])
     streams = info.get("streams", [])
-    has_video = any(s.get("codec_type") == "video" and s.get("width") == config.VIDEO_WIDTH and s.get("height") == config.VIDEO_HEIGHT for s in streams)
+    has_video = any(
+        s.get("codec_type") == "video"
+        and s.get("width") == config.VIDEO_WIDTH
+        and s.get("height") == config.VIDEO_HEIGHT
+        for s in streams
+    )
     has_audio = any(s.get("codec_type") == "audio" for s in streams)
 
     if not (has_video and has_audio):
-        print(f"[QA] FAILED: Video/Audio stream mismatch (video={has_video}, audio={has_audio}).")
+        print(f"[QA] FAILED: Stream mismatch (video={has_video}, audio={has_audio}).")
         return False
     if not (config.MIN_DURATION <= duration <= config.MAX_DURATION):
         print(f"[QA] FAILED: Duration {duration:.1f}s outside Shorts safe range.")
@@ -89,9 +104,8 @@ def produce_single_video(index: int):
 
     # 2. توليد الصور والصوت والمقاطع لكل مشهد
     clip_paths = []
-    audio_paths = []
     for i, sc in enumerate(scenes):
-        print(f"[Video {index}] Scene {i+1}/{len(scenes)}...")
+        print(f"[Video {index}] Scene {i + 1}/{len(scenes)}...")
         img_p = os.path.join(work_dir, f"img_{i}.jpg")
         aud_p = os.path.join(work_dir, f"aud_{i}.mp3")
         clip_p = os.path.join(work_dir, f"clip_{i}.mp4")
@@ -99,27 +113,27 @@ def produce_single_video(index: int):
         media.generate_image(sc["image_prompt"], img_p)
         media.generate_audio(sc["narration"], aud_p)
         build_scene_clip(img_p, aud_p, clip_p, i)
-
         clip_paths.append(clip_p)
-        audio_paths.append(aud_p)
 
     # 3. دمج المشاهد بسلاسة
     concat_list = os.path.join(work_dir, "concat.txt")
     with open(concat_list, "w", encoding="utf-8") as f:
         for cp in clip_paths:
-            f.write(f"file '{os.path.abspath(cp)}'\n")
+            safe_cp = os.path.abspath(cp).replace("\\", "/")
+            f.write(f"file '{safe_cp}'\n")
 
     raw_video = os.path.join(work_dir, "raw_merged.mp4")
-    subprocess.run([
+    run_ffmpeg([
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
         "-c", "copy", raw_video
-    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ], f"concat_video_{index}")
 
     # 4. استخراج الصوت الكامل وتوليد الترجمة التفاعلية
     full_audio = os.path.join(work_dir, "full_audio.wav")
-    subprocess.run([
-        "ffmpeg", "-y", "-i", raw_video, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", full_audio
-    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run_ffmpeg([
+        "ffmpeg", "-y", "-i", raw_video, "-vn",
+        "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", full_audio
+    ], f"extract_audio_{index}")
 
     ass_path = os.path.join(work_dir, "captions.ass")
     media.generate_dynamic_ass(full_audio, ass_path)
@@ -127,18 +141,18 @@ def produce_single_video(index: int):
     # 5. حرق الترجمة وإخراج الفيديو النهائي
     final_video = os.path.join(config.OUTPUT_DIR, f"short_{index}.mp4")
     ass_escaped = ass_path.replace("\\", "/").replace(":", "\\:")
-    subprocess.run([
+    run_ffmpeg([
         "ffmpeg", "-y", "-i", raw_video,
         "-vf", f"ass='{ass_escaped}'",
         "-c:v", "libx264", "-preset", "fast", "-crf", "20",
         "-c:a", "copy", final_video
-    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ], f"burn_captions_{index}")
 
     # 6. فحص الجودة الصارم (QA)
     if not qa_verify_video(final_video):
         raise RuntimeError(f"Video #{index} failed QA check and was blocked.")
 
-    # 7. حفظ ملف البيانات (العنوان، الوصف، الهاشتاغات، والتعليق المثبت)
+    # 7. حفظ ملف البيانات (العنوان، الوصف، الهاشتاغات، والتعليق الأول)
     meta_path = os.path.join(config.OUTPUT_DIR, f"short_{index}_seo.json")
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump({
