@@ -1,0 +1,80 @@
+name: Stage 2 - Auto Publish & Promote via Buffer
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 16 * * *' # 16:00 UTC يومياً (11:00 صباحاً بتوقيت شرق أمريكا EST)
+
+permissions:
+  contents: write
+
+concurrency:
+  group: paw-stage2-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-and-clean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fast Early-Exit Check (Save GitHub Minutes)
+        id: early_check
+        env:
+          PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+        run: |
+          shopt -s nullglob
+          if [[ "${PAUSE_PIPELINE,,}" == "true" || "${PAUSE_PIPELINE}" == "1" ]]; then
+            echo "PAUSE_PIPELINE is enabled. Fast Early-Exit."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "${BUFFER_API_KEY}" ]]; then
+            echo "BUFFER_API_KEY is not configured yet. Fast Early-Exit."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mp4s=(Ready_To_Publish/*.mp4)
+          count=${#mp4s[@]}
+          echo "Videos waiting in Ready_To_Publish: $count"
+          if (( count == 0 )); then
+            echo "Queue is empty. Fast Early-Exit."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.11
+        if: steps.early_check.outputs.should_run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Minimal Publisher Dependencies
+        if: steps.early_check.outputs.should_run == 'true'
+        run: pip install requests
+
+      - name: Run Buffer Auto-Publisher & Temp Bridge
+        if: steps.early_check.outputs.should_run == 'true'
+        env:
+          PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+        run: python -u publisher.py
+
+      - name: Commit Queue Cleanup
+        if: steps.early_check.outputs.should_run == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A Ready_To_Publish
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(stage2): remove published Short from queue"
+            git pull --rebase origin HEAD
+            git push
+          else
+            echo "No cleanup changes to commit."
+          fi
