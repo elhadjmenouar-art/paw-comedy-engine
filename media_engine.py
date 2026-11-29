@@ -1,80 +1,48 @@
 import asyncio
 import base64
-import inspect
 import io
+import json
 import os
-import random
 import re
+import subprocess
 import time
 import requests
 import edge_tts
 from PIL import Image, ImageFilter, ImageStat
 from faster_whisper import WhisperModel
 from huggingface_hub import InferenceClient
-from gradio_client import Client
 import config
 
-_WHISPER_MODEL = None
-_HF_ROUTER_EXHAUSTED = False
-_HF_SPACE_EXHAUSTED = False
-_SPACE_CLIENTS = {}
-_HORDE_MODELS_CACHE = None
-_AI_HORDE_FORCE_FREE_RES = False
+try:
+    import cv2
+    import numpy as np
+    _HAS_CV2 = True
+except ImportError:
+    _HAS_CV2 = False
 
-# نماذج Hugging Face المفتوحة
+_WHISPER_MODEL = None
+_CF_FLUX_NO_DIMS = False
+_CF_EXHAUSTED = False
+_HF_ROUTER_EXHAUSTED = False
+_GROQ_VISION_MODEL = None
+_GROQ_VISION_DISABLED = False
+
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_VISION_CANDIDATES = [
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+]
+
 HF_IMAGE_MODELS = [
     "black-forest-labs/FLUX.1-schnell",
     "stabilityai/stable-diffusion-xl-base-1.0",
     "Qwen/Qwen-Image",
 ]
 
-# إعدادات AI Horde المجاني المفتوح المصدر (بدون مفتاح أو تسجيل)
-AI_HORDE_API = "https://aihorde.net/api/v2"
-AI_HORDE_HEADERS = {
-    "apikey": "0000000000",
-    "Client-Agent": "paw-comedy-engine:1.0:github",
-    "Content-Type": "application/json",
-}
-
-HORDE_PREFERRED_KEYWORDS = (
-    "realistic vision",
-    "epicrealism",
-    "absolutereality",
-    "deliberate",
-    "cyberrealistic",
-    "dreamshaper",
-    "icbinp",
-    "majicmix",
-    "photon",
-    "juggernaut",
-    "analog",
-)
-
-HORDE_EXCLUDED_KEYWORDS = (
-    "xl",
-    "sdxl",
-    "flux",
-    "pony",
-    "illustrious",
-    "anime",
-    "hentai",
-    "nsfw",
-    "furry",
-    "inpaint",
-    "controlnet",
-    "pix2pix",
-    "depth",
-    "canny",
-    "upscal",
-    "video",
-    "3d",
-    "cartoon",
-)
-
 NEGATIVE_PROMPT = (
-    "nsfw, nude, naked, sexual, explicit, adult, violence, gore, blood, "
-    "text, watermark, logo, signature, blurry, low quality, deformed, "
-    "extra limbs, mutated, ugly, bad anatomy, cropped head"
+    "nsfw, nude, naked, sexual, explicit, adult, violence, gore, blood, injury, "
+    "text, letters, watermark, logo, caption, speech bubble, blurry, low quality, "
+    "deformed, extra heads, extra limbs, mutated face, bad anatomy, cropped head"
 )
 
 
@@ -86,47 +54,285 @@ def get_whisper():
     return _WHISPER_MODEL
 
 
-def _save_pil_image(img: Image.Image, output_path: str, upscale: bool = False) -> bool:
-    """يتحقق أن الصورة سليمة وليست سوداء أو فارغة ويحفظها كـ RGB JPEG حاد ومناسب للـ Shorts."""
+def compute_image_sharpness(rgb_img: Image.Image) -> float:
+    """يقيس حدة الصورة عبر Laplacian Variance (OpenCV) أو تباين الحواف كبديل."""
+    if _HAS_CV2:
+        arr = np.array(rgb_img)
+        gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+        return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    edges = rgb_img.convert("L").filter(ImageFilter.FIND_EDGES)
+    return float(ImageStat.Stat(edges).var[0])
+
+
+def _validate_and_save_pil(img: Image.Image, output_path: str) -> bool:
+    """يفحص الصورة محلياً (ليست سوداء، ليست فارغة، ليست باهتة) ويجهزها بقياس عمودي حاد."""
     try:
         if img.width < 256 or img.height < 256:
+            print("[Image QA] Rejected: resolution too small.")
             return False
 
         rgb = img.convert("RGB")
-
-        # رفض الصور السوداء أو الفارغة بالكامل (التي قد تنتج عن فلاتر أو أخطاء خادم)
         stat = ImageStat.Stat(rgb)
-        if max(stat.stddev) < 8.0:
-            print("[Image] Rejected blank/solid image frame.")
+        mean_luma = sum(stat.mean) / 3.0
+        max_std = max(stat.stddev)
+
+        if max_std < 10.0 or mean_luma < 18.0 or mean_luma > 246.0:
+            print(f"[Image QA] Rejected blank/dark/blown frame (mean={mean_luma:.1f}, std={max_std:.1f}).")
             return False
 
-        # تحسين دقة وحدّة الصور القادمة بدقة متوسطة قبل إرسالها إلى FFmpeg
-        if upscale and (rgb.width < config.VIDEO_WIDTH or rgb.height < config.VIDEO_HEIGHT):
-            scale = max(config.VIDEO_WIDTH / rgb.width, config.VIDEO_HEIGHT / rgb.height)
-            new_w = max(config.VIDEO_WIDTH, int(round(rgb.width * scale)))
-            new_h = max(config.VIDEO_HEIGHT, int(round(rgb.height * scale)))
-            rgb = rgb.resize((new_w, new_h), Image.Resampling.LANCZOS)
-            rgb = rgb.filter(ImageFilter.UnsharpMask(radius=1.2, percent=110, threshold=3))
+        sharpness = compute_image_sharpness(rgb)
+        if sharpness < config.MIN_IMAGE_LAPLACIAN:
+            print(f"[Image QA] Rejected blurry image (Laplacian={sharpness:.1f} < {config.MIN_IMAGE_LAPLACIAN}).")
+            return False
+
+        # قص مركزي ذكي إلى 9:16 ثم رفع دقة حاد بـ Lanczos لمنع أي تشويه أو مطّ
+        target_ratio = config.VIDEO_WIDTH / config.VIDEO_HEIGHT
+        cur_ratio = rgb.width / rgb.height
+
+        if abs(cur_ratio - target_ratio) > 0.03:
+            if cur_ratio > target_ratio:
+                new_w = int(round(rgb.height * target_ratio))
+                left = max(0, (rgb.width - new_w) // 2)
+                rgb = rgb.crop((left, 0, left + new_w, rgb.height))
+            else:
+                new_h = int(round(rgb.width / target_ratio))
+                top = max(0, (rgb.height - new_h) // 2)
+                rgb = rgb.crop((0, top, rgb.width, top + new_h))
+
+        if rgb.width < config.VIDEO_WIDTH or rgb.height < config.VIDEO_HEIGHT:
+            rgb = rgb.resize((config.VIDEO_WIDTH, config.VIDEO_HEIGHT), Image.Resampling.LANCZOS)
+            rgb = rgb.filter(ImageFilter.UnsharpMask(radius=1.1, percent=105, threshold=3))
 
         rgb.save(output_path, format="JPEG", quality=93)
-        return os.path.exists(output_path) and os.path.getsize(output_path) > 10_000
+        return os.path.exists(output_path) and os.path.getsize(output_path) > 12_000
     except Exception as e:
-        print(f"[Image] Failed to process/save image: {e}")
+        print(f"[Image QA] Local validation failed: {e}")
         return False
 
 
-def _save_valid_jpeg(raw_bytes: bytes, output_path: str, upscale: bool = False) -> bool:
+def _save_bytes_as_valid_jpeg(raw_bytes: bytes, output_path: str) -> bool:
     if not raw_bytes or len(raw_bytes) < 5_000:
         return False
     try:
         with Image.open(io.BytesIO(raw_bytes)) as img:
-            return _save_pil_image(img, output_path, upscale=upscale)
+            return _validate_and_save_pil(img, output_path)
     except Exception:
         return False
 
 
+def _resolve_groq_vision_model() -> str:
+    global _GROQ_VISION_MODEL, _GROQ_VISION_DISABLED
+    if _GROQ_VISION_MODEL:
+        return _GROQ_VISION_MODEL
+    if not config.GROQ_API_KEY:
+        _GROQ_VISION_DISABLED = True
+        return ""
+
+    try:
+        resp = requests.get(
+            f"{GROQ_BASE_URL}/models",
+            headers={"Authorization": f"Bearer {config.GROQ_API_KEY}"},
+            timeout=15,
+        )
+        if resp.status_code == 200:
+            available = [m.get("id", "") for m in resp.json().get("data", [])]
+            for cand in GROQ_VISION_CANDIDATES:
+                if cand in available:
+                    _GROQ_VISION_MODEL = cand
+                    return _GROQ_VISION_MODEL
+            for mid in available:
+                low = mid.lower()
+                if any(k in low for k in ("llama-4", "vision", "-vl-", "scout", "maverick")) and "guard" not in low:
+                    _GROQ_VISION_MODEL = mid
+                    return _GROQ_VISION_MODEL
+    except Exception as e:
+        print(f"[Vision QA] Could not discover Groq Vision model: {e}")
+
+    _GROQ_VISION_MODEL = GROQ_VISION_CANDIDATES[0]
+    return _GROQ_VISION_MODEL
+
+
+def _vision_qa_check(image_path: str) -> bool:
+    """يفحص الصورة مجاناً عبر Groq Vision لرفض التشوهات، النصوص العشوائية، أو أي محتوى غير عائلي."""
+    global _GROQ_VISION_DISABLED
+    if not config.ENABLE_VISION_QA or _GROQ_VISION_DISABLED or not config.GROQ_API_KEY:
+        return True
+
+    model_id = _resolve_groq_vision_model()
+    if not model_id:
+        return True
+
+    try:
+        with Image.open(image_path) as img:
+            thumb = img.convert("RGB")
+            thumb.thumbnail((512, 512))
+            buf = io.BytesIO()
+            thumb.save(buf, format="JPEG", quality=75)
+            b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+
+        payload = {
+            "model": model_id,
+            "temperature": 0.0,
+            "max_tokens": 90,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "Inspect this AI-generated comedy pet image for YouTube Shorts QA. "
+                                "Reply ONLY with JSON: "
+                                '{"safe_family_friendly": true/false, "severe_deformity": true/false, "ugly_garbled_text": true/false, "reason": "short"}. '
+                                "Mark severe_deformity=true ONLY for obvious nightmare errors (extra heads, melted faces, grotesque extra limbs)."
+                            ),
+                        },
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                        },
+                    ],
+                }
+            ],
+        }
+
+        resp = requests.post(
+            f"{GROQ_BASE_URL}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {config.GROQ_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=25,
+        )
+
+        if resp.status_code == 429:
+            print("[Vision QA] Rate limit hit (429); disabling Vision QA for remaining shots in this run.")
+            _GROQ_VISION_DISABLED = True
+            return True
+
+        if resp.status_code in (400, 404):
+            print(f"[Vision QA] Vision model '{model_id}' unavailable ({resp.status_code}); falling back to local QA.")
+            _GROQ_VISION_DISABLED = True
+            return True
+
+        if resp.status_code != 200:
+            return True
+
+        raw = resp.json()["choices"][0]["message"]["content"]
+        s, e = raw.find("{"), raw.rfind("}")
+        if s == -1 or e == -1:
+            return True
+        verdict = json.loads(raw[s:e + 1])
+
+        if not verdict.get("safe_family_friendly", True):
+            print(f"[Vision QA] BLOCKED (Unsafe): {verdict.get('reason', '')}")
+            return False
+        if verdict.get("severe_deformity", False):
+            print(f"[Vision QA] REJECTED (Deformed): {verdict.get('reason', '')}")
+            return False
+        if verdict.get("ugly_garbled_text", False):
+            print(f"[Vision QA] REJECTED (Garbled text): {verdict.get('reason', '')}")
+            return False
+
+        return True
+    except Exception as e:
+        print(f"[Vision QA] Soft skip due to error: {str(e)[:120]}")
+        return True
+
+
+def _decode_cloudflare_image_response(resp: requests.Response) -> bytes:
+    """يستخرج بايتات الصورة سواء أرجعها Cloudflare كـ JSON Base64 أو كصورة ثنائية مباشرة."""
+    ctype = (resp.headers.get("content-type") or "").lower()
+    if "application/json" in ctype:
+        data = resp.json()
+        if not data.get("success", True):
+            raise RuntimeError(f"Cloudflare JSON error: {str(data.get('errors'))[:180]}")
+        result = data.get("result")
+        if isinstance(result, dict) and result.get("image"):
+            return base64.b64decode(result["image"])
+        raise RuntimeError(f"Unexpected Cloudflare JSON payload: {str(data)[:160]}")
+    return resp.content
+
+
+def _generate_via_cloudflare(clean_prompt: str, output_path: str) -> bool:
+    """الطبقة 1 (الأساسية والأسرع): Cloudflare Workers AI برصيد 10,000 وحدة مجانية يومياً."""
+    global _CF_FLUX_NO_DIMS, _CF_EXHAUSTED
+    if _CF_EXHAUSTED or not config.CLOUDFLARE_ACCOUNT_ID or not config.CLOUDFLARE_API_TOKEN:
+        return False
+
+    headers = {
+        "Authorization": f"Bearer {config.CLOUDFLARE_API_TOKEN}",
+        "Content-Type": "application/json",
+    }
+
+    cf_models = [
+        "@cf/black-forest-labs/flux-1-schnell",
+        "@cf/bytedance/stable-diffusion-xl-lightning",
+        "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+    ]
+
+    for model_id in cf_models:
+        url = f"https://api.cloudflare.com/client/v4/accounts/{config.CLOUDFLARE_ACCOUNT_ID}/ai/run/{model_id}"
+
+        if "flux" in model_id:
+            payloads = (
+                [{"prompt": clean_prompt, "steps": 4}]
+                if _CF_FLUX_NO_DIMS
+                else [
+                    {"prompt": clean_prompt, "steps": 4, "width": 768, "height": 1344},
+                    {"prompt": clean_prompt, "steps": 4},
+                ]
+            )
+        elif "lightning" in model_id:
+            payloads = [{
+                "prompt": clean_prompt,
+                "negative_prompt": NEGATIVE_PROMPT,
+                "width": 768,
+                "height": 1344,
+                "num_steps": 8,
+            }]
+        else:
+            payloads = [{
+                "prompt": clean_prompt,
+                "negative_prompt": NEGATIVE_PROMPT,
+                "width": 768,
+                "height": 1344,
+                "num_steps": 18,
+            }]
+
+        for idx, payload in enumerate(payloads):
+            try:
+                print(f"[Image] Cloudflare AI -> {model_id}...")
+                resp = requests.post(url, headers=headers, json=payload, timeout=60)
+
+                if resp.status_code == 429 or "limit" in resp.text.lower() and resp.status_code == 403:
+                    print("[Image] Cloudflare daily free quota reached; switching to fallback.")
+                    _CF_EXHAUSTED = True
+                    return False
+
+                if resp.status_code == 400 and "flux" in model_id and idx == 0 and len(payloads) > 1:
+                    _CF_FLUX_NO_DIMS = True
+                    continue
+
+                if resp.status_code != 200:
+                    print(f"[Image] Cloudflare ({model_id}) HTTP {resp.status_code}: {resp.text[:160]}")
+                    break
+
+                raw_bytes = _decode_cloudflare_image_response(resp)
+                if _save_bytes_as_valid_jpeg(raw_bytes, output_path):
+                    return True
+                break
+            except Exception as e:
+                print(f"[Image] Cloudflare ({model_id}) failed: {str(e)[:160]}")
+                time.sleep(1)
+                break
+
+    return False
+
+
 def _generate_via_hf_router(clean_prompt: str, output_path: str) -> bool:
-    """الطبقة 1: مكتبة huggingface_hub الرسمية (تتوقف تلقائياً إذا نفد الرصيد)."""
+    """الطبقة 2 (الاحتياطية): Hugging Face InferenceClient الرسمي."""
     global _HF_ROUTER_EXHAUSTED
     if not config.HF_TOKEN or _HF_ROUTER_EXHAUSTED:
         return False
@@ -144,21 +350,19 @@ def _generate_via_hf_router(clean_prompt: str, output_path: str) -> bool:
                     height=1344,
                 )
             except Exception as dim_err:
-                err_low = str(dim_err).lower()
-                if any(k in err_low for k in ("402", "payment", "credit", "quota", "depleted")):
+                if any(k in str(dim_err).lower() for k in ("402", "payment", "credit", "quota", "depleted")):
                     raise
                 result = client.text_to_image(prompt=clean_prompt, model=model_id)
 
-            if isinstance(result, Image.Image) and _save_pil_image(result, output_path):
+            if isinstance(result, Image.Image) and _validate_and_save_pil(result, output_path):
                 return True
-            if isinstance(result, (bytes, bytearray)) and _save_valid_jpeg(result, output_path):
+            if isinstance(result, (bytes, bytearray)) and _save_bytes_as_valid_jpeg(result, output_path):
                 return True
-
         except Exception as e:
             err_msg = str(e)
-            print(f"[Image] HF Router ({model_id}) failed: {err_msg[:180]}")
+            print(f"[Image] HF Router ({model_id}) failed: {err_msg[:160]}")
             if any(k in err_msg.lower() for k in ("402", "payment", "credit", "depleted", "quota")):
-                print("[Image] HF Router quota reached; disabling for this run.")
+                print("[Image] HF quota reached; disabling HF Router for this run.")
                 _HF_ROUTER_EXHAUSTED = True
                 return False
             time.sleep(1)
@@ -166,284 +370,47 @@ def _generate_via_hf_router(clean_prompt: str, output_path: str) -> bool:
     return False
 
 
-def _get_space_client(space_id: str):
-    if space_id in _SPACE_CLIENTS:
-        return _SPACE_CLIENTS[space_id]
-
-    kwargs = {}
-    if config.HF_TOKEN:
-        params = inspect.signature(Client.__init__).parameters
-        if "token" in params:
-            kwargs["token"] = config.HF_TOKEN
-        elif "hf_token" in params:
-            kwargs["hf_token"] = config.HF_TOKEN
-
-    client = Client(space_id, **kwargs)
-    _SPACE_CLIENTS[space_id] = client
-    return client
-
-
-def _generate_via_hf_space(clean_prompt: str, output_path: str) -> bool:
-    """الطبقة 2: مساحة FLUX.1-schnell المجانية (تُعطّل تلقائياً فور نفاد حصة ZeroGPU)."""
-    global _HF_SPACE_EXHAUSTED
-    if not config.HF_TOKEN or _HF_SPACE_EXHAUSTED:
-        return False
-
-    space_id = "black-forest-labs/FLUX.1-schnell"
-    try:
-        print(f"[Image] HF Space ZeroGPU ({space_id})...")
-        client = _get_space_client(space_id)
-        seed = random.randint(1, 999999)
-
-        res = client.predict(
-            prompt=clean_prompt,
-            seed=seed,
-            randomize_seed=True,
-            width=768,
-            height=1344,
-            num_inference_steps=4,
-            api_name="/infer",
-        )
-
-        if isinstance(res, (tuple, list)) and res:
-            res = res[0]
-        if isinstance(res, dict):
-            res = res.get("path") or res.get("url")
-
-        if isinstance(res, str):
-            if os.path.exists(res):
-                with Image.open(res) as img:
-                    if _save_pil_image(img, output_path):
-                        return True
-            elif res.startswith("http"):
-                resp = requests.get(res, timeout=45)
-                if resp.status_code == 200 and _save_valid_jpeg(resp.content, output_path):
-                    return True
-    except Exception as e:
-        err_msg = str(e)
-        print(f"[Image] HF Space failed: {err_msg[:180]}")
-        _SPACE_CLIENTS.pop(space_id, None)
-        if any(k in err_msg.lower() for k in ("zerogpu", "quota", "exceeded", "limit")):
-            print("[Image] ZeroGPU daily limit reached; switching directly to AI Horde for remaining scenes.")
-            _HF_SPACE_EXHAUSTED = True
-
-    return False
-
-
-def _get_horde_models() -> list:
-    """يجلب النماذج الواقعية المتصلة حالياً على شبكة AI Horde لتفادي الانتظار الطويل أو الفشل."""
-    global _HORDE_MODELS_CACHE
-    if _HORDE_MODELS_CACHE is not None:
-        return _HORDE_MODELS_CACHE
-
-    preferred = []
-    general = []
-    try:
-        resp = requests.get(
-            f"{AI_HORDE_API}/status/models",
-            params={"type": "image"},
-            headers={"Client-Agent": AI_HORDE_HEADERS["Client-Agent"]},
-            timeout=20,
-        )
-        if resp.status_code == 200:
-            for item in resp.json():
-                name = item.get("name", "")
-                workers = int(item.get("count", 0))
-                if not name or workers <= 0:
-                    continue
-                low = name.lower()
-                if any(bad in low for bad in HORDE_EXCLUDED_KEYWORDS):
-                    continue
-                if any(good in low for good in HORDE_PREFERRED_KEYWORDS):
-                    preferred.append((workers, name))
-                else:
-                    general.append((workers, name))
-    except Exception as e:
-        print(f"[AI Horde] Could not list live models: {e}")
-
-    preferred.sort(key=lambda x: x[0], reverse=True)
-    general.sort(key=lambda x: x[0], reverse=True)
-
-    selected = [name for _, name in preferred[:4]] + [name for _, name in general[:2]]
-    selected.append(None)  # خيار تلقائي يترك للشبكة اختيار أي عامل متاح
-    _HORDE_MODELS_CACHE = selected
-    return _HORDE_MODELS_CACHE
-
-
-def _cancel_horde_job(job_id: str):
-    """يلغي أي طلب معلق على AI Horde حتى لا يؤثر على الطلبات التالية."""
-    try:
-        requests.delete(
-            f"{AI_HORDE_API}/generate/status/{job_id}",
-            headers=AI_HORDE_HEADERS,
-            timeout=10,
-        )
-    except Exception:
-        pass
-
-
-def _generate_via_ai_horde(clean_prompt: str, output_path: str) -> bool:
-    """الطبقة 3: AI Horde المجاني المفتوح المصدر بدون مفاتيح أو قيود يومية."""
-    global _AI_HORDE_FORCE_FREE_RES
-
-    candidate_models = _get_horde_models()
-    full_prompt = f"{clean_prompt} ### {NEGATIVE_PROMPT}"
-
-    for model_name in candidate_models[:4]:
-        res_attempts = [(384, 576)] if _AI_HORDE_FORCE_FREE_RES else [(512, 768), (384, 576)]
-
-        for width, height in res_attempts:
-            label = model_name if model_name else "auto"
-            print(f"[Image] AI Horde ({label} | {width}x{height})...")
-
-            payload = {
-                "prompt": full_prompt,
-                "params": {
-                    "sampler_name": "k_euler_a",
-                    "cfg_scale": 7.0,
-                    "width": width,
-                    "height": height,
-                    "steps": 20,
-                    "n": 1,
-                },
-                "nsfw": False,
-                "censor_nsfw": True,
-                "trusted_workers": False,
-                "slow_workers": True,
-                "r2": True,
-                "shared": False,
-            }
-            if model_name:
-                payload["models"] = [model_name]
-
-            try:
-                submit = requests.post(
-                    f"{AI_HORDE_API}/generate/async",
-                    headers=AI_HORDE_HEADERS,
-                    json=payload,
-                    timeout=30,
-                )
-            except Exception as e:
-                print(f"[AI Horde] Submit error: {e}")
-                time.sleep(3)
-                continue
-
-            if submit.status_code == 429:
-                print("[AI Horde] Rate limited (429); waiting 8s...")
-                time.sleep(8)
-                continue
-
-            if submit.status_code in (400, 403):
-                err_txt = submit.text[:180]
-                print(f"[AI Horde] Rejected {width}x{height} ({submit.status_code}): {err_txt}")
-                if width > 384 or height > 576:
-                    _AI_HORDE_FORCE_FREE_RES = True
-                    continue
-                break
-
-            if submit.status_code not in (200, 202):
-                print(f"[AI Horde] Unexpected status {submit.status_code}: {submit.text[:160]}")
-                time.sleep(2)
-                break
-
-            job_id = submit.json().get("id")
-            if not job_id:
-                break
-
-            # متابعة حالة التوليد حتى الاكتمال مع حماية من التجمّد
-            start_t = time.time()
-            max_wait_sec = 180
-            completed = False
-
-            while time.time() - start_t < max_wait_sec:
-                time.sleep(5)
-                try:
-                    chk = requests.get(
-                        f"{AI_HORDE_API}/generate/check/{job_id}",
-                        headers={"Client-Agent": AI_HORDE_HEADERS["Client-Agent"]},
-                        timeout=20,
-                    )
-                    if chk.status_code != 200:
-                        continue
-                    data = chk.json()
-                except Exception:
-                    continue
-
-                if data.get("faulted") or not data.get("is_possible", True):
-                    print(f"[AI Horde] Job {job_id} impossible/faulted on '{label}'; trying next model.")
-                    _cancel_horde_job(job_id)
-                    break
-
-                if data.get("done"):
-                    completed = True
-                    break
-
-                wait_est = int(data.get("wait_time", 0))
-                if wait_est > 260 and (time.time() - start_t) > 20:
-                    print(f"[AI Horde] Queue too long ({wait_est}s) on '{label}'; switching model.")
-                    _cancel_horde_job(job_id)
-                    break
-
-            if not completed:
-                _cancel_horde_job(job_id)
-                break
-
-            # جلب الصورة النهائية
-            try:
-                st = requests.get(
-                    f"{AI_HORDE_API}/generate/status/{job_id}",
-                    headers={"Client-Agent": AI_HORDE_HEADERS["Client-Agent"]},
-                    timeout=30,
-                )
-                if st.status_code != 200:
-                    break
-
-                gens = st.json().get("generations", [])
-                if not gens:
-                    break
-
-                gen = gens[0]
-                if gen.get("censored"):
-                    print("[AI Horde] Image was flagged/censored; retrying with next model.")
-                    break
-
-                img_field = gen.get("img", "")
-                if not img_field:
-                    break
-
-                if img_field.startswith("http"):
-                    img_resp = requests.get(img_field, timeout=45)
-                    if img_resp.status_code == 200 and _save_valid_jpeg(img_resp.content, output_path, upscale=True):
-                        return True
-                else:
-                    raw_bytes = base64.b64decode(img_field)
-                    if _save_valid_jpeg(raw_bytes, output_path, upscale=True):
-                        return True
-            except Exception as e:
-                print(f"[AI Horde] Failed to download/decode image: {e}")
-
-            break
-
-    return False
-
-
-def generate_image(prompt: str, output_path: str) -> str:
-    """توليد صورة واقعية عائلية بدقة 9:16 عبر 3 طبقات مجانية متدرجة."""
+def generate_image(prompt: str, output_path: str, enable_vision_qa: bool = None) -> str:
+    """يولّد صورة عائلية فائقة الواقعية بدقة 9:16 ويفحصها محلياً وعبر Groq Vision مع إعادة التوليد عند التشوه."""
+    use_vqa = config.ENABLE_VISION_QA if enable_vision_qa is None else enable_vision_qa
     clean_prompt = (
-        f"{prompt}, family friendly, wholesome, photorealistic, 8k, sharp focus, "
-        f"expressive eyes, cinematic lighting, vertical 9:16 portrait, no text, no watermark"
+        f"{prompt}, centered composition, family friendly, wholesome comedy, "
+        f"photorealistic 8k cinema still, crisp focus, expressive eyes, rich cinematic lighting, "
+        f"no text, no words, no watermark, no logos"
     )
 
-    if _generate_via_hf_router(clean_prompt, output_path):
+    for attempt in range(1, 3):
+        generated = (
+            _generate_via_cloudflare(clean_prompt, output_path)
+            or _generate_via_hf_router(clean_prompt, output_path)
+        )
+        if not generated:
+            time.sleep(2)
+            continue
+
+        if not use_vqa or _vision_qa_check(output_path):
+            return output_path
+
+        print(f"[Image] Regenerating shot after Vision QA rejection (attempt {attempt}/2)...")
+        if os.path.exists(output_path):
+            os.remove(output_path)
+
+    # محاولة أخيرة بقبول الفحص المحلي الصارم إذا فشل Vision QA مرتين
+    if _generate_via_cloudflare(clean_prompt, output_path) or _generate_via_hf_router(clean_prompt, output_path):
         return output_path
 
-    if _generate_via_hf_space(clean_prompt, output_path):
-        return output_path
+    raise RuntimeError(
+        "Failed to generate valid image. Verify CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN or HF_TOKEN."
+    )
 
-    if _generate_via_ai_horde(clean_prompt, output_path):
-        return output_path
 
-    raise RuntimeError(f"Failed to generate valid image for prompt: {prompt[:60]}")
+def get_audio_duration(audio_path: str) -> float:
+    cmd = [
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", audio_path,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    return float(res.stdout.strip())
 
 
 def _sanitize_tts_text(text: str) -> str:
@@ -452,27 +419,81 @@ def _sanitize_tts_text(text: str) -> str:
     return cleaned
 
 
-async def _tts_async(text: str, output_path: str):
-    communicate = edge_tts.Communicate(text, config.TTS_VOICE, rate=config.TTS_RATE)
+async def _tts_async(text: str, output_path: str, voice_id: str):
+    communicate = edge_tts.Communicate(text, voice_id, rate=config.TTS_RATE)
     await communicate.save(output_path)
 
 
-def generate_audio(text: str, output_path: str) -> str:
-    """توليد الصوت الأمريكي عبر Edge-TTS مع إعادة المحاولة التلقائية."""
+def _trim_silence(raw_mp3: str, trimmed_wav: str) -> str:
+    """يحذف الصمت الزائد من بداية ونهاية الجملة لتسريع الإيقاع الأمريكي دون قصّ الحرف الأخير."""
+    cmd = [
+        "ffmpeg", "-y", "-i", raw_mp3,
+        "-af", (
+            "silenceremove=start_periods=1:start_duration=0.05:start_threshold=-45dB,"
+            "areverse,"
+            "silenceremove=start_periods=1:start_duration=0.05:start_threshold=-45dB,"
+            "areverse,"
+            "apad=pad_dur=0.14"
+        ),
+        "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+        trimmed_wav,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode == 0 and os.path.exists(trimmed_wav) and os.path.getsize(trimmed_wav) > 4000:
+        try:
+            if get_audio_duration(trimmed_wav) >= 0.45:
+                return trimmed_wav
+        except Exception:
+            pass
+
+    # بديل آمن يحوّل الملف كما هو إلى WAV قياسي إذا تعثر حذف الصمت
+    fallback = [
+        "ffmpeg", "-y", "-i", raw_mp3,
+        "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+        trimmed_wav,
+    ]
+    subprocess.run(fallback, capture_output=True, text=True, check=True)
+    return trimmed_wav
+
+
+def generate_audio_beat(text: str, output_wav_path: str, voice_id: str = "en-US-AndrewNeural") -> tuple:
+    """يولّد جملة صوتية أمريكية طبيعية ويحذف الصمت الزائد ويرجع المسار والمدة الدقيقة."""
     clean_text = _sanitize_tts_text(text)
     if not clean_text:
-        raise ValueError("Empty narration text for TTS.")
+        raise ValueError("Empty narration beat text.")
 
+    raw_mp3 = output_wav_path + ".raw.mp3"
     for attempt in range(1, 4):
         try:
-            asyncio.run(_tts_async(clean_text, output_path))
-            if os.path.exists(output_path) and os.path.getsize(output_path) > 1000:
-                return output_path
+            asyncio.run(_tts_async(clean_text, raw_mp3, voice_id))
+            if os.path.exists(raw_mp3) and os.path.getsize(raw_mp3) > 1000:
+                final_wav = _trim_silence(raw_mp3, output_wav_path)
+                if os.path.exists(raw_mp3):
+                    os.remove(raw_mp3)
+                return final_wav, get_audio_duration(final_wav)
         except Exception as e:
-            print(f"[Audio] Edge-TTS attempt {attempt} failed: {e}")
+            print(f"[Audio] Edge-TTS attempt {attempt}/3 failed: {e}")
         time.sleep(2)
 
-    raise RuntimeError("TTS audio generation failed after 3 attempts.")
+    raise RuntimeError("Edge-TTS failed after 3 attempts.")
+
+
+def transcribe_words(audio_path: str) -> list:
+    """يستخرج الكلمات وتوقيتها الدقيق عبر Faster-Whisper لاستخدامها في الترجمة والسكانار."""
+    model = get_whisper()
+    segments, _ = model.transcribe(audio_path, word_timestamps=True)
+    words = []
+    for seg in segments:
+        if seg.words:
+            for w in seg.words:
+                txt = w.word.strip()
+                if txt:
+                    start_t = float(w.start)
+                    end_t = float(w.end)
+                    if end_t <= start_t:
+                        end_t = start_t + 0.12
+                    words.append((txt, start_t, end_t))
+    return words
 
 
 def _fmt_ass_time(seconds: float) -> str:
@@ -486,22 +507,10 @@ def _fmt_ass_time(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
-def generate_dynamic_ass(audio_path: str, ass_path: str) -> str:
-    """توليد ترجمة ASS متزامنة كلمة بكلمة في المنطقة الآمنة فوق أزرار Shorts."""
-    model = get_whisper()
-    segments, _ = model.transcribe(audio_path, word_timestamps=True)
-
-    words = []
-    for seg in segments:
-        if seg.words:
-            for w in seg.words:
-                txt = w.word.strip()
-                if txt:
-                    start_t = float(w.start)
-                    end_t = float(w.end)
-                    if end_t <= start_t:
-                        end_t = start_t + 0.12
-                    words.append((txt, start_t, end_t))
+def generate_dynamic_ass(audio_path: str, ass_path: str, words: list = None) -> tuple:
+    """توليد ترجمة ASS متزامنة كلمة بكلمة في المنطقة الآمنة فوق أزرار YouTube Shorts."""
+    if words is None:
+        words = transcribe_words(audio_path)
 
     header = f"""[Script Info]
 ScriptType: v4.00+
@@ -537,4 +546,4 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     with open(ass_path, "w", encoding="utf-8") as f:
         f.writelines(lines)
-    return ass_path
+    return ass_path, words
