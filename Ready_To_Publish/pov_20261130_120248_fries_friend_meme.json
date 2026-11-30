@@ -1,0 +1,30 @@
+{
+  "filename": "pov_20261130_120248_fries_friend_meme.mp4",
+  "created_at": "2026-11-30 12:02 UTC",
+  "title": "CAT MEMES: Friend Eats My Fries & Lies About Hunger",
+  "pov_banner": "POV: Friend Claims No Fries, Steals Half",
+  "description": "When your buddy pretends not to be hungry but devours your fries 😂 #shorts #catmemes #relatable #funny",
+  "pinned_comment": "Ever had a friend 'not hungry' and then eat your snack? Drop your stories!",
+  "scenario_id": "friend_borrowing_food",
+  "emotions_used": [
+    "angry",
+    "eating",
+    "happy",
+    "laughing",
+    "shocked",
+    "side_eye",
+    "talking"
+  ],
+  "topic_fingerprint": "fries_friend_meme",
+  "brain_qa_score": 9,
+  "qa_report": {
+    "duration_sec": 18.0,
+    "mean_volume_db": -21.2,
+    "black_ratio": 0.0,
+    "avg_laplacian": 1282.3,
+    "avg_motion": 9.76,
+    "max_green_residue": 0.0,
+    "beats_count": 6,
+    "vision_final": "skipped_no_vision_model"
+  }
+}

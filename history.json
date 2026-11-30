@@ -16,5 +16,13 @@
     "character_id": "luna_tabby_cat",
     "species_tag": "cat",
     "topic_fingerprint": "vet_ride_betrayal"
+  },
+  {
+    "date": "2026-11-30",
+    "filename": "pov_20261130_120248_fries_friend_meme.mp4",
+    "title": "CAT MEMES: Friend Eats My Fries & Lies About Hunger",
+    "scenario_id": "friend_borrowing_food",
+    "pov_banner": "POV: Friend Claims No Fries, Steals Half",
+    "topic_fingerprint": "fries_friend_meme"
   }
 ]
