@@ -42,6 +42,51 @@ jobs:
           fi
           echo "should_run=true" >> "$GITHUB_OUTPUT"
 
+      - name: Start Open-Source PO Token Server (bgutil-ytdlp-pot-provider)
+        if: steps.early_check.outputs.should_run == 'true'
+        continue-on-error: true
+        run: |
+          docker run --name bgutil-provider -d -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider:latest
+          for i in {1..12}; do
+            if curl -fsS http://127.0.0.1:4416/ping >/dev/null 2>&1; then
+              echo "POT_SERVER_URL=http://127.0.0.1:4416" >> "$GITHUB_ENV"
+              echo "PO Token server is running at http://127.0.0.1:4416"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "PO Token server did not respond in time; continuing with fallbacks."
+
+      - name: Enable Cloudflare WARP SOCKS5 Proxy (Anti-Block Layer)
+        if: steps.early_check.outputs.should_run == 'true'
+        continue-on-error: true
+        run: |
+          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          CODENAME=$(lsb_release -cs)
+          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ ${CODENAME} main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+          sudo apt-get update
+          sudo apt-get install -y cloudflare-warp
+          sudo systemctl start warp-svc || true
+          sleep 3
+          warp-cli --accept-tos registration new || true
+          warp-cli --accept-tos mode proxy
+          warp-cli --accept-tos proxy port 40000
+          warp-cli --accept-tos connect
+          sleep 4
+          if curl -fsS --max-time 10 -x socks5h://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace | grep -q "warp=on"; then
+            echo "YT_PROXY=socks5://127.0.0.1:40000" >> "$GITHUB_ENV"
+            echo "Cloudflare WARP SOCKS5 Proxy active on 127.0.0.1:40000"
+          else
+            echo "WARP proxy check did not confirm warp=on; continuing with PO Token layer."
+          fi
+
+      - name: Install Deno JS Runtime (For yt-dlp YouTube Challenges)
+        if: steps.early_check.outputs.should_run == 'true'
+        continue-on-error: true
+        run: |
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+
       - name: Set up Python 3.11
         if: steps.early_check.outputs.should_run == 'true'
         uses: actions/setup-python@v5
@@ -54,31 +99,28 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
 
-      - name: Install Ultra-Lean Python Dependencies
+      - name: Install Python Dependencies & yt-dlp PO Token Plugin
         if: steps.early_check.outputs.should_run == 'true'
         run: |
           pip install --upgrade pip
-          pip install requests yt-dlp opencv-python-headless numpy pillow
+          pip install -U "yt-dlp[default]" bgutil-ytdlp-pot-provider requests faster-whisper opencv-python-headless numpy pillow
 
-      - name: Run POV Cat Memes Production & 6-Layer QA Scanner
+      - name: Run Auto-Clipping Comedy Production & 6-Layer QA Scanner
         if: steps.early_check.outputs.should_run == 'true'
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
         run: python -u video_and_qa.py
 
-      - name: Commit QA-Approved Video, Cached Memes & History
+      - name: Commit QA-Approved Video & History to Queue
         if: steps.early_check.outputs.should_run == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           [ -d Ready_To_Publish ] && git add Ready_To_Publish
-          [ -d assets/cat_memes ] && git add assets/cat_memes
           [ -f history.json ] && git add history.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(stage1): add QA-approved POV Cat Memes Short"
+            git commit -m "chore(stage1): add QA-approved real comedy Short to queue"
             git pull --rebase origin HEAD
             git push
           else
