@@ -54,13 +54,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
 
-      - name: Install Lean Python Dependencies
+      - name: Install Ultra-Lean Python Dependencies
         if: steps.early_check.outputs.should_run == 'true'
         run: |
           pip install --upgrade pip
-          pip install requests edge-tts faster-whisper pillow yt-dlp opencv-python-headless numpy
+          pip install requests yt-dlp opencv-python-headless numpy pillow
 
-      - name: Run Real-Video Production & Dual Smart QA Scanner
+      - name: Run POV Cat Memes Production & 6-Layer QA Scanner
         if: steps.early_check.outputs.should_run == 'true'
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
@@ -69,15 +69,16 @@ jobs:
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
         run: python -u video_and_qa.py
 
-      - name: Commit QA-Approved Video & History to Queue
+      - name: Commit QA-Approved Video, Cached Memes & History
         if: steps.early_check.outputs.should_run == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           [ -d Ready_To_Publish ] && git add Ready_To_Publish
+          [ -d assets/cat_memes ] && git add assets/cat_memes
           [ -f history.json ] && git add history.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(stage1): add QA-approved real-video Short to queue"
+            git commit -m "chore(stage1): add QA-approved POV Cat Memes Short"
             git pull --rebase origin HEAD
             git push
           else
