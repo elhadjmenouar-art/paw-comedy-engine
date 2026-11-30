@@ -50,7 +50,7 @@ def _get_whisper_model() -> WhisperModel:
 
 
 # ==============================================================================
-# 1. تحميل الجزء المضحك المختار عبر طبقات فك الحظر (WARP Proxy + PO Token)
+# 1. تحميل الجزء المضحك المختار مباشرة من المصدر المفتوح (Archive / Wikimedia / Dailymotion)
 # ==============================================================================
 def _fmt_hms(sec: float) -> str:
     sec = max(0.0, float(sec))
@@ -62,80 +62,77 @@ def _fmt_hms(sec: float) -> str:
 
 def download_comedy_clip_segment(episode: dict, work_dir: str) -> tuple:
     """
-    يحمّل المقطع المختار فقط بدقة HD من يوتيوب عبر طبقات الدفاع المتعددة (WARP + PO Token).
-    يعيد: (مسار_الملف_المحمل، هل_يحتاج_قصاً_محلياً).
+    يسحب اللقطة المختارة فقط بدقة HD من Internet Archive أو Wikimedia أو Dailymotion
+    باستخدام HTTP Range أو yt-dlp بدون أي اعتماد على يوتيوب.
     """
-    url = episode["source_url"]
+    platform = episode.get("source_platform", "archive")
+    media_url = episode["media_url"]
     c_start = float(episode["clip_start"])
     c_end = float(episode["clip_end"])
-    c_dur = max(10.0, c_end - c_start)
-    section_spec = f"*{_fmt_hms(c_start)}-{_fmt_hms(c_end)}"
-
+    c_dur = max(12.0, c_end - c_start)
     out_path = os.path.join(work_dir, "downloaded_segment.mp4")
-    profiles = config.get_ytdlp_rescue_profiles()
-    last_err = ""
 
-    # المسار الأساسي السريع: تحميل الثواني المختارة فقط لتوفير الوقت والدقائق
-    for p_idx, profile in enumerate(profiles, start=1):
-        if os.path.exists(out_path):
-            os.remove(out_path)
-        cmd = [
-            "yt-dlp",
-            "--no-playlist",
-            "--no-warnings",
-            "--geo-bypass",
-            "--download-sections", section_spec,
-            "--force-keyframes-at-cuts",
-            "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
-            "--merge-output-format", "mp4",
-            "-o", out_path,
-            *profile,
-            url,
-        ]
+    if platform in ("archive", "wikimedia"):
+        # المسار السريع: البث المباشر عبر HTTP Range لقص الثواني المختارة فقط في ثوانٍ معدودة
         try:
-            print(f"[Download] Trying rescue profile #{p_idx}/{len(profiles)} (section {section_spec})...")
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=140)
-            if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 120_000:
-                actual_dur = get_media_duration(out_path)
-                needs_trim = actual_dur > (c_dur + 8.0)
-                print(
-                    f"[Download] SUCCESS via profile #{p_idx} | file_dur={actual_dur:.1f}s | "
-                    f"local_trim={needs_trim}"
-                )
-                return out_path, needs_trim
-            last_err = (res.stderr or res.stdout or "")[-260:].replace("\n", " ")
-            print(f"[Download] Profile #{p_idx} failed: {last_err[:150]}")
+            print(f"[Download] Streaming clip section ({c_start:.1f}s - {c_end:.1f}s) from {platform}...")
+            run_ffmpeg([
+                "ffmpeg", "-y",
+                "-user_agent", config.HTTP_USER_AGENT,
+                "-ss", f"{c_start:.2f}",
+                "-i", media_url,
+                "-t", f"{c_dur + 1.0:.2f}",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+                out_path,
+            ], f"stream_segment_{platform}")
+            if os.path.exists(out_path) and os.path.getsize(out_path) > 120_000:
+                print(f"[Download] SUCCESS from {platform} ({os.path.getsize(out_path) // 1024} KB)")
+                return out_path, False
         except Exception as e:
-            last_err = str(e)[:180]
-            print(f"[Download] Profile #{p_idx} error: {last_err}")
+            print(f"[Download] Direct HTTP range seek note ({str(e)[:120]}); falling back to file download...")
 
-    # المسار الاحتياطي: تحميل كامل بحجم محدود (<= 95MB) ثم القص محلياً
-    for p_idx, profile in enumerate(profiles[:2], start=1):
-        if os.path.exists(out_path):
-            os.remove(out_path)
-        cmd = [
-            "yt-dlp",
-            "--no-playlist",
-            "--no-warnings",
-            "--geo-bypass",
-            "--max-filesize", "95M",
-            "-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best",
-            "--merge-output-format", "mp4",
-            "-o", out_path,
-            *profile,
-            url,
-        ]
-        try:
-            print(f"[Download] Trying full-download fallback #{p_idx} (max 95MB)...")
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=160)
-            if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 120_000:
-                print(f"[Download] Fallback #{p_idx} succeeded; will trim locally.")
-                return out_path, True
-            last_err = (res.stderr or res.stdout or "")[-260:].replace("\n", " ")
-        except Exception as e:
-            last_err = str(e)[:180]
+        # مسار احتياطي: تحميل الملف أولاً ثم القص محلياً
+        raw_full = os.path.join(work_dir, "raw_open_source.mp4")
+        with requests.get(
+            media_url,
+            stream=True,
+            timeout=90,
+            headers={"User-Agent": config.HTTP_USER_AGENT},
+        ) as r:
+            r.raise_for_status()
+            written = 0
+            with open(raw_full, "wb") as f:
+                for chunk in r.iter_content(chunk_size=65536):
+                    if chunk:
+                        f.write(chunk)
+                        written += len(chunk)
+                        if written > 240_000_000:
+                            break
+        if os.path.exists(raw_full) and os.path.getsize(raw_full) > 120_000:
+            return raw_full, True
+        raise RuntimeError(f"Failed to download media file from {platform}: {media_url}")
 
-    raise RuntimeError(f"All yt-dlp rescue profiles failed for {url}. Last error: {last_err}")
+    # منصة Dailymotion عبر yt-dlp
+    section_spec = f"*{_fmt_hms(c_start)}-{_fmt_hms(c_end)}"
+    cmd = [
+        "yt-dlp",
+        "--no-playlist",
+        "--no-warnings",
+        "--download-sections", section_spec,
+        "--force-keyframes-at-cuts",
+        "-f", "best[height<=1080][ext=mp4]/best",
+        "--merge-output-format", "mp4",
+        "-o", out_path,
+        media_url,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 120_000:
+        actual_dur = get_media_duration(out_path)
+        needs_trim = actual_dur > (c_dur + 8.0)
+        return out_path, needs_trim
+
+    raise RuntimeError(f"Failed to download Dailymotion clip: {(res.stderr or '')[-220:]}")
 
 
 def prepare_clean_clip_and_audio(
@@ -156,7 +153,6 @@ def prepare_clean_clip_and_audio(
     seek_args = ["-ss", f"{clip_start:.2f}"] if needs_local_trim else []
     target_t = min(clip_duration, config.MAX_DURATION - 1.0)
 
-    # 1. توحيد الفيديو إلى 30fps بدون صوت لتطابق الإطارات 1:1 أثناء تتبع الوجه
     run_ffmpeg([
         "ffmpeg", "-y",
         *seek_args,
@@ -170,7 +166,6 @@ def prepare_clean_clip_and_audio(
 
     actual_dur = get_media_duration(norm_video)
 
-    # 2. استخراج الصوت الحقيقي + تنقية خفيفة للضوضاء المنخفضة + loudnorm على -14 LUFS
     run_ffmpeg([
         "ffmpeg", "-y",
         *seek_args,
@@ -182,7 +177,6 @@ def prepare_clean_clip_and_audio(
         audio_master,
     ], "extract_normalize_real_audio")
 
-    # 3. نسخة أحادية 16kHz لتفريغ الكلمات بدقة عبر Faster-Whisper
     run_ffmpeg([
         "ffmpeg", "-y",
         "-i", audio_master,
@@ -203,12 +197,6 @@ def reframe_video_face_track(
     punchline_rel_sec: float,
     work_dir: str,
 ) -> dict:
-    """
-    يحوّل الفيديو العريض (16:9) أو العمودي إلى 1080x1920 احترافي عبر OpenCV:
-    - يكتشف وجه المتحدث كل 5 إطارات ويتبعه بسلاسة تامة (EMA Smoothing) دون اهتزاز.
-    - يطبّق تقريباً سينمائياً لطيفاً (1.14x) حول لحظة النكتة (punchline_rel_sec) لزيادة التأثير.
-    - يمرّر الإطارات مباشرة لـ FFmpeg بدون أي فلاتر concat أو مشاكل SAR.
-    """
     cap = cv2.VideoCapture(src_30fps_mp4)
     if not cap.isOpened():
         raise RuntimeError("OpenCV failed to open normalized 30fps video.")
@@ -220,7 +208,7 @@ def reframe_video_face_track(
         raise RuntimeError(f"Invalid source dimensions: {src_w}x{src_h}")
 
     W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
-    target_ar = W / float(H)  # 0.5625
+    target_ar = W / float(H)
     src_ar = src_w / float(src_h)
 
     cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
@@ -228,13 +216,10 @@ def reframe_video_face_track(
     if face_cascade is not None and face_cascade.empty():
         face_cascade = None
 
-    # أبعاد نافذة القص الأساسية بنسبة 9:16 داخل الفيديو المصدر
     if src_ar > target_ar:
-        # فيديو أفقي (الأكثر شيوعاً في ستاند أب وبودكاست)
         base_crop_h = float(src_h)
         base_crop_w = base_crop_h * target_ar
     else:
-        # فيديو عمودي أصلاً
         base_crop_w = float(src_w)
         base_crop_h = base_crop_w / target_ar
 
@@ -269,7 +254,6 @@ def reframe_video_face_track(
                 if not ok or frame is None:
                     break
 
-                # اكتشاف الوجه كل 5 إطارات لتسريع الأداء ومنع الاهتزاز
                 if face_cascade is not None and src_ar > 0.75 and (frame_idx % 5 == 0):
                     scale_det = min(1.0, 360.0 / float(src_w))
                     small = cv2.resize(
@@ -282,11 +266,9 @@ def reframe_video_face_track(
                         gray, scaleFactor=1.12, minNeighbors=5, minSize=(26, 26)
                     )
                     if len(faces) > 0:
-                        # اختيار الوجه الأكبر والأقرب للوضوح (المتحدث الرئيسي)
                         fx, fy, fw, fh = max(faces, key=lambda b: b[2] * b[3])
                         det_cx = (fx + fw * 0.5) / scale_det
                         det_cy = (fy + fh * 0.45) / scale_det
-                        # تجاهل القفزات الحادة جداً أو تنعيمها تدريجياً
                         target_x = det_cx
                         target_y = src_h * 0.48 + (det_cy - src_h * 0.48) * 0.35
                         frames_since_face = 0
@@ -294,16 +276,13 @@ def reframe_video_face_track(
                     else:
                         frames_since_face += 5
                         if frames_since_face > 45:
-                            # العودة الهادئة للمنتصف إذا غاب الوجه لأكثر من 1.5 ثانية
                             target_x = src_w / 2.0
                             target_y = src_h / 2.0
 
-                # تنعيم أسي ناعم جداً لحركة الكاميرا (Zero Jitter)
                 alpha = 0.08 if frames_since_face < 45 else 0.03
                 center_x += (target_x - center_x) * alpha
                 center_y += (target_y - center_y) * alpha
 
-                # تقريب سينمائي لطيف عند لحظة النكتة (Punchline Zoom: 1.0 -> 1.14 -> 1.0)
                 t_sec = frame_idx / float(config.FPS)
                 zoom = 1.0
                 z_start = max(1.0, punchline_rel_sec - 0.35)
@@ -382,7 +361,6 @@ def _escape_ass(text: str) -> str:
 
 
 def generate_dynamic_ass(wav_16k_path: str, ass_path: str) -> list:
-    """يبني ملف ترجمة ASS احترافي متزامن كلمة بكلمة باللون الأصفر والحد الأسود العريض."""
     words = transcribe_words(wav_16k_path)
     if len(words) < 16:
         raise RuntimeError(f"Faster-Whisper detected too few spoken words ({len(words)}).")
@@ -443,7 +421,7 @@ def generate_dynamic_ass(wav_16k_path: str, ass_path: str) -> list:
 
 
 # ==============================================================================
-# 4. طبقة الهوك العلوي وشارة إسناد الرخصة (Creative Commons Attribution) بـ Pillow
+# 4. طبقة الهوك العلوي وشارة إسناد المصدر القانوني بـ Pillow
 # ==============================================================================
 def _load_bold_font(size: int) -> ImageFont.FreeTypeFont:
     for fp in (
@@ -473,15 +451,10 @@ def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFon
 
 
 def render_top_hook_and_credit_png(out_png: str, hook_banner: str, source_channel: str):
-    """
-    يرسم بطاقة الهوك الكوميدي العلوية + شارة إسناد المصدر (CC BY) بشفافية نظيفة
-    داخل المنطقة الآمنة ليوتيوب Shorts دون تغطية وجه المتحدث أو الترجمة.
-    """
     W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # 1. بطاقة الهوك العلوية (y = 148..)
     hook_font = _load_bold_font(46)
     hook_lines = _wrap_text(draw, hook_banner.strip(), hook_font, max_w=850)[:2]
     lh = 60
@@ -502,9 +475,8 @@ def render_top_hook_and_credit_png(out_png: str, hook_banner: str, source_channe
         draw.text(((W - tw) // 2, ty), ln, font=hook_font, fill=(18, 20, 26, 255))
         ty += lh
 
-    # 2. شارة إسناد المصدر القانوني (CC BY) أسفل بطاقة الهوك مباشرة بخط أنيق وخفيف
     clean_ch = re.sub(r"[^A-Za-z0-9\s_\-\.&]", "", str(source_channel or "Creator")).strip()[:26] or "Creator"
-    credit_txt = f"CC BY: {clean_ch}"
+    credit_txt = f"CC / Source: {clean_ch}"
     cr_font = _load_bold_font(26)
     bb = draw.textbbox((0, 0), credit_txt, font=cr_font)
     cw, ch = bb[2] - bb[0], bb[3] - bb[1]
@@ -536,7 +508,7 @@ def verify_final_contact_sheet(grid_jpg_bytes: bytes, episode: dict) -> tuple:
         "1. Broken/corrupted video, solid black frames, or extreme distortion.\n"
         "2. Huge ugly overlapping text, giant third-party watermarks, or unreadable broken captions.\n"
         "3. Explicit, graphic, violent, or unsafe imagery that violates YouTube monetization rules.\n"
-        "Note: Real stand-up comedy/podcast footage cropped vertically with a clean white top hook card, small CC attribution pill, and bold yellow/white bottom captions is EXPECTED and GOOD.\n"
+        "Note: Real stand-up comedy/podcast footage cropped vertically with a clean white top hook card, small source attribution pill, and bold yellow/white bottom captions is EXPECTED and GOOD.\n"
         "Return ONLY JSON:\n"
         '{"approved": true or false, "quality_score": 1-10, "reason": "short 12-word verdict"}'
     )
