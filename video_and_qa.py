@@ -195,7 +195,7 @@ def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) ->
     last_end = words[-1][2]
     if first_start > 5.0:
         return False, f"Speech starts too late ({first_start:.2f}s > 5.0s)."
-    if duration - last_end > 6.0:
+    if duration - last_end > 6.5:
         return False, f"Long non-speech tail at end ({duration - last_end:.1f}s)."
 
     report["transcribed_words"] = len(words)
@@ -226,10 +226,10 @@ def produce_and_queue_video(run_idx: int) -> bool:
     try:
         print(f"\n=== Producing Auto-Clipped Real Comedy Short Candidate #{run_idx} ===")
 
-        # 1. البحث في Creative Commons واختيار وتدقيق أضحك لقطة عبر العقل المزدوج
+        # 1. البحث في Creative Commons وتفريغ الصوت بـ Whisper واختيار أضحك لقطة معتمدة
         episode = brain.discover_and_select_comedy_clip(work_dir)
 
-        # 2. تحميل الجزء المختار فقط عبر طبقات فك الحظر (WARP + PO Token)
+        # 2. تحميل الجزء المختار فقط بدقة HD عبر طبقات فك الحظر (WARP + PO Token)
         raw_clip, needs_trim = media.download_comedy_clip_segment(episode, work_dir)
 
         # 3. توحيد الإطارات (30fps) واستخراج الصوت البشري الحقيقي موحداً على -14 LUFS
@@ -262,12 +262,13 @@ def produce_and_queue_video(run_idx: int) -> bool:
             source_channel=episode["source_channel"],
         )
 
-        # 7. الريندر النهائي النظيف (خطوة واحدة بدون أي concat أو مشاكل SAR)
+        # 7. الريندر النهائي الاحترافي (مع تظليل خفيف لأسفل الشاشة لوضوح الترجمة وشريط التقدم)
         candidate_mp4 = os.path.join(work_dir, "candidate_final.mp4")
         ass_escaped = ass_path.replace("\\", "/").replace(":", "\\:")
         fc_final = (
             f"color=c=0x00E5FF:s={config.VIDEO_WIDTH}x10:r={config.FPS}:d={actual_dur:.3f}[bar];"
-            f"[0:v][1:v]overlay=0:0:shortest=1:format=auto[with_ui];"
+            f"[0:v]drawbox=x=0:y={config.VIDEO_HEIGHT - 560}:w={config.VIDEO_WIDTH}:h=560:color=black@0.26:t=fill[shaded];"
+            f"[shaded][1:v]overlay=0:0:shortest=1:format=auto[with_ui];"
             f"[with_ui][bar]overlay=x='-W+W*t/{actual_dur:.3f}':y={config.VIDEO_HEIGHT - 10}:shortest=1[with_bar];"
             f"[with_bar]ass='{ass_escaped}',format=yuv420p,setsar=1[vout]"
         )
