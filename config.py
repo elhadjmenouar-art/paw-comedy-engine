@@ -15,12 +15,12 @@ PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
 PEXELS_API_KEY = os.getenv("PEXELS_API_KEY", "").strip()  # اختياري للمستقبل
 BUFFER_API_KEY = os.getenv("BUFFER_API_KEY", "").strip()
 
-# مفاتيح محفوظة احتياطياً في المستودع (غير مستخدمة في وضع الفيديو الحقيقي 100%)
+# مفاتيح محفوظة احتياطياً
 CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
 
-# --- قائمة احتياطية افتراضية (تُستخدم فقط إذا تعذّر الاتصال بقائمة Groq) ---
+# --- قائمة احتياطية لنماذج Groq ---
 _DEFAULT_GROQ_TEXT_MODELS = [
     "llama-3.3-70b-versatile",
     "meta-llama/llama-4-scout-17b-16e-instruct",
@@ -36,7 +36,6 @@ _DEFAULT_GROQ_VISION_MODELS = [
 
 
 def _score_text_model(model_id: str) -> int:
-    """يرتّب النماذج المتاحة في حسابك من الأقوى للأخف لكتابة وتدقيق الكوميديا."""
     mid = model_id.lower()
     score = 0
     if "llama-3.3-70b" in mid:
@@ -63,15 +62,13 @@ def _score_text_model(model_id: str) -> int:
         score += 55
     else:
         score += 40
-
-    # تفضيل النماذج غير المخصصة فقط للتفكير الطويل إذا توفرت بدائل أسرع لـ JSON
     if "preview" in mid:
         score -= 3
     return score
 
 
 def _discover_groq_models(api_key: str) -> tuple:
-    """يكتشف تلقائياً نماذج النصوص والرؤية النشطة والمتاحة فعلياً في حسابك على Groq."""
+    """يكتشف تلقائياً نماذج النصوص والرؤية النشطة والمتاحة فعلياً لحسابك في Groq."""
     if not api_key:
         return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS)
 
@@ -90,7 +87,7 @@ def _discover_groq_models(api_key: str) -> tuple:
             timeout=15,
         )
         if resp.status_code != 200:
-            print(f"[Config] Groq model discovery HTTP {resp.status_code}: {resp.text[:180]}")
+            print(f"[Config] Groq discovery HTTP {resp.status_code}: {resp.text[:160]}")
             return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS)
 
         raw_models = resp.json().get("data") or []
@@ -99,16 +96,13 @@ def _discover_groq_models(api_key: str) -> tuple:
             for m in raw_models
             if m.get("id") and m.get("active", True) is not False
         ]
-
         if not active_ids:
-            print("[Config] WARNING: Groq returned 0 active models for this API key. Check Groq Console limits/permissions.")
             return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS)
 
         text_candidates = [
             mid for mid in active_ids
             if not any(bad in mid.lower() for bad in excluded)
         ]
-        # احتياطي أخير إذا كانت كل النماذج المتاحة من فئة مستثناة جزئياً
         if not text_candidates:
             strict_non_text = ("whisper", "tts", "playai", "orpheus", "guard", "embed", "audio", "speech")
             text_candidates = [
@@ -126,43 +120,130 @@ def _discover_groq_models(api_key: str) -> tuple:
         vision_candidates.sort(key=_score_text_model, reverse=True)
         selected_vision = vision_candidates[:4]
 
-        print(f"[Config] Auto-discovered {len(active_ids)} active Groq model(s) on your account.")
-        print(f"[Config] Text models priority: {selected_text}")
-        print(f"[Config] Vision models priority: {selected_vision or 'None (OpenCV pre-scan active)'}")
+        print(f"[Config] Auto-discovered {len(active_ids)} active Groq model(s).")
+        print(f"[Config] Text models: {selected_text}")
+        print(f"[Config] Vision models: {selected_vision or 'None (OpenCV QA active)'}")
         return selected_text, selected_vision
     except Exception as e:
-        print(f"[Config] Groq auto-discovery skipped ({str(e)[:140]}); using defaults.")
+        print(f"[Config] Groq discovery skipped ({str(e)[:120]}); using defaults.")
         return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS)
 
 
-# --- نماذج الذكاء الاصطناعي (مكتشفة تلقائياً من حسابك في Groq) ---
 GROQ_TEXT_MODELS, GROQ_VISION_MODELS = _discover_groq_models(GROQ_API_KEY)
 
-# --- مفاتيح التحكم والطابور ---
+# --- مسارات العمل والمكتبة الدائمة لميمز الكروما ---
 PAUSE_PIPELINE = _env_bool("PAUSE_PIPELINE", False)
 QUEUE_DIR = "Ready_To_Publish"
 WORK_DIR = "work_tmp"
 HISTORY_FILE = "history.json"
+CAT_MEME_ASSETS_DIR = "assets/cat_memes"
 MAX_QUEUE_SIZE = 3
 VIDEOS_PER_RUN = 1
 
-# --- مواصفات YouTube Shorts المثالية ---
+# --- كتالوج مشاعر ميمز القطط (كروما خضراء متحركة بصوتها الحقيقي) ---
+CAT_MEME_CATALOG = {
+    "happy": {
+        "queries": [
+            "happy happy happy cat meme green screen",
+            "jumping happy cat green screen meme",
+        ],
+        "fallback": "dancing",
+    },
+    "sad": {
+        "queries": [
+            "banana cat crying green screen meme",
+            "sad crying cat meme green screen",
+        ],
+        "fallback": "crying",
+    },
+    "angry": {
+        "queries": [
+            "angry screaming cat meme green screen",
+            "angry yelling cat green screen meme",
+        ],
+        "fallback": "talking",
+    },
+    "shocked": {
+        "queries": [
+            "huh cat meme green screen",
+            "shocked surprised cat meme green screen",
+        ],
+        "fallback": "side_eye",
+    },
+    "talking": {
+        "queries": [
+            "talking cat meme green screen",
+            "yapping cat arguing green screen meme",
+        ],
+        "fallback": "angry",
+    },
+    "side_eye": {
+        "queries": [
+            "side eye cat meme green screen",
+            "staring judgmental cat green screen meme",
+        ],
+        "fallback": "shocked",
+    },
+    "crying": {
+        "queries": [
+            "crying cat meme green screen",
+            "sad meow cat green screen meme",
+        ],
+        "fallback": "sad",
+    },
+    "dancing": {
+        "queries": [
+            "chipi chipi chapa chapa cat green screen",
+            "dancing cat meme green screen",
+        ],
+        "fallback": "happy",
+    },
+    "typing": {
+        "queries": [
+            "cat typing fast green screen meme",
+            "cat working laptop green screen meme",
+        ],
+        "fallback": "talking",
+    },
+    "eating": {
+        "queries": [
+            "crunchy cat eating green screen meme",
+            "cat eating food meme green screen",
+        ],
+        "fallback": "happy",
+    },
+    "tired": {
+        "queries": [
+            "tired exhausted cat green screen meme",
+            "cat staring blankly green screen meme",
+        ],
+        "fallback": "side_eye",
+    },
+    "laughing": {
+        "queries": [
+            "laughing pointing cat meme green screen",
+            "cat laughing green screen meme",
+        ],
+        "fallback": "happy",
+    },
+}
+
+VALID_EMOTIONS = list(CAT_MEME_CATALOG.keys())
+
+# --- مواصفات YouTube Shorts المثالية لقالب POV Cat Memes ---
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-MIN_DURATION = 18.0
-MAX_DURATION = 46.0
+MIN_DURATION = 13.0
+MAX_DURATION = 38.0
+TARGET_LUFS = -14.0
 
-# --- ضوابط العقل المدبر (السيناريو القصير السريع) ---
-MIN_SCRIPT_WORDS = 48
-MAX_SCRIPT_WORDS = 95
+# --- ضوابط العقل المدبر وسكانار الجودة ---
 MIN_BRAIN_QA_SCORE = 7
-
-# --- ضوابط سكانار الجودة (Pre-Clip + Final Video QA) ---
 MIN_CLIP_WIDTH = 640
 MIN_CLIP_HEIGHT = 480
-MIN_CLIP_MOTION = 1.35      # يرفض اللقطات الجامدة/الميتة
-MAX_CLIP_MOTION = 36.0      # يرفض الاهتزاز المفرط والضبابية
-MIN_VIDEO_LAPLACIAN = 32.0  # حد الحدة المناسب للفيديو الطبيعي الحقيقي
-MAX_BLACK_RATIO = 0.04      # أقصى نسبة شاشات سوداء مسموحة (4%)
-MAX_FREEZE_SEC = 0.90       # أقصى تجمّد مسموح لإطار واحد
+MIN_VIDEO_LAPLACIAN = 24.0
+MIN_FINAL_MOTION = 0.70
+MAX_BLACK_RATIO = 0.04
+MAX_FREEZE_SEC = 1.40
+MAX_GREEN_RESIDUE_RATIO = 0.14  # يرفض الفيديو إذا فشل عزل الكروما وبقيت مساحات خضراء
