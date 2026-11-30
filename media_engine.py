@@ -8,7 +8,6 @@ import random
 import re
 import shutil
 import subprocess
-import textwrap
 import wave
 import cv2
 import numpy as np
@@ -24,6 +23,9 @@ PEXELS_VIDEO_URL = "https://api.pexels.com/videos/search"
 _PIXABAY_VID_CACHE = {}
 _PIXABAY_IMG_CACHE = {}
 _PEXELS_VID_CACHE = {}
+_USED_PX_CHROMA_IDS = set()
+_YT_DL_FAIL_COUNT = 0
+_YT_BLOCKED_THIS_RUN = False
 
 ANIMAL_TAG_BLOCKLIST = (
     "cat", "kitten", "dog", "puppy", "tiger", "leopard", "lion", "cheetah",
@@ -234,7 +236,6 @@ def analyze_greenscreen_clip(video_path: str) -> tuple:
                 continue
 
             hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-            # كشف نطاق الكروما الخضراء القياسي (تغطي درجات الأخضر الفاتح والغامق)
             g_mask = (
                 (hsv[:, :, 0] >= 35) & (hsv[:, :, 0] <= 90)
                 & (hsv[:, :, 1] >= 70) & (hsv[:, :, 2] >= 55)
@@ -259,7 +260,6 @@ def analyze_greenscreen_clip(video_path: str) -> tuple:
                     idx_sample = np.linspace(0, len(pts) - 1, min(400, len(pts)), dtype=int)
                     green_bgr_samples.append(pts[idx_sample])
 
-            # استخراج صندوق جسم القط (البكسلات غير الخضراء)
             fg_mask = (~g_mask).astype(np.uint8) * 255
             kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
             fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, kernel)
@@ -295,12 +295,10 @@ def analyze_greenscreen_clip(video_path: str) -> tuple:
         if not fg_boxes:
             return False, "No visible foreground subject over green screen.", None
 
-        # حساب لون الأخضر المثالي تلقائياً (Auto-Sample)
         all_g = np.vstack(green_bgr_samples)
         med_b, med_g, med_r = [int(round(v)) for v in np.median(all_g, axis=0)]
         hex_color = f"0x{med_r:02X}{med_g:02X}{med_b:02X}"
 
-        # حساب صندوق القص الموحّد حول القط عبر كل الإطارات مع هامش أمان 10%
         bx0 = min(b[0] for b in fg_boxes)
         by0 = min(b[1] for b in fg_boxes)
         bx1 = max(b[2] for b in fg_boxes)
@@ -312,7 +310,6 @@ def analyze_greenscreen_clip(video_path: str) -> tuple:
         cy = max(0, by0 - pad_y)
         cw = min(src_w - cx, (bx1 - bx0) + 2 * pad_x)
         ch = min(src_h - cy, (by1 - by0) + 2 * pad_y)
-        # ضمان أبعاد زوجية لتفادي أي خطأ في FFmpeg
         cw = max(64, cw - (cw % 2))
         ch = max(64, ch - (ch % 2))
         if cx + cw > src_w:
@@ -320,7 +317,6 @@ def analyze_greenscreen_clip(video_path: str) -> tuple:
         if cy + ch > src_h:
             cy = max(0, src_h - ch)
 
-        # اختيار بداية الحركة الأقوى
         best_start = 0.0
         if len(motion_scores) > 2:
             best_i = int(np.argmax(motion_scores[1:])) + 1
@@ -355,7 +351,7 @@ def analyze_greenscreen_clip(video_path: str) -> tuple:
 # 3. محرك جلب وتخزين ميمز القطط بالكروما الخضراء (Cache -> yt-dlp -> Pixabay)
 # ==============================================================================
 def _download_file(url: str, out_path: str):
-    with requests.get(url, stream=True, timeout=45, headers={"User-Agent": "PawComedyEngine/3.0"}) as r:
+    with requests.get(url, stream=True, timeout=45, headers={"User-Agent": "PawComedyEngine/3.1"}) as r:
         r.raise_for_status()
         with open(out_path, "wb") as f:
             for chunk in r.iter_content(chunk_size=65536):
@@ -365,7 +361,9 @@ def _download_file(url: str, out_path: str):
         raise RuntimeError("Downloaded file too small or invalid.")
 
 
-def _ytdlp_search_candidates(query: str, limit: int = 6) -> list:
+def _ytdlp_search_candidates(query: str, limit: int = 4) -> list:
+    if _YT_BLOCKED_THIS_RUN:
+        return []
     urls = []
     try:
         res = subprocess.run(
@@ -378,7 +376,7 @@ def _ytdlp_search_candidates(query: str, limit: int = 6) -> list:
             ],
             capture_output=True,
             text=True,
-            timeout=25,
+            timeout=20,
         )
         if res.returncode == 0 and res.stdout:
             for line in res.stdout.splitlines():
@@ -390,7 +388,6 @@ def _ytdlp_search_candidates(query: str, limit: int = 6) -> list:
                     dur = float(item.get("duration") or 0.0)
                     vid_id = item.get("id")
                     title = str(item.get("title") or "").lower()
-                    # رفض التجميعات الطويلة جداً وقبول مقاطع الكروما القصيرة فقط (2 إلى 28 ثانية)
                     if vid_id and (dur == 0.0 or 1.8 <= dur <= 28.0):
                         if "compilation" in title or "1 hour" in title:
                             continue
@@ -403,23 +400,27 @@ def _ytdlp_search_candidates(query: str, limit: int = 6) -> list:
 
 
 def _ytdlp_download_clip(video_url: str, out_path: str) -> bool:
-    """يجرب عدة عملاء لـ yt-dlp لتجاوز قيود خوادم GitHub Actions السحابية بنجاح."""
+    """يجرب عملاء yt-dlp ويكتشف حظر خوادم GitHub مبكراً لتوفير الدقائق."""
+    global _YT_DL_FAIL_COUNT, _YT_BLOCKED_THIS_RUN
+    if _YT_BLOCKED_THIS_RUN:
+        return False
+
     if os.path.exists(out_path):
         os.remove(out_path)
 
     client_profiles = [
         ["--extractor-args", "youtube:player_client=android_vr,ios"],
         ["--extractor-args", "youtube:player_client=tv_embedded,mweb"],
-        [],
     ]
 
+    last_err = ""
     for extra_args in client_profiles:
         cmd = [
             "yt-dlp",
             "--no-playlist",
             "--no-warnings",
             "--geo-bypass",
-            "--max-filesize", "22M",
+            "--max-filesize", "20M",
             "-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[ext=mp4]/best",
             "--merge-output-format", "mp4",
             "-o", out_path,
@@ -427,18 +428,28 @@ def _ytdlp_download_clip(video_url: str, out_path: str) -> bool:
             video_url,
         ]
         try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=35)
             if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 35_000:
+                _YT_DL_FAIL_COUNT = 0
                 return True
-        except Exception:
-            pass
+            last_err = (res.stderr or "")[-220:].replace("\n", " ")
+        except Exception as e:
+            last_err = str(e)[:160]
         if os.path.exists(out_path):
             os.remove(out_path)
+
+    _YT_DL_FAIL_COUNT += 1
+    if "sign in to confirm" in last_err.lower() or _YT_DL_FAIL_COUNT >= 3:
+        _YT_BLOCKED_THIS_RUN = True
+        print(f"[ChromaFetch] YouTube blocked runner IP ({last_err[:120]}). Switching directly to Pixabay Chroma!")
     return False
 
 
 def _trim_and_cache_cat_meme(src_path: str, cache_path: str, best_start: float, src_dur: float):
     """يقص مقطع الكروما إلى 5.5 ثوانٍ نظيفة وخفيفة (<1.5MB) لحفظه دائماً في المستودع مع صوته الحقيقي."""
+    if not os.path.exists(src_path):
+        raise RuntimeError(f"Source chroma file missing before trim: {src_path}")
+
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
     keep_dur = min(5.8, max(2.2, src_dur - best_start))
     audio_args = ["-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2"] if has_audio_stream(src_path) else ["-an"]
@@ -457,22 +468,44 @@ def _trim_and_cache_cat_meme(src_path: str, cache_path: str, best_start: float, 
 
 
 def _pixabay_greenscreen_fallback(emotion: str, tmp_dl: str) -> tuple:
-    """احتياطي من Pixabay إذا حُظر يوتيوب مؤقتاً، مع شرط صارم أن يكون المقطع كروما خضراء حقيقية."""
+    """
+    احتياطي Pixabay لمقاطع القطط بالكروما الخضراء مع منع حذف الملف عند النجاح
+    ومنع تكرار نفس المقطع لمشاعر مختلفة قدر الإمكان.
+    """
     if not config.PIXABAY_API_KEY:
         return False, None
-    for q in (f"cat green screen", "green screen cat", "cat chroma key"):
-        cands = _search_pixabay_videos(q, allow_animals=True)
-        for c in cands[:6]:
-            try:
-                _download_file(c["url"], tmp_dl)
-                ok, msg, meta = analyze_greenscreen_clip(tmp_dl)
-                if ok:
-                    return True, meta
-            except Exception:
-                pass
-            finally:
-                if os.path.exists(tmp_dl):
-                    os.remove(tmp_dl)
+
+    queries = [
+        f"{emotion} cat green screen",
+        "cat green screen",
+        "green screen cat",
+        "funny cat green screen",
+        "kitten green screen",
+        "cat chroma key",
+    ]
+
+    # تمريرة أولى للبحث عن مقطع جديد لم يُستخدم لشعور آخر، ثم تمريرة ثانية عند نفاد المقاطع الفريدة
+    for allow_reuse in (False, True):
+        for q in queries:
+            cands = _search_pixabay_videos(q, allow_animals=True)
+            for c in cands[:8]:
+                if not allow_reuse and c["id"] in _USED_PX_CHROMA_IDS:
+                    continue
+                try:
+                    _download_file(c["url"], tmp_dl)
+                    ok, msg, meta = analyze_greenscreen_clip(tmp_dl)
+                    if ok:
+                        _USED_PX_CHROMA_IDS.add(c["id"])
+                        print(f"[PixabayChroma] APPROVED {c['id']} for '{emotion}' ({msg})")
+                        # لا نحذف tmp_dl هنا؛ سيتم حذفه بعد انتهاء _trim_and_cache_cat_meme
+                        return True, meta
+                    print(f"[PixabayChroma] Rejected {c['id']}: {msg}")
+                    if os.path.exists(tmp_dl):
+                        os.remove(tmp_dl)
+                except Exception as e:
+                    print(f"[PixabayChroma] Candidate {c['id']} error: {str(e)[:110]}")
+                    if os.path.exists(tmp_dl):
+                        os.remove(tmp_dl)
     return False, None
 
 
@@ -481,7 +514,7 @@ def get_cat_meme_asset(emotion: str, work_dir: str) -> dict:
     يجلب مقطع قط ميمز كروما خضراء معتمد للشعور المطلوب:
     1. يستخدم النسخة المحفوظة مسبقاً في assets/cat_memes/{emotion}.mp4 فوراً إن وجدت.
     2. يحمّل ويفحص بالكروما + Groq Vision ويحفظها في المستودع لإعادة الاستخدام.
-    3. عند أي عائق مؤقت، ينتقل للشعور البديل القريب ثم لأي مقطع كروما معتمد في المكتبة.
+    3. عند حظر يوتيوب ينتقل فوراً إلى Pixabay Chroma دون إضاعة الدقائق.
     """
     os.makedirs(config.CAT_MEME_ASSETS_DIR, exist_ok=True)
     cache_path = os.path.join(config.CAT_MEME_ASSETS_DIR, f"{emotion}.mp4")
@@ -497,50 +530,60 @@ def get_cat_meme_asset(emotion: str, work_dir: str) -> dict:
             print(f"[ChromaCache] Cached '{emotion}' failed verification ({msg}); re-fetching...")
             os.remove(cache_path)
 
-    # 2. جلب مقطع كروما خضراء حقيقي بصوته عبر yt-dlp
+    # 2. جلب مقطع كروما خضراء حقيقي بصوته عبر yt-dlp (إن لم يُحظر)
     spec = config.CAT_MEME_CATALOG.get(emotion, config.CAT_MEME_CATALOG["shocked"])
     tmp_raw = os.path.join(work_dir, f"dl_cat_{emotion}.mp4")
 
-    for q in spec["queries"]:
-        candidates = _ytdlp_search_candidates(q, limit=5)
-        for url, title in candidates:
-            print(f"[ChromaFetch] Testing '{emotion}' candidate: {title[:55]}")
-            if not _ytdlp_download_clip(url, tmp_raw):
-                continue
-            try:
-                ok, msg, meta = analyze_greenscreen_clip(tmp_raw)
-                if not ok:
-                    print(f"[ChromaScan] Rejected '{title[:40]}': {msg}")
+    if not _YT_BLOCKED_THIS_RUN:
+        for q in spec["queries"]:
+            if _YT_BLOCKED_THIS_RUN:
+                break
+            candidates = _ytdlp_search_candidates(q, limit=4)
+            for url, title in candidates:
+                if _YT_BLOCKED_THIS_RUN:
+                    break
+                print(f"[ChromaFetch] Testing '{emotion}' candidate: {title[:55]}")
+                if not _ytdlp_download_clip(url, tmp_raw):
                     continue
-
-                rep = meta.pop("rep_frame", None)
-                if rep is not None:
-                    vis_ok, vis_msg = verify_greenscreen_cat_vision(rep, emotion)
-                    if not vis_ok:
-                        print(f"[ChromaScan] Rejected by Vision: {vis_msg}")
+                try:
+                    ok, msg, meta = analyze_greenscreen_clip(tmp_raw)
+                    if not ok:
+                        print(f"[ChromaScan] Rejected '{title[:40]}': {msg}")
                         continue
 
-                _trim_and_cache_cat_meme(tmp_raw, cache_path, meta["best_start"], meta["src_dur"])
-                # إعادة تحليل النسخة المقصوصة المحفوظة للحصول على إحداثيات دقيقة 100%
-                ok2, msg2, meta2 = analyze_greenscreen_clip(cache_path)
-                if ok2:
-                    meta2.pop("rep_frame", None)
-                    print(f"[ChromaFetch] CACHED NEW MEME '{emotion}' ({msg2}) | audio={has_audio_stream(cache_path)}")
-                    return meta2
-            except Exception as e:
-                print(f"[ChromaFetch] Candidate error: {str(e)[:120]}")
-            finally:
-                if os.path.exists(tmp_raw):
-                    os.remove(tmp_raw)
+                    rep = meta.pop("rep_frame", None)
+                    if rep is not None:
+                        vis_ok, vis_msg = verify_greenscreen_cat_vision(rep, emotion)
+                        if not vis_ok:
+                            print(f"[ChromaScan] Rejected by Vision: {vis_msg}")
+                            continue
 
-    # 3. احتياطي Pixabay Green Screen
+                    _trim_and_cache_cat_meme(tmp_raw, cache_path, meta["best_start"], meta["src_dur"])
+                    ok2, msg2, meta2 = analyze_greenscreen_clip(cache_path)
+                    if ok2:
+                        meta2.pop("rep_frame", None)
+                        print(f"[ChromaFetch] CACHED NEW MEME '{emotion}' ({msg2}) | audio={has_audio_stream(cache_path)}")
+                        return meta2
+                except Exception as e:
+                    print(f"[ChromaFetch] Candidate error: {str(e)[:120]}")
+                finally:
+                    if os.path.exists(tmp_raw):
+                        os.remove(tmp_raw)
+
+    # 3. احتياطي Pixabay Green Screen (يعمل بأمان دون حذف مبكر للملف)
     ok_px, meta_px = _pixabay_greenscreen_fallback(emotion, tmp_raw)
     if ok_px and meta_px:
-        meta_px.pop("rep_frame", None)
-        _trim_and_cache_cat_meme(meta_px["path"], cache_path, meta_px["best_start"], meta_px["src_dur"])
-        ok2, _, meta2 = analyze_greenscreen_clip(cache_path)
+        try:
+            meta_px.pop("rep_frame", None)
+            _trim_and_cache_cat_meme(meta_px["path"], cache_path, meta_px["best_start"], meta_px["src_dur"])
+        finally:
+            if os.path.exists(tmp_raw):
+                os.remove(tmp_raw)
+
+        ok2, msg2, meta2 = analyze_greenscreen_clip(cache_path)
         if ok2:
             meta2.pop("rep_frame", None)
+            print(f"[ChromaFetch] CACHED PIXABAY MEME '{emotion}' ({msg2}) | audio={has_audio_stream(cache_path)}")
             return meta2
 
     # 4. احتياطي الشعور البديل أو أي مقطع كروما معتمد موجود بالفعل في المكتبة
@@ -563,8 +606,7 @@ def get_cat_meme_asset(emotion: str, work_dir: str) -> dict:
             return meta_ex
 
     raise RuntimeError(
-        f"Failed to acquire any verified green-screen cat meme for '{emotion}'. "
-        "If YouTube blocked GitHub's runner IP, upload starter green-screen clips into assets/cat_memes/."
+        f"Failed to acquire any verified green-screen cat meme for '{emotion}'."
     )
 
 
@@ -713,7 +755,6 @@ def fetch_clean_scene_background(bg_queries: list, theme: str, total_dur: float,
     tmp_bg = os.path.join(work_dir, "raw_bg_cand")
     queries = list(bg_queries or []) + ["modern apartment interior", "office room interior"]
 
-    # 1. الأولوية لفيديو حقيقي متحرك للغرفة/المكان
     for q in queries:
         cands = _search_pexels_videos(q) + _search_pixabay_videos(q, allow_animals=False)
         random.shuffle(cands)
@@ -752,7 +793,6 @@ def fetch_clean_scene_background(bg_queries: list, theme: str, total_dur: float,
                 if os.path.exists(dl_path):
                     os.remove(dl_path)
 
-    # 2. بديل نظيف: صورة حقيقية عالية الدقة للمكان من Pixabay مع ضبابية عمق ميدان وحركة لطيفة
     for q in queries:
         photos = _search_pixabay_photos(q)
         random.shuffle(photos)
@@ -844,7 +884,6 @@ def render_beat_ui_overlay(
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # 1. بطاقة POV العلوية (y = 145..360 داخل المنطقة الآمنة)
     pov_font = _load_bold_font(48)
     pov_lines = _wrap_lines_to_width(draw, pov_banner, pov_font, max_w=860)[:3]
     line_h = 62
@@ -855,7 +894,6 @@ def render_beat_ui_overlay(
     bx1 = bx0 + box_w
     by1 = by0 + box_h
 
-    # ظل ناعم للبطاقة + خلفية بيضاء مشرقة وحدود ناعمة
     draw.rounded_rectangle([bx0 + 6, by0 + 8, bx1 + 6, by1 + 8], radius=28, fill=(0, 0, 0, 115))
     draw.rounded_rectangle([bx0, by0, bx1, by1], radius=28, fill=(255, 255, 255, 245))
 
@@ -866,7 +904,6 @@ def render_beat_ui_overlay(
         draw.text(((W - tw) // 2, ty), ln, font=pov_font, fill=(18, 18, 22, 255))
         ty += line_h
 
-    # 2. شارات الأدوار فوق القطط (Role Pills)
     def draw_role_pill(cx: int, top_y: int, label: str, active: bool, is_a: bool):
         pill_font = _load_bold_font(36)
         bb = draw.textbbox((0, 0), label, font=pill_font)
@@ -890,7 +927,6 @@ def render_beat_ui_overlay(
     if has_b and cat_b_top_anchor:
         draw_role_pill(cat_b_top_anchor[0], cat_b_top_anchor[1], char_b_label, active=(speaker in ("B", "BOTH")), is_a=False)
 
-    # 3. سطر الحوار الكوميدي العريض (y = 1365..1585 فوق منطقة واجهة يوتيوب السفلية)
     cap_font = _load_bold_font(62)
     cap_lines = _wrap_lines_to_width(draw, line_text, cap_font, max_w=920)[:3]
     cap_line_h = 76
@@ -898,7 +934,6 @@ def render_beat_ui_overlay(
     cy0 = 1368
     draw.rounded_rectangle([54, cy0, W - 54, cy0 + cap_box_h], radius=26, fill=(10, 12, 18, 195))
 
-    # شريط لوني جانبي صغير يربط الحوار بالمتحدث النشط
     accent_col = (0, 210, 255, 255) if speaker == "A" else ((255, 102, 74, 255) if speaker == "B" else (255, 224, 51, 255))
     draw.rounded_rectangle([54, cy0, 72, cy0 + cap_box_h], radius=8, fill=accent_col)
 
@@ -930,7 +965,6 @@ def generate_meme_sfx_array(sfx_type: str, sr: int = 44100) -> np.ndarray:
         return np.zeros(1, dtype=np.float32)
 
     if kind == "vine_boom":
-        # ضربة باص عميقة تشبه Vine Boom للحظات الصدمة والنكتة
         dur = 0.55
         t = np.linspace(0.0, dur, int(sr * dur), endpoint=False)
         freq = 36.0 + 98.0 * np.exp(-13.0 * t)
@@ -950,7 +984,6 @@ def generate_meme_sfx_array(sfx_type: str, sr: int = 44100) -> np.ndarray:
         env = np.sin(math.pi * (t / dur)) ** 0.7
         return (0.45 * (np.sin(phase) + grit) * env).astype(np.float32)
 
-    # pop ناعم ونظيف للنقلات
     dur = 0.075
     t = np.linspace(0.0, dur, int(sr * dur), endpoint=False)
     freq = 220.0 + 480.0 * (t / dur) ** 1.3
@@ -981,14 +1014,12 @@ def extract_cat_beat_audio(clip_path: str, duration: float, out_wav: str, sr: in
     else:
         data = data[:n_samples]
 
-    # تنعيم البداية والنهاية (35ms) لمنع أي طقطقة صوتية بين المشاهد
     fade = min(int(0.035 * sr), n_samples // 4)
     if fade > 0:
         ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
         data[:fade] *= ramp
         data[-fade:] *= ramp[::-1]
 
-    # ضبط مستوى صوت القط داخل المشهد حتى لا يكون همساً أو صراخاً زائداً
     rms = float(np.sqrt(np.mean(data ** 2)))
     if rms > 0.003:
         gain = min(3.2, 0.14 / rms)
