@@ -1,36 +1,18 @@
 import base64
-import glob
-import io
 import json
 import math
 import os
-import random
 import re
-import shutil
 import subprocess
-import wave
 import cv2
 import numpy as np
 import requests
+from faster_whisper import WhisperModel
 from PIL import Image, ImageDraw, ImageFont
 import config
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-PIXABAY_VIDEO_URL = "https://pixabay.com/api/videos/"
-PIXABAY_IMAGE_URL = "https://pixabay.com/api/"
-PEXELS_VIDEO_URL = "https://api.pexels.com/videos/search"
-
-_PIXABAY_VID_CACHE = {}
-_PIXABAY_IMG_CACHE = {}
-_PEXELS_VID_CACHE = {}
-_USED_PX_CHROMA_IDS = set()
-_YT_DL_FAIL_COUNT = 0
-_YT_BLOCKED_THIS_RUN = False
-
-ANIMAL_TAG_BLOCKLIST = (
-    "cat", "kitten", "dog", "puppy", "tiger", "leopard", "lion", "cheetah",
-    "panther", "animal", "pet", "wildlife", "bird", "horse", "monkey", "fox",
-)
+_WHISPER_MODEL = None
 
 
 def run_ffmpeg(cmd: list, step: str):
@@ -55,33 +37,509 @@ def get_media_duration(path: str) -> float:
     return float(res.stdout.strip())
 
 
-def has_audio_stream(path: str) -> bool:
-    res = subprocess.run(
-        [
-            "ffprobe", "-v", "error",
-            "-select_streams", "a",
-            "-show_entries", "stream=codec_type",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            path,
-        ],
-        capture_output=True,
-        text=True,
+def _get_whisper_model() -> WhisperModel:
+    global _WHISPER_MODEL
+    if _WHISPER_MODEL is None:
+        try:
+            print("[Whisper] Loading Faster-Whisper base.en model (CPU int8)...")
+            _WHISPER_MODEL = WhisperModel("base.en", device="cpu", compute_type="int8")
+        except Exception as e:
+            print(f"[Whisper] base.en fallback to tiny.en ({str(e)[:100]})")
+            _WHISPER_MODEL = WhisperModel("tiny.en", device="cpu", compute_type="int8")
+    return _WHISPER_MODEL
+
+
+# ==============================================================================
+# 1. تحميل الجزء المضحك المختار عبر طبقات فك الحظر (WARP Proxy + PO Token)
+# ==============================================================================
+def _fmt_hms(sec: float) -> str:
+    sec = max(0.0, float(sec))
+    h = int(sec // 3600)
+    m = int((sec % 3600) // 60)
+    s = sec % 60
+    return f"{h:02d}:{m:02d}:{s:05.2f}"
+
+
+def download_comedy_clip_segment(episode: dict, work_dir: str) -> tuple:
+    """
+    يحمّل المقطع المختار فقط بدقة HD من يوتيوب عبر طبقات الدفاع المتعددة (WARP + PO Token).
+    يعيد: (مسار_الملف_المحمل، هل_يحتاج_قصاً_محلياً).
+    """
+    url = episode["source_url"]
+    c_start = float(episode["clip_start"])
+    c_end = float(episode["clip_end"])
+    c_dur = max(10.0, c_end - c_start)
+    section_spec = f"*{_fmt_hms(c_start)}-{_fmt_hms(c_end)}"
+
+    out_path = os.path.join(work_dir, "downloaded_segment.mp4")
+    profiles = config.get_ytdlp_rescue_profiles()
+    last_err = ""
+
+    # المسار الأساسي السريع: تحميل الثواني المختارة فقط لتوفير الوقت والدقائق
+    for p_idx, profile in enumerate(profiles, start=1):
+        if os.path.exists(out_path):
+            os.remove(out_path)
+        cmd = [
+            "yt-dlp",
+            "--no-playlist",
+            "--no-warnings",
+            "--geo-bypass",
+            "--download-sections", section_spec,
+            "--force-keyframes-at-cuts",
+            "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
+            "--merge-output-format", "mp4",
+            "-o", out_path,
+            *profile,
+            url,
+        ]
+        try:
+            print(f"[Download] Trying rescue profile #{p_idx}/{len(profiles)} (section {section_spec})...")
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=140)
+            if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 120_000:
+                actual_dur = get_media_duration(out_path)
+                needs_trim = actual_dur > (c_dur + 8.0)
+                print(
+                    f"[Download] SUCCESS via profile #{p_idx} | file_dur={actual_dur:.1f}s | "
+                    f"local_trim={needs_trim}"
+                )
+                return out_path, needs_trim
+            last_err = (res.stderr or res.stdout or "")[-260:].replace("\n", " ")
+            print(f"[Download] Profile #{p_idx} failed: {last_err[:150]}")
+        except Exception as e:
+            last_err = str(e)[:180]
+            print(f"[Download] Profile #{p_idx} error: {last_err}")
+
+    # المسار الاحتياطي: تحميل كامل بحجم محدود (<= 95MB) ثم القص محلياً
+    for p_idx, profile in enumerate(profiles[:2], start=1):
+        if os.path.exists(out_path):
+            os.remove(out_path)
+        cmd = [
+            "yt-dlp",
+            "--no-playlist",
+            "--no-warnings",
+            "--geo-bypass",
+            "--max-filesize", "95M",
+            "-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best",
+            "--merge-output-format", "mp4",
+            "-o", out_path,
+            *profile,
+            url,
+        ]
+        try:
+            print(f"[Download] Trying full-download fallback #{p_idx} (max 95MB)...")
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=160)
+            if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 120_000:
+                print(f"[Download] Fallback #{p_idx} succeeded; will trim locally.")
+                return out_path, True
+            last_err = (res.stderr or res.stdout or "")[-260:].replace("\n", " ")
+        except Exception as e:
+            last_err = str(e)[:180]
+
+    raise RuntimeError(f"All yt-dlp rescue profiles failed for {url}. Last error: {last_err}")
+
+
+def prepare_clean_clip_and_audio(
+    raw_video_path: str,
+    needs_local_trim: bool,
+    clip_start: float,
+    clip_duration: float,
+    work_dir: str,
+) -> tuple:
+    """
+    يوحّد معدل الإطارات إلى 30fps بالضبط، ويقصّ المدة بدقة، ويستخرج الصوت البشري الحقيقي
+    موحّداً على معيار يوتيوب (-14 LUFS) + نسخة 16kHz نظيفة لـ Faster-Whisper.
+    """
+    norm_video = os.path.join(work_dir, "clip_30fps.mp4")
+    audio_master = os.path.join(work_dir, "audio_norm_master.wav")
+    audio_whisper = os.path.join(work_dir, "audio_whisper_16k.wav")
+
+    seek_args = ["-ss", f"{clip_start:.2f}"] if needs_local_trim else []
+    target_t = min(clip_duration, config.MAX_DURATION - 1.0)
+
+    # 1. توحيد الفيديو إلى 30fps بدون صوت لتطابق الإطارات 1:1 أثناء تتبع الوجه
+    run_ffmpeg([
+        "ffmpeg", "-y",
+        *seek_args,
+        "-i", raw_video_path,
+        "-t", f"{target_t:.3f}",
+        "-vf", f"fps={config.FPS},format=yuv420p,setsar=1",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-r", str(config.FPS),
+        "-an",
+        norm_video,
+    ], "normalize_source_video_30fps")
+
+    actual_dur = get_media_duration(norm_video)
+
+    # 2. استخراج الصوت الحقيقي + تنقية خفيفة للضوضاء المنخفضة + loudnorm على -14 LUFS
+    run_ffmpeg([
+        "ffmpeg", "-y",
+        *seek_args,
+        "-i", raw_video_path,
+        "-t", f"{actual_dur:.3f}",
+        "-vn",
+        "-af", f"highpass=f=70,loudnorm=I={config.TARGET_LUFS}:TP=-1.5:LRA=10",
+        "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+        audio_master,
+    ], "extract_normalize_real_audio")
+
+    # 3. نسخة أحادية 16kHz لتفريغ الكلمات بدقة عبر Faster-Whisper
+    run_ffmpeg([
+        "ffmpeg", "-y",
+        "-i", audio_master,
+        "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
+        audio_whisper,
+    ], "extract_whisper_wav")
+
+    print(f"[Media] Prepared clean 30fps clip ({actual_dur:.2f}s) + real audio normalized to {config.TARGET_LUFS} LUFS")
+    return norm_video, audio_master, audio_whisper, actual_dur
+
+
+# ==============================================================================
+# 2. تتبّع الوجه الناعم والتحويل العمودي 9:16 عبر OpenCV + تقريب خاطف عند النكتة
+# ==============================================================================
+def reframe_video_face_track(
+    src_30fps_mp4: str,
+    out_vertical_mp4: str,
+    punchline_rel_sec: float,
+    work_dir: str,
+) -> dict:
+    """
+    يحوّل الفيديو العريض (16:9) أو العمودي إلى 1080x1920 احترافي عبر OpenCV:
+    - يكتشف وجه المتحدث كل 5 إطارات ويتبعه بسلاسة تامة (EMA Smoothing) دون اهتزاز.
+    - يطبّق تقريباً سينمائياً لطيفاً (1.14x) حول لحظة النكتة (punchline_rel_sec) لزيادة التأثير.
+    - يمرّر الإطارات مباشرة لـ FFmpeg بدون أي فلاتر concat أو مشاكل SAR.
+    """
+    cap = cv2.VideoCapture(src_30fps_mp4)
+    if not cap.isOpened():
+        raise RuntimeError("OpenCV failed to open normalized 30fps video.")
+
+    src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    if src_w < 160 or src_h < 160:
+        cap.release()
+        raise RuntimeError(f"Invalid source dimensions: {src_w}x{src_h}")
+
+    W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
+    target_ar = W / float(H)  # 0.5625
+    src_ar = src_w / float(src_h)
+
+    cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+    face_cascade = cv2.CascadeClassifier(cascade_path) if os.path.exists(cascade_path) else None
+    if face_cascade is not None and face_cascade.empty():
+        face_cascade = None
+
+    # أبعاد نافذة القص الأساسية بنسبة 9:16 داخل الفيديو المصدر
+    if src_ar > target_ar:
+        # فيديو أفقي (الأكثر شيوعاً في ستاند أب وبودكاست)
+        base_crop_h = float(src_h)
+        base_crop_w = base_crop_h * target_ar
+    else:
+        # فيديو عمودي أصلاً
+        base_crop_w = float(src_w)
+        base_crop_h = base_crop_w / target_ar
+
+    center_x = src_w / 2.0
+    center_y = src_h / 2.0
+    target_x = center_x
+    target_y = center_y
+    frames_since_face = 999
+    faces_detected_count = 0
+    frame_idx = 0
+
+    ffmpeg_log = os.path.join(work_dir, "reframe_ffmpeg.log")
+    cmd = [
+        "ffmpeg", "-y",
+        "-f", "rawvideo",
+        "-vcodec", "rawvideo",
+        "-pix_fmt", "bgr24",
+        "-s", f"{W}x{H}",
+        "-r", str(config.FPS),
+        "-i", "-",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "19",
+        "-pix_fmt", "yuv420p", "-r", str(config.FPS),
+        "-an",
+        out_vertical_mp4,
+    ]
+
+    with open(ffmpeg_log, "w", encoding="utf-8") as log_f:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log_f)
+        try:
+            while True:
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    break
+
+                # اكتشاف الوجه كل 5 إطارات لتسريع الأداء ومنع الاهتزاز
+                if face_cascade is not None and src_ar > 0.75 and (frame_idx % 5 == 0):
+                    scale_det = min(1.0, 360.0 / float(src_w))
+                    small = cv2.resize(
+                        frame,
+                        (max(64, int(src_w * scale_det)), max(64, int(src_h * scale_det))),
+                        interpolation=cv2.INTER_AREA,
+                    )
+                    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+                    faces = face_cascade.detectMultiScale(
+                        gray, scaleFactor=1.12, minNeighbors=5, minSize=(26, 26)
+                    )
+                    if len(faces) > 0:
+                        # اختيار الوجه الأكبر والأقرب للوضوح (المتحدث الرئيسي)
+                        fx, fy, fw, fh = max(faces, key=lambda b: b[2] * b[3])
+                        det_cx = (fx + fw * 0.5) / scale_det
+                        det_cy = (fy + fh * 0.45) / scale_det
+                        # تجاهل القفزات الحادة جداً أو تنعيمها تدريجياً
+                        target_x = det_cx
+                        target_y = src_h * 0.48 + (det_cy - src_h * 0.48) * 0.35
+                        frames_since_face = 0
+                        faces_detected_count += 1
+                    else:
+                        frames_since_face += 5
+                        if frames_since_face > 45:
+                            # العودة الهادئة للمنتصف إذا غاب الوجه لأكثر من 1.5 ثانية
+                            target_x = src_w / 2.0
+                            target_y = src_h / 2.0
+
+                # تنعيم أسي ناعم جداً لحركة الكاميرا (Zero Jitter)
+                alpha = 0.08 if frames_since_face < 45 else 0.03
+                center_x += (target_x - center_x) * alpha
+                center_y += (target_y - center_y) * alpha
+
+                # تقريب سينمائي لطيف عند لحظة النكتة (Punchline Zoom: 1.0 -> 1.14 -> 1.0)
+                t_sec = frame_idx / float(config.FPS)
+                zoom = 1.0
+                z_start = max(1.0, punchline_rel_sec - 0.35)
+                z_end = punchline_rel_sec + 2.6
+                if z_start <= t_sec <= z_end:
+                    prog = (t_sec - z_start) / max(0.1, (z_end - z_start))
+                    zoom = 1.0 + 0.14 * math.sin(math.pi * prog)
+
+                cw = max(120.0, min(float(src_w), base_crop_w / zoom))
+                ch = max(120.0, min(float(src_h), base_crop_h / zoom))
+
+                x0 = int(round(center_x - cw / 2.0))
+                y0 = int(round(center_y - ch / 2.0))
+                x0 = max(0, min(src_w - int(round(cw)), x0))
+                y0 = max(0, min(src_h - int(round(ch)), y0))
+                x1 = min(src_w, x0 + int(round(cw)))
+                y1 = min(src_h, y0 + int(round(ch)))
+
+                crop = frame[y0:y1, x0:x1]
+                out_frame = cv2.resize(crop, (W, H), interpolation=cv2.INTER_LINEAR)
+                proc.stdin.write(out_frame.tobytes())
+                frame_idx += 1
+
+            proc.stdin.close()
+            ret = proc.wait()
+        finally:
+            cap.release()
+            if proc.poll() is None:
+                proc.kill()
+
+    if ret != 0 or not os.path.exists(out_vertical_mp4):
+        err_txt = ""
+        if os.path.exists(ffmpeg_log):
+            with open(ffmpeg_log, "r", encoding="utf-8", errors="ignore") as f:
+                err_txt = f.read()[-500:]
+        raise RuntimeError(f"Face-track reframe FFmpeg pipe failed (code={ret}):\n{err_txt}")
+
+    print(
+        f"[FaceTrack] Reframed {frame_idx} frames ({src_w}x{src_h} -> {W}x{H}) | "
+        f"Face detections={faces_detected_count} | Punchline zoom at {punchline_rel_sec:.1f}s"
     )
-    return "audio" in (res.stdout or "").lower()
+    return {"frames_rendered": frame_idx, "face_detections": faces_detected_count}
 
 
 # ==============================================================================
-# 1. سكانار الرؤية الذكي عبر Groq Vision (فحص الكروما + الخلفية + الفيديو النهائي)
+# 3. تفريغ الكلمات وتوليد الترجمة التفاعلية (Faster-Whisper -> Dynamic ASS)
 # ==============================================================================
-def _call_groq_vision_json(image_bytes: bytes, prompt: str) -> dict:
+def transcribe_words(wav_16k_path: str) -> list:
+    model = _get_whisper_model()
+    segments, _ = model.transcribe(wav_16k_path, language="en", word_timestamps=True, vad_filter=False)
+    words = []
+    for seg in segments:
+        if not seg.words:
+            continue
+        for w in seg.words:
+            token = (w.word or "").strip()
+            if token:
+                words.append((token, float(w.start), float(w.end)))
+    return words
+
+
+def _fmt_ass_time(sec: float) -> str:
+    sec = max(0.0, float(sec))
+    h = int(sec // 3600)
+    m = int((sec % 3600) // 60)
+    s = int(sec % 60)
+    cs = int(round((sec - int(sec)) * 100))
+    if cs >= 100:
+        cs = 99
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def _escape_ass(text: str) -> str:
+    t = str(text or "").replace("\\", "").replace("{", "").replace("}", "")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def generate_dynamic_ass(wav_16k_path: str, ass_path: str) -> list:
+    """يبني ملف ترجمة ASS احترافي متزامن كلمة بكلمة باللون الأصفر والحد الأسود العريض."""
+    words = transcribe_words(wav_16k_path)
+    if len(words) < 16:
+        raise RuntimeError(f"Faster-Whisper detected too few spoken words ({len(words)}).")
+
+    header = (
+        "[Script Info]\n"
+        "ScriptType: v4.00+\n"
+        f"PlayResX: {config.VIDEO_WIDTH}\n"
+        f"PlayResY: {config.VIDEO_HEIGHT}\n"
+        "WrapStyle: 2\n"
+        "ScaledBorderAndShadow: yes\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: CapStyle,DejaVu Sans,76,&H00FFFFFF,&H0000FFFF,&H00000000,&H88000000,"
+        "-1,0,0,0,100,100,0,0,1,7,3,2,70,70,420,1\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+
+    lines = [header]
+    chunk_size = 3
+    for i in range(0, len(words), chunk_size):
+        chunk = words[i:i + chunk_size]
+        for active_idx, (_, w_start, w_end) in enumerate(chunk):
+            if active_idx + 1 < len(chunk):
+                seg_end = max(w_end, chunk[active_idx + 1][1])
+            else:
+                seg_end = w_end + 0.08
+            if seg_end <= w_start:
+                seg_end = w_start + 0.08
+
+            rendered_tokens = []
+            for j, (tok, _, _) in enumerate(chunk):
+                clean_tok = _escape_ass(tok).upper()
+                if not clean_tok:
+                    continue
+                if j == active_idx:
+                    rendered_tokens.append(
+                        f"{{\\c&H0000EAFF&\\t(0,65,\\fscx112\\fscy112)\\t(65,135,\\fscx100\\fscy100)}}"
+                        f"{clean_tok}{{\\c&H00FFFFFF&}}"
+                    )
+                else:
+                    rendered_tokens.append(clean_tok)
+
+            if rendered_tokens:
+                lines.append(
+                    f"Dialogue: 1,{_fmt_ass_time(w_start)},{_fmt_ass_time(seg_end)},CapStyle,,0,0,0,,"
+                    f"{' '.join(rendered_tokens)}\n"
+                )
+
+    with open(ass_path, "w", encoding="utf-8") as f:
+        f.writelines(lines)
+
+    print(f"[Captions] Generated word-by-word ASS captions ({len(words)} words)")
+    return words
+
+
+# ==============================================================================
+# 4. طبقة الهوك العلوي وشارة إسناد الرخصة (Creative Commons Attribution) بـ Pillow
+# ==============================================================================
+def _load_bold_font(size: int) -> ImageFont.FreeTypeFont:
+    for fp in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ):
+        if os.path.exists(fp):
+            return ImageFont.truetype(fp, size=size)
+    return ImageFont.load_default()
+
+
+def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_w: int) -> list:
+    words = text.split()
+    lines, cur = [], []
+    for w in words:
+        test = " ".join(cur + [w])
+        bb = draw.textbbox((0, 0), test, font=font)
+        if bb[2] - bb[0] <= max_w or not cur:
+            cur.append(w)
+        else:
+            lines.append(" ".join(cur))
+            cur = [w]
+    if cur:
+        lines.append(" ".join(cur))
+    return lines or [text]
+
+
+def render_top_hook_and_credit_png(out_png: str, hook_banner: str, source_channel: str):
+    """
+    يرسم بطاقة الهوك الكوميدي العلوية + شارة إسناد المصدر (CC BY) بشفافية نظيفة
+    داخل المنطقة الآمنة ليوتيوب Shorts دون تغطية وجه المتحدث أو الترجمة.
+    """
+    W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    # 1. بطاقة الهوك العلوية (y = 148..)
+    hook_font = _load_bold_font(46)
+    hook_lines = _wrap_text(draw, hook_banner.strip(), hook_font, max_w=850)[:2]
+    lh = 60
+    box_h = len(hook_lines) * lh + 38
+    box_w = 920
+    bx0 = (W - box_w) // 2
+    by0 = 148
+    bx1 = bx0 + box_w
+    by1 = by0 + box_h
+
+    draw.rounded_rectangle([bx0 + 6, by0 + 8, bx1 + 6, by1 + 8], radius=26, fill=(0, 0, 0, 115))
+    draw.rounded_rectangle([bx0, by0, bx1, by1], radius=26, fill=(255, 255, 255, 240))
+
+    ty = by0 + 19
+    for ln in hook_lines:
+        bb = draw.textbbox((0, 0), ln, font=hook_font)
+        tw = bb[2] - bb[0]
+        draw.text(((W - tw) // 2, ty), ln, font=hook_font, fill=(18, 20, 26, 255))
+        ty += lh
+
+    # 2. شارة إسناد المصدر القانوني (CC BY) أسفل بطاقة الهوك مباشرة بخط أنيق وخفيف
+    clean_ch = re.sub(r"[^A-Za-z0-9\s_\-\.&]", "", str(source_channel or "Creator")).strip()[:26] or "Creator"
+    credit_txt = f"CC BY: {clean_ch}"
+    cr_font = _load_bold_font(26)
+    bb = draw.textbbox((0, 0), credit_txt, font=cr_font)
+    cw, ch = bb[2] - bb[0], bb[3] - bb[1]
+    px0 = (W - (cw + 36)) // 2
+    py0 = by1 + 14
+    draw.rounded_rectangle([px0, py0, px0 + cw + 36, py0 + ch + 18], radius=16, fill=(12, 14, 20, 165))
+    draw.text((px0 + 18, py0 + 7), credit_txt, font=cr_font, fill=(225, 230, 240, 235))
+
+    img.save(out_png, format="PNG")
+
+
+# ==============================================================================
+# 5. الطبقة السادسة من السكانار: المراجعة البصرية النهائية بـ Groq Vision
+# ==============================================================================
+def verify_final_contact_sheet(grid_jpg_bytes: bytes, episode: dict) -> tuple:
     if not config.GROQ_API_KEY or not config.GROQ_VISION_MODELS:
-        return {"skipped": True}
+        return True, {"vision_final": "skipped_no_vision_model"}
 
-    b64 = base64.b64encode(image_bytes).decode("ascii")
+    b64 = base64.b64encode(grid_jpg_bytes).decode("ascii")
     headers = {
         "Authorization": f"Bearer {config.GROQ_API_KEY}",
         "Content-Type": "application/json",
     }
+    prompt = (
+        "You are the Final Release QA Auditor for a viral real-life comedy YouTube Shorts channel.\n"
+        f"Title: '{episode.get('title')}' | Top Hook: '{episode.get('hook_banner')}'.\n"
+        "This 3x2 contact sheet shows 6 frames from our FINAL rendered vertical comedy clip.\n"
+        "Reject (approved=false) ONLY for fatal visual/monetization defects:\n"
+        "1. Broken/corrupted video, solid black frames, or extreme distortion.\n"
+        "2. Huge ugly overlapping text, giant third-party watermarks, or unreadable broken captions.\n"
+        "3. Explicit, graphic, violent, or unsafe imagery that violates YouTube monetization rules.\n"
+        "Note: Real stand-up comedy/podcast footage cropped vertically with a clean white top hook card, small CC attribution pill, and bold yellow/white bottom captions is EXPECTED and GOOD.\n"
+        "Return ONLY JSON:\n"
+        '{"approved": true or false, "quality_score": 1-10, "reason": "short 12-word verdict"}'
+    )
 
     for model_name in config.GROQ_VISION_MODELS:
         payload = {
@@ -93,10 +551,7 @@ def _call_groq_vision_json(image_bytes: bytes, prompt: str) -> dict:
                     "role": "user",
                     "content": [
                         {"type": "text", "text": prompt},
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
-                        },
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
                     ],
                 }
             ],
@@ -108,920 +563,16 @@ def _call_groq_vision_json(image_bytes: bytes, prompt: str) -> dict:
                 txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt.strip())
                 s, e = txt.find("{"), txt.rfind("}")
                 if s != -1 and e > s:
-                    return json.loads(txt[s:e + 1])
+                    res = json.loads(txt[s:e + 1])
+                    approved = bool(res.get("approved", True))
+                    score = int(res.get("quality_score") or 8)
+                    reason = str(res.get("reason", "clean"))
+                    if not approved or score < 6:
+                        return False, f"Final Vision Audit blocked release (score={score}/10): {reason}"
+                    return True, {"vision_final_score": score, "vision_final_note": reason}
             else:
                 print(f"[Vision] {model_name} HTTP {resp.status_code}: {resp.text[:120]}")
         except Exception as e:
             print(f"[Vision] {model_name} error: {str(e)[:120]}")
 
-    return {"skipped": True}
-
-
-def verify_greenscreen_cat_vision(frame_bgr: np.ndarray, emotion: str) -> tuple:
-    h, w = frame_bgr.shape[:2]
-    scale = min(1.0, 480.0 / max(1, max(h, w)))
-    if scale < 1.0:
-        frame_bgr = cv2.resize(frame_bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
-    ok, buf = cv2.imencode(".jpg", frame_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
-    if not ok:
-        return True, "Encoding skipped"
-
-    prompt = (
-        f"You are inspecting a candidate green-screen cat meme clip for emotion '{emotion}'.\n"
-        "Return ONLY JSON:\n"
-        '{"approved": true or false, "has_cat": true or false, "has_green_screen": true or false, "has_heavy_text": true or false, "reason": "short reason"}\n'
-        "Approve ONLY if there is clearly a cat/animal meme over a solid green screen background without big distracting text covering the cat."
-    )
-    res = _call_groq_vision_json(buf.tobytes(), prompt)
-    if res.get("skipped"):
-        return True, "Vision skipped (OpenCV chroma verified)"
-
-    if not res.get("approved", False) or not res.get("has_cat", True) or not res.get("has_green_screen", True):
-        return False, f"Vision rejected green-screen clip ({res.get('reason', 'invalid')})"
-    if res.get("has_heavy_text", False):
-        return False, f"Vision rejected heavy text overlay ({res.get('reason', 'text')})"
-    return True, str(res.get("reason", "clean cat green screen"))
-
-
-def verify_background_vision(frame_bgr: np.ndarray, theme: str) -> tuple:
-    h, w = frame_bgr.shape[:2]
-    scale = min(1.0, 480.0 / max(1, max(h, w)))
-    if scale < 1.0:
-        frame_bgr = cv2.resize(frame_bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
-    ok, buf = cv2.imencode(".jpg", frame_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 78])
-    if not ok:
-        return True, "Encoding skipped"
-
-    prompt = (
-        f"Inspect this background scene for a human everyday comedy skit about: '{theme}'.\n"
-        "Return ONLY JSON:\n"
-        '{"approved": true or false, "has_stray_animal": true or false, "has_watermark": true or false, "reason": "short reason"}\n'
-        "Reject (approved=false) if there is any stray cat/dog/wild animal in the background, big text/watermark, or totally broken visuals."
-    )
-    res = _call_groq_vision_json(buf.tobytes(), prompt)
-    if res.get("skipped"):
-        return True, "Vision skipped"
-    if not res.get("approved", True) or res.get("has_stray_animal", False) or res.get("has_watermark", False):
-        return False, f"Background rejected ({res.get('reason', 'unsuitable')})"
-    return True, str(res.get("reason", "clean background"))
-
-
-def verify_final_contact_sheet(grid_jpg_bytes: bytes, episode: dict) -> tuple:
-    """الطبقة السادسة من السكانار: مراجعة شبكة 6 لقطات من الفيديو النهائي قبل الاعتماد."""
-    prompt = (
-        "You are the Final Release QA Auditor for a viral 'POV Cat Memes' YouTube Shorts channel.\n"
-        f"Title: '{episode.get('title')}' | Top Banner: '{episode.get('pov_banner')}'.\n"
-        "This 3x2 contact sheet shows 6 frames from our FINAL rendered Short.\n"
-        "Check ONLY for release-blocking defects:\n"
-        "1. Broken green screen (big bright green rectangle around the cats that failed chroma keying).\n"
-        "2. Unreadable, cut-off, or badly overlapping text.\n"
-        "3. Missing cats, solid black frames, or corrupted video.\n"
-        "Note: Animated meme cats composited cleanly over a slightly blurred room/office background with a top POV card, role pills, and bold bottom captions is the INTENDED viral format.\n"
-        "Return ONLY JSON:\n"
-        '{"approved": true or false, "quality_score": 1-10, "reason": "short 12-word verdict"}'
-    )
-    res = _call_groq_vision_json(grid_jpg_bytes, prompt)
-    if res.get("skipped"):
-        return True, {"vision_final": "skipped_no_vision_model"}
-
-    approved = bool(res.get("approved", True))
-    score = int(res.get("quality_score") or 8)
-    reason = str(res.get("reason", "clean"))
-    if not approved or score < 6:
-        return False, f"Final Vision Audit blocked release (score={score}/10): {reason}"
-    return True, {"vision_final_score": score, "vision_final_note": reason}
-
-
-# ==============================================================================
-# 2. تحليل الكروما تلقائياً (Auto-Sample Green + Bounding Box للقط + أفضل نافذة حركة)
-# ==============================================================================
-def analyze_greenscreen_clip(video_path: str) -> tuple:
-    """
-    يفحص مقطع الكروما الخضراء بدقة:
-    - يتحقق أن الخلفية فعلاً كروما خضراء قابلة للعزل.
-    - يقيس لون الأخضر الدقيق (Hex) تلقائياً من حواف المقطع.
-    - يحسب صندوق القص (Bounding Box) حول جسم القط فقط حتى يظهر بحجم كبير وممتاز.
-    - يحدد أفضل نقطة بداية تحتوي على حركة حقيقية.
-    """
-    cap = cv2.VideoCapture(video_path)
-    if not cap.isOpened():
-        return False, "OpenCV cannot open green-screen clip.", None
-
-    try:
-        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-        n_frames = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
-        src_dur = n_frames / max(1.0, fps)
-        src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-        src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-        if src_dur < 1.1 or src_w < 240 or src_h < 240:
-            return False, f"Clip too short or tiny ({src_w}x{src_h}, {src_dur:.1f}s).", None
-
-        scan_end = min(src_dur - 0.1, 12.0)
-        step = max(0.30, scan_end / 14.0)
-        green_bgr_samples = []
-        border_green_ratios = []
-        overall_green_ratios = []
-        fg_boxes = []
-        motion_scores = []
-        times = []
-        rep_frame = None
-        prev_gray = None
-
-        t = min(0.25, scan_end * 0.1)
-        while t <= scan_end:
-            cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                t += step
-                continue
-
-            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-            g_mask = (
-                (hsv[:, :, 0] >= 35) & (hsv[:, :, 0] <= 90)
-                & (hsv[:, :, 1] >= 70) & (hsv[:, :, 2] >= 55)
-            )
-            overall_ratio = float(np.mean(g_mask))
-            overall_green_ratios.append(overall_ratio)
-
-            bw = max(8, src_w // 12)
-            bh = max(8, src_h // 12)
-            border_mask = np.zeros((src_h, src_w), dtype=bool)
-            border_mask[:bh, :] = True
-            border_mask[-bh:, :] = True
-            border_mask[:, :bw] = True
-            border_mask[:, -bw:] = True
-            border_green = g_mask & border_mask
-            b_ratio = float(np.sum(border_green)) / max(1.0, float(np.sum(border_mask)))
-            border_green_ratios.append(b_ratio)
-
-            if np.any(border_green):
-                pts = frame[border_green]
-                if len(pts) > 50:
-                    idx_sample = np.linspace(0, len(pts) - 1, min(400, len(pts)), dtype=int)
-                    green_bgr_samples.append(pts[idx_sample])
-
-            fg_mask = (~g_mask).astype(np.uint8) * 255
-            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
-            fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, kernel)
-            ys, xs = np.where(fg_mask > 0)
-            if len(xs) > (src_w * src_h * 0.015):
-                x0 = int(np.percentile(xs, 1.5))
-                x1 = int(np.percentile(xs, 98.5))
-                y0 = int(np.percentile(ys, 1.5))
-                y1 = int(np.percentile(ys, 98.5))
-                fg_boxes.append((x0, y0, x1, y1))
-                if rep_frame is None and overall_ratio >= 0.22:
-                    rep_frame = frame.copy()
-
-            small_gray = cv2.cvtColor(cv2.resize(frame, (240, 135)), cv2.COLOR_BGR2GRAY)
-            mot = float(np.mean(cv2.absdiff(small_gray, prev_gray))) if prev_gray is not None else 0.0
-            prev_gray = small_gray
-            motion_scores.append(mot)
-            times.append(t)
-            t += step
-
-        if len(overall_green_ratios) < 3 or not green_bgr_samples:
-            return False, "No green-screen border pixels found.", None
-
-        med_overall = float(np.median(overall_green_ratios))
-        med_border = float(np.median(border_green_ratios))
-        if med_border < 0.42 or med_overall < 0.18 or med_overall > 0.94:
-            return (
-                False,
-                f"Not a clean green screen (border_green={med_border:.2f}, total_green={med_overall:.2f}).",
-                None,
-            )
-
-        if not fg_boxes:
-            return False, "No visible foreground subject over green screen.", None
-
-        all_g = np.vstack(green_bgr_samples)
-        med_b, med_g, med_r = [int(round(v)) for v in np.median(all_g, axis=0)]
-        hex_color = f"0x{med_r:02X}{med_g:02X}{med_b:02X}"
-
-        bx0 = min(b[0] for b in fg_boxes)
-        by0 = min(b[1] for b in fg_boxes)
-        bx1 = max(b[2] for b in fg_boxes)
-        by1 = max(b[3] for b in fg_boxes)
-        pad_x = max(14, int((bx1 - bx0) * 0.10))
-        pad_y = max(14, int((by1 - by0) * 0.10))
-
-        cx = max(0, bx0 - pad_x)
-        cy = max(0, by0 - pad_y)
-        cw = min(src_w - cx, (bx1 - bx0) + 2 * pad_x)
-        ch = min(src_h - cy, (by1 - by0) + 2 * pad_y)
-        cw = max(64, cw - (cw % 2))
-        ch = max(64, ch - (ch % 2))
-        if cx + cw > src_w:
-            cx = max(0, src_w - cw)
-        if cy + ch > src_h:
-            cy = max(0, src_h - ch)
-
-        best_start = 0.0
-        if len(motion_scores) > 2:
-            best_i = int(np.argmax(motion_scores[1:])) + 1
-            best_start = max(0.0, times[best_i] - 0.5)
-            if src_dur > 4.5:
-                best_start = min(best_start, max(0.0, src_dur - 4.2))
-            else:
-                best_start = 0.0
-
-        meta = {
-            "path": video_path,
-            "src_w": src_w,
-            "src_h": src_h,
-            "src_dur": round(src_dur, 2),
-            "hex_color": hex_color,
-            "similarity": 0.26,
-            "blend": 0.08,
-            "crop_x": int(cx),
-            "crop_y": int(cy),
-            "crop_w": int(cw),
-            "crop_h": int(ch),
-            "best_start": round(best_start, 2),
-            "border_green": round(med_border, 2),
-            "rep_frame": rep_frame,
-        }
-        return True, f"hex={hex_color}, crop={cw}x{ch}, green={med_border:.2f}", meta
-    finally:
-        cap.release()
-
-
-# ==============================================================================
-# 3. محرك جلب وتخزين ميمز القطط بالكروما الخضراء (Cache -> yt-dlp -> Pixabay)
-# ==============================================================================
-def _download_file(url: str, out_path: str):
-    with requests.get(url, stream=True, timeout=45, headers={"User-Agent": "PawComedyEngine/3.1"}) as r:
-        r.raise_for_status()
-        with open(out_path, "wb") as f:
-            for chunk in r.iter_content(chunk_size=65536):
-                if chunk:
-                    f.write(chunk)
-    if not os.path.exists(out_path) or os.path.getsize(out_path) < 40_000:
-        raise RuntimeError("Downloaded file too small or invalid.")
-
-
-def _ytdlp_search_candidates(query: str, limit: int = 4) -> list:
-    if _YT_BLOCKED_THIS_RUN:
-        return []
-    urls = []
-    try:
-        res = subprocess.run(
-            [
-                "yt-dlp",
-                "--flat-playlist",
-                "--dump-json",
-                "--no-warnings",
-                f"ytsearch{limit}:{query}",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        if res.returncode == 0 and res.stdout:
-            for line in res.stdout.splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    item = json.loads(line)
-                    dur = float(item.get("duration") or 0.0)
-                    vid_id = item.get("id")
-                    title = str(item.get("title") or "").lower()
-                    if vid_id and (dur == 0.0 or 1.8 <= dur <= 28.0):
-                        if "compilation" in title or "1 hour" in title:
-                            continue
-                        urls.append((f"https://www.youtube.com/watch?v={vid_id}", title))
-                except Exception:
-                    continue
-    except Exception as e:
-        print(f"[ChromaFetch] yt-dlp search skipped for '{query}': {str(e)[:120]}")
-    return urls
-
-
-def _ytdlp_download_clip(video_url: str, out_path: str) -> bool:
-    """يجرب عملاء yt-dlp ويكتشف حظر خوادم GitHub مبكراً لتوفير الدقائق."""
-    global _YT_DL_FAIL_COUNT, _YT_BLOCKED_THIS_RUN
-    if _YT_BLOCKED_THIS_RUN:
-        return False
-
-    if os.path.exists(out_path):
-        os.remove(out_path)
-
-    client_profiles = [
-        ["--extractor-args", "youtube:player_client=android_vr,ios"],
-        ["--extractor-args", "youtube:player_client=tv_embedded,mweb"],
-    ]
-
-    last_err = ""
-    for extra_args in client_profiles:
-        cmd = [
-            "yt-dlp",
-            "--no-playlist",
-            "--no-warnings",
-            "--geo-bypass",
-            "--max-filesize", "20M",
-            "-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[ext=mp4]/best",
-            "--merge-output-format", "mp4",
-            "-o", out_path,
-            *extra_args,
-            video_url,
-        ]
-        try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=35)
-            if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 35_000:
-                _YT_DL_FAIL_COUNT = 0
-                return True
-            last_err = (res.stderr or "")[-220:].replace("\n", " ")
-        except Exception as e:
-            last_err = str(e)[:160]
-        if os.path.exists(out_path):
-            os.remove(out_path)
-
-    _YT_DL_FAIL_COUNT += 1
-    if "sign in to confirm" in last_err.lower() or _YT_DL_FAIL_COUNT >= 3:
-        _YT_BLOCKED_THIS_RUN = True
-        print(f"[ChromaFetch] YouTube blocked runner IP ({last_err[:120]}). Switching directly to Pixabay Chroma!")
-    return False
-
-
-def _trim_and_cache_cat_meme(src_path: str, cache_path: str, best_start: float, src_dur: float):
-    """يقص مقطع الكروما إلى 5.5 ثوانٍ نظيفة وخفيفة (<1.5MB) لحفظه دائماً في المستودع مع صوته الحقيقي."""
-    if not os.path.exists(src_path):
-        raise RuntimeError(f"Source chroma file missing before trim: {src_path}")
-
-    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-    keep_dur = min(5.8, max(2.2, src_dur - best_start))
-    audio_args = ["-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2"] if has_audio_stream(src_path) else ["-an"]
-
-    run_ffmpeg([
-        "ffmpeg", "-y",
-        "-ss", f"{best_start:.2f}",
-        "-i", src_path,
-        "-t", f"{keep_dur:.2f}",
-        "-vf", "scale='min(960,iw)':-2:flags=lanczos,fps=30,format=yuv420p",
-        "-c:v", "libx264", "-preset", "fast", "-crf", "22",
-        *audio_args,
-        "-movflags", "+faststart",
-        cache_path,
-    ], f"cache_cat_meme_{os.path.basename(cache_path)}")
-
-
-def _pixabay_greenscreen_fallback(emotion: str, tmp_dl: str) -> tuple:
-    """
-    احتياطي Pixabay لمقاطع القطط بالكروما الخضراء مع منع حذف الملف عند النجاح
-    ومنع تكرار نفس المقطع لمشاعر مختلفة قدر الإمكان.
-    """
-    if not config.PIXABAY_API_KEY:
-        return False, None
-
-    queries = [
-        f"{emotion} cat green screen",
-        "cat green screen",
-        "green screen cat",
-        "funny cat green screen",
-        "kitten green screen",
-        "cat chroma key",
-    ]
-
-    # تمريرة أولى للبحث عن مقطع جديد لم يُستخدم لشعور آخر، ثم تمريرة ثانية عند نفاد المقاطع الفريدة
-    for allow_reuse in (False, True):
-        for q in queries:
-            cands = _search_pixabay_videos(q, allow_animals=True)
-            for c in cands[:8]:
-                if not allow_reuse and c["id"] in _USED_PX_CHROMA_IDS:
-                    continue
-                try:
-                    _download_file(c["url"], tmp_dl)
-                    ok, msg, meta = analyze_greenscreen_clip(tmp_dl)
-                    if ok:
-                        _USED_PX_CHROMA_IDS.add(c["id"])
-                        print(f"[PixabayChroma] APPROVED {c['id']} for '{emotion}' ({msg})")
-                        # لا نحذف tmp_dl هنا؛ سيتم حذفه بعد انتهاء _trim_and_cache_cat_meme
-                        return True, meta
-                    print(f"[PixabayChroma] Rejected {c['id']}: {msg}")
-                    if os.path.exists(tmp_dl):
-                        os.remove(tmp_dl)
-                except Exception as e:
-                    print(f"[PixabayChroma] Candidate {c['id']} error: {str(e)[:110]}")
-                    if os.path.exists(tmp_dl):
-                        os.remove(tmp_dl)
-    return False, None
-
-
-def get_cat_meme_asset(emotion: str, work_dir: str) -> dict:
-    """
-    يجلب مقطع قط ميمز كروما خضراء معتمد للشعور المطلوب:
-    1. يستخدم النسخة المحفوظة مسبقاً في assets/cat_memes/{emotion}.mp4 فوراً إن وجدت.
-    2. يحمّل ويفحص بالكروما + Groq Vision ويحفظها في المستودع لإعادة الاستخدام.
-    3. عند حظر يوتيوب ينتقل فوراً إلى Pixabay Chroma دون إضاعة الدقائق.
-    """
-    os.makedirs(config.CAT_MEME_ASSETS_DIR, exist_ok=True)
-    cache_path = os.path.join(config.CAT_MEME_ASSETS_DIR, f"{emotion}.mp4")
-
-    # 1. فحص المكتبة الدائمة في المستودع
-    if os.path.exists(cache_path) and os.path.getsize(cache_path) > 35_000:
-        ok, msg, meta = analyze_greenscreen_clip(cache_path)
-        if ok:
-            meta.pop("rep_frame", None)
-            print(f"[ChromaCache] Loaded verified cached meme '{emotion}' ({msg})")
-            return meta
-        else:
-            print(f"[ChromaCache] Cached '{emotion}' failed verification ({msg}); re-fetching...")
-            os.remove(cache_path)
-
-    # 2. جلب مقطع كروما خضراء حقيقي بصوته عبر yt-dlp (إن لم يُحظر)
-    spec = config.CAT_MEME_CATALOG.get(emotion, config.CAT_MEME_CATALOG["shocked"])
-    tmp_raw = os.path.join(work_dir, f"dl_cat_{emotion}.mp4")
-
-    if not _YT_BLOCKED_THIS_RUN:
-        for q in spec["queries"]:
-            if _YT_BLOCKED_THIS_RUN:
-                break
-            candidates = _ytdlp_search_candidates(q, limit=4)
-            for url, title in candidates:
-                if _YT_BLOCKED_THIS_RUN:
-                    break
-                print(f"[ChromaFetch] Testing '{emotion}' candidate: {title[:55]}")
-                if not _ytdlp_download_clip(url, tmp_raw):
-                    continue
-                try:
-                    ok, msg, meta = analyze_greenscreen_clip(tmp_raw)
-                    if not ok:
-                        print(f"[ChromaScan] Rejected '{title[:40]}': {msg}")
-                        continue
-
-                    rep = meta.pop("rep_frame", None)
-                    if rep is not None:
-                        vis_ok, vis_msg = verify_greenscreen_cat_vision(rep, emotion)
-                        if not vis_ok:
-                            print(f"[ChromaScan] Rejected by Vision: {vis_msg}")
-                            continue
-
-                    _trim_and_cache_cat_meme(tmp_raw, cache_path, meta["best_start"], meta["src_dur"])
-                    ok2, msg2, meta2 = analyze_greenscreen_clip(cache_path)
-                    if ok2:
-                        meta2.pop("rep_frame", None)
-                        print(f"[ChromaFetch] CACHED NEW MEME '{emotion}' ({msg2}) | audio={has_audio_stream(cache_path)}")
-                        return meta2
-                except Exception as e:
-                    print(f"[ChromaFetch] Candidate error: {str(e)[:120]}")
-                finally:
-                    if os.path.exists(tmp_raw):
-                        os.remove(tmp_raw)
-
-    # 3. احتياطي Pixabay Green Screen (يعمل بأمان دون حذف مبكر للملف)
-    ok_px, meta_px = _pixabay_greenscreen_fallback(emotion, tmp_raw)
-    if ok_px and meta_px:
-        try:
-            meta_px.pop("rep_frame", None)
-            _trim_and_cache_cat_meme(meta_px["path"], cache_path, meta_px["best_start"], meta_px["src_dur"])
-        finally:
-            if os.path.exists(tmp_raw):
-                os.remove(tmp_raw)
-
-        ok2, msg2, meta2 = analyze_greenscreen_clip(cache_path)
-        if ok2:
-            meta2.pop("rep_frame", None)
-            print(f"[ChromaFetch] CACHED PIXABAY MEME '{emotion}' ({msg2}) | audio={has_audio_stream(cache_path)}")
-            return meta2
-
-    # 4. احتياطي الشعور البديل أو أي مقطع كروما معتمد موجود بالفعل في المكتبة
-    fb_emotion = spec.get("fallback")
-    if fb_emotion and fb_emotion != emotion:
-        fb_path = os.path.join(config.CAT_MEME_ASSETS_DIR, f"{fb_emotion}.mp4")
-        if os.path.exists(fb_path):
-            ok_fb, _, meta_fb = analyze_greenscreen_clip(fb_path)
-            if ok_fb:
-                meta_fb.pop("rep_frame", None)
-                print(f"[ChromaFetch] Using verified fallback emotion '{fb_emotion}' for '{emotion}'")
-                return meta_fb
-
-    existing_memes = glob.glob(os.path.join(config.CAT_MEME_ASSETS_DIR, "*.mp4"))
-    for ex_path in existing_memes:
-        ok_ex, _, meta_ex = analyze_greenscreen_clip(ex_path)
-        if ok_ex:
-            meta_ex.pop("rep_frame", None)
-            print(f"[ChromaFetch] Reusing verified local meme '{os.path.basename(ex_path)}' for '{emotion}'")
-            return meta_ex
-
-    raise RuntimeError(
-        f"Failed to acquire any verified green-screen cat meme for '{emotion}'."
-    )
-
-
-# ==============================================================================
-# 4. محرك جلب خلفيات الأماكن الحقيقية النظيفة (Pixabay / Pexels — صفر حيوانات دخيلة)
-# ==============================================================================
-def _search_pixabay_videos(query: str, allow_animals: bool = False) -> list:
-    if not config.PIXABAY_API_KEY:
-        return []
-    key = (query.lower().strip(), allow_animals)
-    if key in _PIXABAY_VID_CACHE:
-        return _PIXABAY_VID_CACHE[key]
-
-    results = []
-    try:
-        resp = requests.get(
-            PIXABAY_VIDEO_URL,
-            params={
-                "key": config.PIXABAY_API_KEY,
-                "q": query,
-                "video_type": "film",
-                "safesearch": "true",
-                "per_page": 20,
-                "order": "popular",
-            },
-            timeout=25,
-        )
-        if resp.status_code == 200:
-            for h in resp.json().get("hits") or []:
-                tags = str(h.get("tags") or "").lower()
-                if not allow_animals and any(bad in tags for bad in ANIMAL_TAG_BLOCKLIST):
-                    continue
-                vids = h.get("videos") or {}
-                for tier in ("medium", "large", "small"):
-                    info = vids.get(tier) or {}
-                    url = info.get("url")
-                    w, ht = int(info.get("width") or 0), int(info.get("height") or 0)
-                    sz = int(info.get("size") or 0)
-                    if url and w >= config.MIN_CLIP_WIDTH and ht >= config.MIN_CLIP_HEIGHT:
-                        if tier == "large" and sz > 25_000_000 and vids.get("medium", {}).get("url"):
-                            continue
-                        results.append({
-                            "id": f"pxv_{h.get('id')}",
-                            "kind": "video",
-                            "url": url,
-                            "width": w,
-                            "height": ht,
-                            "duration": float(h.get("duration") or 6.0),
-                            "tags": tags,
-                        })
-                        break
-    except Exception as e:
-        print(f"[Background] Pixabay video search error: {str(e)[:120]}")
-
-    _PIXABAY_VID_CACHE[key] = results
-    return results
-
-
-def _search_pixabay_photos(query: str) -> list:
-    if not config.PIXABAY_API_KEY:
-        return []
-    key = query.lower().strip()
-    if key in _PIXABAY_IMG_CACHE:
-        return _PIXABAY_IMG_CACHE[key]
-
-    results = []
-    try:
-        resp = requests.get(
-            PIXABAY_IMAGE_URL,
-            params={
-                "key": config.PIXABAY_API_KEY,
-                "q": query,
-                "image_type": "photo",
-                "safesearch": "true",
-                "per_page": 18,
-                "order": "popular",
-            },
-            timeout=20,
-        )
-        if resp.status_code == 200:
-            for h in resp.json().get("hits") or []:
-                tags = str(h.get("tags") or "").lower()
-                if any(bad in tags for bad in ANIMAL_TAG_BLOCKLIST):
-                    continue
-                url = h.get("largeImageURL") or h.get("webformatURL")
-                if url:
-                    results.append({
-                        "id": f"pxi_{h.get('id')}",
-                        "kind": "image",
-                        "url": url,
-                        "tags": tags,
-                    })
-    except Exception as e:
-        print(f"[Background] Pixabay photo search error: {str(e)[:120]}")
-
-    _PIXABAY_IMG_CACHE[key] = results
-    return results
-
-
-def _search_pexels_videos(query: str) -> list:
-    if not config.PEXELS_API_KEY:
-        return []
-    key = query.lower().strip()
-    if key in _PEXELS_VID_CACHE:
-        return _PEXELS_VID_CACHE[key]
-
-    results = []
-    try:
-        resp = requests.get(
-            PEXELS_VIDEO_URL,
-            headers={"Authorization": config.PEXELS_API_KEY},
-            params={"query": query, "orientation": "portrait", "per_page": 12},
-            timeout=20,
-        )
-        if resp.status_code == 200:
-            for v in resp.json().get("videos") or []:
-                files = [
-                    f for f in (v.get("video_files") or [])
-                    if f.get("link") and int(f.get("width") or 0) >= config.MIN_CLIP_WIDTH
-                ]
-                if not files:
-                    continue
-                files.sort(key=lambda f: abs(int(f.get("height") or 0) - 1280))
-                pick = files[0]
-                results.append({
-                    "id": f"pxlv_{v.get('id')}",
-                    "kind": "video",
-                    "url": pick["link"],
-                    "width": int(pick.get("width") or 720),
-                    "height": int(pick.get("height") or 1280),
-                    "duration": float(v.get("duration") or 6.0),
-                    "tags": query.lower(),
-                })
-    except Exception as e:
-        print(f"[Background] Pexels search error: {str(e)[:120]}")
-
-    _PEXELS_VID_CACHE[key] = results
-    return results
-
-
-def fetch_clean_scene_background(bg_queries: list, theme: str, total_dur: float, out_bg_mp4: str, work_dir: str) -> str:
-    """
-    يجلب خلفية مكان حقيقي (مطبخ، مكتب، غرفة، فصل) خالية من الحيوانات ويجهزها بضبابية خفيفة
-    لتبرز شخصيات القطط والنصوص فوقها باحترافية عالية.
-    """
-    tmp_bg = os.path.join(work_dir, "raw_bg_cand")
-    queries = list(bg_queries or []) + ["modern apartment interior", "office room interior"]
-
-    for q in queries:
-        cands = _search_pexels_videos(q) + _search_pixabay_videos(q, allow_animals=False)
-        random.shuffle(cands)
-        for c in cands[:4]:
-            dl_path = tmp_bg + ".mp4"
-            try:
-                _download_file(c["url"], dl_path)
-                cap = cv2.VideoCapture(dl_path)
-                ok, frame = cap.read()
-                cap.release()
-                if not ok or frame is None:
-                    continue
-                vis_ok, vis_msg = verify_background_vision(frame, theme)
-                if not vis_ok:
-                    print(f"[Background] Skipped {c['id']}: {vis_msg}")
-                    continue
-
-                vf = (
-                    f"fps={config.FPS},"
-                    f"scale={config.VIDEO_WIDTH}:{config.VIDEO_HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
-                    f"crop={config.VIDEO_WIDTH}:{config.VIDEO_HEIGHT},"
-                    "gblur=sigma=2.2,eq=brightness=-0.06:contrast=1.05:saturation=1.04,format=yuv420p,setsar=1"
-                )
-                run_ffmpeg([
-                    "ffmpeg", "-y", "-stream_loop", "-1", "-i", dl_path,
-                    "-t", f"{total_dur + 2.0:.2f}",
-                    "-vf", vf,
-                    "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-r", str(config.FPS),
-                    "-an", out_bg_mp4,
-                ], "prepare_bg_video")
-                print(f"[Background] APPROVED real video scene ({c['id']} | q='{q}' | {vis_msg})")
-                return out_bg_mp4
-            except Exception as e:
-                print(f"[Background] Candidate {c['id']} error: {str(e)[:110]}")
-            finally:
-                if os.path.exists(dl_path):
-                    os.remove(dl_path)
-
-    for q in queries:
-        photos = _search_pixabay_photos(q)
-        random.shuffle(photos)
-        for p in photos[:4]:
-            dl_img = tmp_bg + ".jpg"
-            try:
-                _download_file(p["url"], dl_img)
-                frame = cv2.imread(dl_img)
-                if frame is None:
-                    continue
-                vis_ok, vis_msg = verify_background_vision(frame, theme)
-                if not vis_ok:
-                    continue
-
-                vf = (
-                    f"scale=1160:2062:force_original_aspect_ratio=increase:flags=lanczos,"
-                    f"crop=1160:2062,"
-                    f"crop={config.VIDEO_WIDTH}:{config.VIDEO_HEIGHT}:x='40+28*sin(0.35*t)':y='71+24*cos(0.28*t)',"
-                    "gblur=sigma=2.4,eq=brightness=-0.06:contrast=1.05,format=yuv420p,setsar=1"
-                )
-                run_ffmpeg([
-                    "ffmpeg", "-y", "-loop", "1", "-r", str(config.FPS), "-i", dl_img,
-                    "-t", f"{total_dur + 2.0:.2f}",
-                    "-vf", vf,
-                    "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-r", str(config.FPS),
-                    "-an", out_bg_mp4,
-                ], "prepare_bg_photo")
-                print(f"[Background] APPROVED real room photo ({p['id']} | q='{q}')")
-                return out_bg_mp4
-            except Exception as e:
-                print(f"[Background] Photo candidate error: {str(e)[:110]}")
-            finally:
-                if os.path.exists(dl_img):
-                    os.remove(dl_img)
-
-    raise RuntimeError("Failed to fetch a clean background scene from Pixabay/Pexels.")
-
-
-# ==============================================================================
-# 5. توليد طبقة التصميم والنصوص بـ Pillow (POV Banner + بطاقات الأدوار + الحوار)
-# ==============================================================================
-def _load_bold_font(size: int) -> ImageFont.FreeTypeFont:
-    candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-    ]
-    for fp in candidates:
-        if os.path.exists(fp):
-            return ImageFont.truetype(fp, size=size)
-    return ImageFont.load_default()
-
-
-def _wrap_lines_to_width(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_w: int) -> list:
-    words = text.split()
-    lines = []
-    cur = []
-    for w in words:
-        test = " ".join(cur + [w])
-        bbox = draw.textbbox((0, 0), test, font=font)
-        if bbox[2] - bbox[0] <= max_w or not cur:
-            cur.append(w)
-        else:
-            lines.append(" ".join(cur))
-            cur = [w]
-    if cur:
-        lines.append(" ".join(cur))
-    return lines or [text]
-
-
-def render_beat_ui_overlay(
-    out_png: str,
-    pov_banner: str,
-    line_text: str,
-    speaker: str,
-    char_a_label: str,
-    char_b_label: str,
-    has_b: bool,
-    cat_a_top_anchor: tuple,
-    cat_b_top_anchor: tuple = None,
-):
-    """
-    يرسم طبقة واجهة احترافية شفافة (1080x1920 RGBA) مضمونة المقاسات دون أي قص للنصوص:
-    - بطاقة POV بيضاء علوية نظيفة (نمط Shorts الفيروسي).
-    - شارات الأدوار فوق كل قط (ME / BOSS / MOM) مع تمييز المتحدث النشط.
-    - سطر الحوار الكوميدي العريض أسفل الشخصيات داخل المنطقة الآمنة ليوتيوب.
-    """
-    W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
-    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-
-    pov_font = _load_bold_font(48)
-    pov_lines = _wrap_lines_to_width(draw, pov_banner, pov_font, max_w=860)[:3]
-    line_h = 62
-    box_h = len(pov_lines) * line_h + 44
-    box_w = 940
-    bx0 = (W - box_w) // 2
-    by0 = 148
-    bx1 = bx0 + box_w
-    by1 = by0 + box_h
-
-    draw.rounded_rectangle([bx0 + 6, by0 + 8, bx1 + 6, by1 + 8], radius=28, fill=(0, 0, 0, 115))
-    draw.rounded_rectangle([bx0, by0, bx1, by1], radius=28, fill=(255, 255, 255, 245))
-
-    ty = by0 + 22
-    for ln in pov_lines:
-        bb = draw.textbbox((0, 0), ln, font=pov_font)
-        tw = bb[2] - bb[0]
-        draw.text(((W - tw) // 2, ty), ln, font=pov_font, fill=(18, 18, 22, 255))
-        ty += line_h
-
-    def draw_role_pill(cx: int, top_y: int, label: str, active: bool, is_a: bool):
-        pill_font = _load_bold_font(36)
-        bb = draw.textbbox((0, 0), label, font=pill_font)
-        tw, th = bb[2] - bb[0], bb[3] - bb[1]
-        pw = max(130, tw + 52)
-        ph = th + 28
-        px0 = max(30, min(W - pw - 30, cx - pw // 2))
-        py0 = max(by1 + 26, min(1100, top_y - ph - 18))
-        if active:
-            bg_col = (0, 194, 255, 245) if is_a else (255, 92, 66, 245)
-            txt_col = (12, 14, 18, 255) if is_a else (255, 255, 255, 255)
-            outline_col = (255, 255, 255, 255)
-        else:
-            bg_col = (35, 38, 46, 195)
-            txt_col = (210, 214, 222, 230)
-            outline_col = (120, 126, 138, 180)
-        draw.rounded_rectangle([px0, py0, px0 + pw, py0 + ph], radius=24, fill=bg_col, outline=outline_col, width=4)
-        draw.text((px0 + (pw - tw) // 2, py0 + (ph - th) // 2 - 4), label, font=pill_font, fill=txt_col)
-
-    draw_role_pill(cat_a_top_anchor[0], cat_a_top_anchor[1], char_a_label, active=(speaker in ("A", "BOTH")), is_a=True)
-    if has_b and cat_b_top_anchor:
-        draw_role_pill(cat_b_top_anchor[0], cat_b_top_anchor[1], char_b_label, active=(speaker in ("B", "BOTH")), is_a=False)
-
-    cap_font = _load_bold_font(62)
-    cap_lines = _wrap_lines_to_width(draw, line_text, cap_font, max_w=920)[:3]
-    cap_line_h = 76
-    cap_box_h = len(cap_lines) * cap_line_h + 44
-    cy0 = 1368
-    draw.rounded_rectangle([54, cy0, W - 54, cy0 + cap_box_h], radius=26, fill=(10, 12, 18, 195))
-
-    accent_col = (0, 210, 255, 255) if speaker == "A" else ((255, 102, 74, 255) if speaker == "B" else (255, 224, 51, 255))
-    draw.rounded_rectangle([54, cy0, 72, cy0 + cap_box_h], radius=8, fill=accent_col)
-
-    cur_y = cy0 + 22
-    text_fill = (255, 238, 88, 255) if speaker == "BOTH" else (255, 255, 255, 255)
-    for ln in cap_lines:
-        bb = draw.textbbox((0, 0), ln, font=cap_font)
-        tw = bb[2] - bb[0]
-        tx = (W - tw) // 2
-        draw.text(
-            (tx, cur_y),
-            ln,
-            font=cap_font,
-            fill=text_fill,
-            stroke_width=6,
-            stroke_fill=(0, 0, 0, 255),
-        )
-        cur_y += cap_line_h
-
-    img.save(out_png, format="PNG")
-
-
-# ==============================================================================
-# 6. مؤثرات ميمز واقعية وخفيفة (Vine Boom / Pop / Record Scratch) بلا موسيقى مزعجة
-# ==============================================================================
-def generate_meme_sfx_array(sfx_type: str, sr: int = 44100) -> np.ndarray:
-    kind = str(sfx_type or "none").lower()
-    if kind == "none":
-        return np.zeros(1, dtype=np.float32)
-
-    if kind == "vine_boom":
-        dur = 0.55
-        t = np.linspace(0.0, dur, int(sr * dur), endpoint=False)
-        freq = 36.0 + 98.0 * np.exp(-13.0 * t)
-        phase = 2.0 * math.pi * np.cumsum(freq) / sr
-        env = np.minimum(1.0, t / 0.008) * np.exp(-5.8 * t)
-        sig = np.tanh(2.1 * np.sin(phase)) * env
-        return (0.72 * sig).astype(np.float32)
-
-    if kind == "record_scratch":
-        dur = 0.28
-        n = int(sr * dur)
-        t = np.linspace(0.0, dur, n, endpoint=False)
-        rng = np.random.default_rng(7)
-        chirp_f = 950.0 * np.exp(-7.0 * t) + 180.0 * np.sin(2.0 * math.pi * 16.0 * t)
-        phase = 2.0 * math.pi * np.cumsum(np.maximum(80.0, chirp_f)) / sr
-        grit = 0.16 * rng.standard_normal(n)
-        env = np.sin(math.pi * (t / dur)) ** 0.7
-        return (0.45 * (np.sin(phase) + grit) * env).astype(np.float32)
-
-    dur = 0.075
-    t = np.linspace(0.0, dur, int(sr * dur), endpoint=False)
-    freq = 220.0 + 480.0 * (t / dur) ** 1.3
-    phase = 2.0 * math.pi * np.cumsum(freq) / sr
-    env = np.sin(math.pi * (t / dur)) ** 0.8 * np.exp(-11.0 * t)
-    return (0.50 * np.sin(phase) * env).astype(np.float32)
-
-
-def extract_cat_beat_audio(clip_path: str, duration: float, out_wav: str, sr: int = 44100) -> np.ndarray:
-    """يستخرج الصوت الحقيقي لميم القط بدقة عالية (أو يولّد مساراً نظيفاً عند غياب الصوت)."""
-    n_samples = max(1, int(round(duration * sr)))
-    if not has_audio_stream(clip_path):
-        return np.zeros((n_samples, 2), dtype=np.float32)
-
-    run_ffmpeg([
-        "ffmpeg", "-y",
-        "-stream_loop", "-1", "-i", clip_path,
-        "-t", f"{duration:.3f}",
-        "-vn", "-ar", str(sr), "-ac", "2", "-c:a", "pcm_s16le",
-        out_wav,
-    ], "extract_cat_meme_audio")
-
-    with wave.open(out_wav, "rb") as wf:
-        raw = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
-    data = raw.reshape(-1, 2)
-    if len(data) < n_samples:
-        data = np.vstack([data, np.zeros((n_samples - len(data), 2), dtype=np.float32)])
-    else:
-        data = data[:n_samples]
-
-    fade = min(int(0.035 * sr), n_samples // 4)
-    if fade > 0:
-        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
-        data[:fade] *= ramp
-        data[-fade:] *= ramp[::-1]
-
-    rms = float(np.sqrt(np.mean(data ** 2)))
-    if rms > 0.003:
-        gain = min(3.2, 0.14 / rms)
-        data = np.clip(data * gain, -0.92, 0.92)
-    return data
+    return True, {"vision_final": "skipped_rate_limit"}
