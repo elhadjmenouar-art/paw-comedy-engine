@@ -1,5 +1,5 @@
 import datetime
-import html
+import glob
 import json
 import os
 import random
@@ -8,15 +8,34 @@ import subprocess
 import urllib.parse
 import requests
 import config
+import media_engine as media
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+_SESSION_SEEN_IDS = set()
 
-# قائمة سوداء صارمة للمحتوى غير المناسب للربح أو المخالف لسياسات الإعلانات
-UNSAFE_TITLE_KEYWORDS = (
+# استعلامات مركّزة على الكوميديا الواقعية الإنجليزية المرخّصة (Creative Commons)
+ENGLISH_CC_COMEDY_QUERIES = [
+    "stand up comedy crowd work English",
+    "funny stand up comedy club",
+    "comedy podcast hilarious moment",
+    "funny street interview comedy",
+    "improv comedy funny scene",
+    "clean stand up comedy hilarious",
+    "dating relationships stand up comedy",
+    "work boss stand up comedy funny",
+    "parenting family stand up comedy",
+    "comedy open mic best set",
+]
+
+# قائمة سوداء للمحتوى غير الإنجليزي أو المنسوخ أو غير المناسب للإعلانات
+UNSAFE_OR_NON_EN_KEYWORDS = (
     "nsfw", "18+", "uncensored", "explicit", "roast battle brutal",
     "fight", "knockout", "prank gone wrong violent", "injury", "blood",
     "political debate", "election", "politics", "news report", "lecture",
     "sermon", "church", "compilation", "try not to laugh",
+    "hindi", "urdu", "tamil", "telugu", "punjabi", "kapil", "bollywood",
+    "spanish", "español", "arabic", "french", "russian", "portuguese",
+    "full special", "dvd rip", "kings of comedy", "def comedy jam", "comicstaan",
 )
 
 
@@ -120,9 +139,10 @@ def _search_cc_comedy_candidates(query: str, limit: int = 16) -> list:
                         if not vid_id or len(vid_id) != 11:
                             continue
                         low_t = title.lower()
-                        if any(bad in low_t for bad in UNSAFE_TITLE_KEYWORDS):
+                        if any(bad in low_t for bad in UNSAFE_OR_NON_EN_KEYWORDS):
                             continue
-                        if dur > 0 and not (config.MIN_SOURCE_DURATION <= dur <= config.MAX_SOURCE_DURATION):
+                        # نفضّل المقاطع بين 75 ثانية و12 دقيقة لسرعة تحميل الصوت وتفريغه
+                        if dur > 0 and not (75 <= dur <= 720):
                             continue
                         candidates.append({
                             "id": vid_id,
@@ -140,179 +160,18 @@ def _search_cc_comedy_candidates(query: str, limit: int = 16) -> list:
     return candidates
 
 
-def _vtt_ts_to_sec(ts: str) -> float:
-    ts = ts.strip().replace(",", ".")
-    parts = ts.split(":")
-    if len(parts) == 3:
-        return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
-    if len(parts) == 2:
-        return int(parts[0]) * 60 + float(parts[1])
-    return float(parts[0])
-
-
-def _parse_vtt_clean(vtt_path: str) -> list:
-    """ينظّف ملف ترجمة VTT ويزيل التكرار التلقائي في ترجمة يوتيوب ويعيد قائمة (start, end, text)."""
-    with open(vtt_path, "r", encoding="utf-8", errors="ignore") as f:
-        raw = f.read()
-
-    blocks = re.split(r"\r?\n\r?\n+", raw)
-    entries = []
-    time_re = re.compile(r"(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3})")
-
-    for blk in blocks:
-        lines = [ln.strip() for ln in blk.splitlines() if ln.strip()]
-        if not lines:
-            continue
-        t_idx = -1
-        m = None
-        for idx, ln in enumerate(lines):
-            m = time_re.search(ln)
-            if m:
-                t_idx = idx
-                break
-        if t_idx == -1 or not m:
-            continue
-
-        start_s = _vtt_ts_to_sec(m.group(1))
-        end_s = _vtt_ts_to_sec(m.group(2))
-        text_raw = " ".join(lines[t_idx + 1:])
-        text_raw = re.sub(r"<[^>]+>", " ", text_raw)
-        text_raw = html.unescape(text_raw)
-        text_clean = re.sub(r"\s+", " ", text_raw).strip()
-        if not text_clean or text_clean.lower() in ("[music]", "[applause]"):
-            continue
-
-        if entries:
-            prev_s, prev_e, prev_t = entries[-1]
-            if text_clean.lower() == prev_t.lower():
-                entries[-1] = (prev_s, max(prev_e, end_s), prev_t)
-                continue
-            if prev_t.lower() in text_clean.lower() and (start_s - prev_s) < 4.5:
-                entries[-1] = (prev_s, max(prev_e, end_s), text_clean)
-                continue
-            if text_clean.lower() in prev_t.lower() and (start_s - prev_s) < 3.0:
-                continue
-
-        entries.append((start_s, end_s, text_clean))
-
-    return entries
-
-
-def _find_english_vtt_urls(info: dict) -> list:
-    """يستخرج روابط ترجمة VTT الإنجليزية من بيانات yt-dlp (مع تفضيل الترجمة اليدوية ثم التلقائية)."""
-    preferred_keys = ("en", "en-orig", "en-US", "en-GB", "en-CA", "en-AU")
-    urls = []
-
-    for field in ("subtitles", "automatic_captions"):
-        tracks = info.get(field)
-        if not isinstance(tracks, dict) or not tracks:
-            continue
-
-        ordered_keys = []
-        for pk in preferred_keys:
-            if pk in tracks:
-                ordered_keys.append(pk)
-        for k in tracks.keys():
-            kl = str(k).lower()
-            if (kl == "en" or kl.startswith("en-") or kl.startswith("en_")) and k not in ordered_keys:
-                ordered_keys.append(k)
-
-        for key in ordered_keys:
-            fmts = tracks.get(key) or []
-            if not isinstance(fmts, list):
-                continue
-            for fmt in fmts:
-                if isinstance(fmt, dict) and str(fmt.get("ext", "")).lower() == "vtt" and fmt.get("url"):
-                    urls.append((field, key, fmt["url"]))
-                    break
-
-    return urls
-
-
-def _download_vtt_fast(vtt_urls: list, out_vtt: str) -> bool:
-    """يسحب ملف VTT مباشرة عبر curl (عبر WARP ثم مباشرة) خلال أقل من ثانية."""
-    proxy_opts = []
-    if config.YT_PROXY:
-        curl_proxy = config.YT_PROXY.replace("socks5://", "socks5h://")
-        proxy_opts.append(["--proxy", curl_proxy])
-    proxy_opts.append([])
-
-    for _, _, url in vtt_urls[:3]:
-        for p_args in proxy_opts:
-            if os.path.exists(out_vtt):
-                os.remove(out_vtt)
-            cmd = [
-                "curl", "-fsSL",
-                "--max-time", "18",
-                "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                *p_args,
-                "-o", out_vtt,
-                url,
-            ]
-            try:
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=22)
-                if res.returncode == 0 and os.path.exists(out_vtt) and os.path.getsize(out_vtt) > 150:
-                    with open(out_vtt, "r", encoding="utf-8", errors="ignore") as f:
-                        sample = f.read(1200)
-                    if "-->" in sample:
-                        return True
-            except Exception:
-                pass
-    return False
-
-
-def _download_vtt_ytdlp_fallback(video_url: str, video_id: str, tmp_dir: str, profile: list) -> str:
-    """مسار احتياطي عبر yt-dlp مع --no-simulate لحفظ ملف الترجمة فعلياً على القرص."""
-    sub_prefix = os.path.join(tmp_dir, f"sub_{video_id}")
-    for fn in os.listdir(tmp_dir):
-        if fn.startswith(f"sub_{video_id}"):
-            try:
-                os.remove(os.path.join(tmp_dir, fn))
-            except Exception:
-                pass
-
-    cmd = [
-        "yt-dlp",
-        "-q",
-        "--no-warnings",
-        "--no-playlist",
-        "--no-simulate",
-        "--skip-download",
-        "--socket-timeout", "15",
-        "--write-subs",
-        "--write-auto-subs",
-        "--sub-langs", "en,en-orig,en-US,en-GB",
-        "--sub-format", "vtt",
-        "-o", sub_prefix,
-        *profile,
-        video_url,
-    ]
-    try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=35)
-    except Exception:
-        return ""
-
-    vtt_files = [
-        os.path.join(tmp_dir, fn)
-        for fn in os.listdir(tmp_dir)
-        if fn.startswith(f"sub_{video_id}") and fn.endswith(".vtt")
-    ]
-    if not vtt_files:
-        return ""
-    vtt_files.sort(key=lambda p: (0 if ".en.vtt" in p else 1, len(p)))
-    return vtt_files[0]
-
-
-def _fetch_verified_cc_metadata_and_transcript(video_url: str, video_id: str, tmp_dir: str) -> tuple:
+def _fetch_verified_cc_and_transcribe_whisper(video_url: str, video_id: str, tmp_dir: str) -> tuple:
     """
-    1. يسحب بيانات الفيديو فقط عبر --dump-single-json ويتحقق بصرامة من رخصة Creative Commons.
-    2. يستخرج الترجمة الإنجليزية مباشرة من روابط البيانات (أو عبر yt-dlp --no-simulate كاحتياطي).
+    1. يتحقق من رخصة Creative Commons واللغة الإنجليزية عبر بيانات الفيديو.
+    2. يحمّل مسار الصوت الخفيف فقط (بدون فيديو) ويفرغه محلياً عبر Faster-Whisper
+       لتجاوز حظر روابط الترجمة في يوتيوب بالكامل.
     """
     os.makedirs(tmp_dir, exist_ok=True)
     last_err = ""
 
-    for profile in config.get_ytdlp_rescue_profiles()[:3]:
-        cmd = [
+    for profile in config.get_ytdlp_rescue_profiles()[:2]:
+        # الخطوة 1: فحص البيانات والرخصة
+        meta_cmd = [
             "yt-dlp",
             "-q",
             "--no-warnings",
@@ -324,7 +183,7 @@ def _fetch_verified_cc_metadata_and_transcript(video_url: str, video_id: str, tm
             video_url,
         ]
         try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=35)
+            res = subprocess.run(meta_cmd, capture_output=True, text=True, timeout=35)
             if res.returncode != 0 or not res.stdout.strip():
                 last_err = (res.stderr or "")[-200:].replace("\n", " ")
                 continue
@@ -341,46 +200,94 @@ def _fetch_verified_cc_metadata_and_transcript(video_url: str, video_id: str, tm
             if age_limit >= 18:
                 return False, f"Age-restricted video (age_limit={age_limit}).", None
 
+            lang_meta = str(info.get("language") or "").strip().lower()
+            if lang_meta and not lang_meta.startswith("en"):
+                return False, f"Non-English video language ({lang_meta}).", None
+
             dur = float(info.get("duration") or 0.0)
-            if not (config.MIN_SOURCE_DURATION <= dur <= config.MAX_SOURCE_DURATION):
-                return False, f"Duration {dur:.0f}s outside bounds.", None
+            if not (75 <= dur <= 720):
+                return False, f"Duration {dur:.0f}s outside fast-scan bounds (75-720s).", None
 
-            # جلب الترجمة الإنجليزية من الروابط داخل JSON أولاً (سريع جداً وموثوق)
-            vtt_urls = _find_english_vtt_urls(info)
-            vtt_path = os.path.join(tmp_dir, f"fast_{video_id}.vtt")
-            got_vtt = False
-            if vtt_urls:
-                got_vtt = _download_vtt_fast(vtt_urls, vtt_path)
+            # الخطوة 2: تحميل الصوت الخفيف فقط (حجم صغير جداً ~1-4 MB)
+            audio_tpl = os.path.join(tmp_dir, f"aud_{video_id}.%(ext)s")
+            dl_cmd = [
+                "yt-dlp",
+                "-q",
+                "--no-warnings",
+                "--no-playlist",
+                "--geo-bypass",
+                "--socket-timeout", "15",
+                "--max-filesize", "14M",
+                "-f", "worstaudio[ext=m4a]/worstaudio/bestaudio[abr<=96]/bestaudio",
+                "-o", audio_tpl,
+                *profile,
+                video_url,
+            ]
+            dl_res = subprocess.run(dl_cmd, capture_output=True, text=True, timeout=55)
+            aud_files = glob.glob(os.path.join(tmp_dir, f"aud_{video_id}.*"))
+            if dl_res.returncode != 0 or not aud_files:
+                last_err = (dl_res.stderr or "")[-200:].replace("\n", " ")
+                continue
 
-            # مسار احتياطي عبر yt-dlp --no-simulate إذا لم يُسحب الملف عبر curl
-            if not got_vtt:
-                fb_vtt = _download_vtt_ytdlp_fallback(video_url, video_id, tmp_dir, profile)
-                if fb_vtt:
-                    vtt_path = fb_vtt
-                    got_vtt = True
+            raw_audio = aud_files[0]
+            wav_16k = os.path.join(tmp_dir, f"scan_{video_id}_16k.wav")
+            try:
+                # تحويل أول 7 دقائق كحد أقصى إلى WAV 16kHz لتفريغ سريع جداً
+                ff_res = subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-i", raw_audio,
+                        "-t", "420", "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
+                        wav_16k,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=35,
+                )
+                if ff_res.returncode != 0 or not os.path.exists(wav_16k):
+                    return False, "Failed to convert candidate audio to 16kHz WAV.", None
 
-            if not got_vtt:
-                return False, "No downloadable English transcript available.", None
+                model = media._get_whisper_model()
+                segments, w_info = model.transcribe(wav_16k, beam_size=1, vad_filter=True)
+                det_lang = str(getattr(w_info, "language", "en") or "en").lower()
+                det_prob = float(getattr(w_info, "language_probability", 1.0) or 1.0)
 
-            entries = _parse_vtt_clean(vtt_path)
-            if len(entries) < 16:
-                return False, f"Transcript too sparse ({len(entries)} cues).", None
+                if det_lang != "en" or det_prob < 0.72:
+                    return False, f"Detected non-English speech ({det_lang}, prob={det_prob:.2f}).", None
 
-            channel = str(info.get("channel") or info.get("uploader") or "Creator").strip()
-            payload = {
-                "video_id": video_id,
-                "url": video_url,
-                "title": str(info.get("title") or "").strip(),
-                "channel": channel,
-                "license": license_str,
-                "duration": dur,
-                "entries": entries,
-            }
-            return True, "Verified CC + English transcript", payload
+                entries = []
+                total_words = 0
+                for seg in segments:
+                    txt = re.sub(r"\s+", " ", (seg.text or "")).strip()
+                    if not txt:
+                        continue
+                    entries.append((float(seg.start), float(seg.end), txt))
+                    total_words += len(txt.split())
+
+                if len(entries) < 12 or total_words < 55:
+                    return False, f"Spoken transcript too sparse ({len(entries)} segments, {total_words} words).", None
+
+                channel = str(info.get("channel") or info.get("uploader") or "Creator").strip()
+                payload = {
+                    "video_id": video_id,
+                    "url": video_url,
+                    "title": str(info.get("title") or "").strip(),
+                    "channel": channel,
+                    "license": license_str,
+                    "duration": dur,
+                    "entries": entries,
+                }
+                return True, f"Verified CC + Whisper English ({len(entries)} segments)", payload
+            finally:
+                for tmp_f in (raw_audio, wav_16k):
+                    if os.path.exists(tmp_f):
+                        try:
+                            os.remove(tmp_f)
+                        except Exception:
+                            pass
         except Exception as e:
             last_err = str(e)[:150]
 
-    return False, f"Metadata/sub fetch failed: {last_err}", None
+    return False, f"Metadata/audio scan failed: {last_err}", None
 
 
 def _build_transcript_window(entries: list, max_chars: int = 12500) -> str:
@@ -390,7 +297,7 @@ def _build_transcript_window(entries: list, max_chars: int = 12500) -> str:
     if len(full_text) <= max_chars:
         return full_text
 
-    start_idx = random.randint(min(5, len(lines) - 1), max(min(5, len(lines) - 1), len(lines) // 2))
+    start_idx = random.randint(min(4, len(lines) - 1), max(min(4, len(lines) - 1), len(lines) // 2))
     out = []
     size = 0
     for ln in lines[start_idx:]:
@@ -402,17 +309,17 @@ def _build_transcript_window(entries: list, max_chars: int = 12500) -> str:
 
 
 def _hunter_pick_funniest_clip(source_data: dict, transcript_chunk: str, recent_titles: list) -> dict:
-    """العقل الأول: صياد اللقطات الكوميدية الذي يحدد أضحك 24-38 ثانية في الفيديو."""
+    """العقل الأول: صياد اللقطات الكوميدية الذي يحدد أضحك 22-38 ثانية في الفيديو."""
     system_prompt = (
         "You are an elite viral YouTube Shorts Comedy Clip Editor (like Opus Clip's top human editor).\n"
-        "Your job is to scan a timestamped transcript of a REAL Creative Commons comedy video "
+        "Your job is to scan a timestamped transcript of a REAL Creative Commons English comedy video "
         "(stand-up comedy, crowd work, funny podcast, or hilarious interview) and extract the SINGLE FUNNIEST, "
         "most self-contained, advertiser-friendly moment for YouTube Shorts.\n\n"
-        "STRICT SELECTION RULES:\n"
+        "STRICT SELECTION & VIRALITY RULES:\n"
         "1. DURATION: (clip_end - clip_start) MUST be strictly between 22 and 38 seconds.\n"
         "2. SELF-CONTAINED JOKE: Must start right at the beginning of a clear setup sentence and end right AFTER the punchline + crowd laugh/reaction (never cut mid-word or mid-joke!).\n"
         "3. MONETIZATION SAFETY: Zero slurs, zero hate speech, zero graphic/sexual explicitness, zero heavy F-bomb profanity spam. Pick clean or PG-13 hilarious everyday humor (relationships, work, family, crowd work, relatable life).\n"
-        "4. TRANSFORMATIVE FRAMING: Write a short, witty top 'hook_banner' (4 to 8 words max) that frames the joke for scrollers without spoiling the punchline.\n"
+        "4. SCROLL-STOPPING HOOK: Write a short, punchy top 'hook_banner' (4 to 8 words max) that creates curiosity without spoiling the punchline.\n"
         "5. If the transcript has NO genuinely funny moment or is just boring talking/politics/lecture, set 'is_funny': false.\n"
         "Return ONLY valid JSON."
     )
@@ -448,7 +355,7 @@ def _hunter_pick_funniest_clip(source_data: dict, transcript_chunk: str, recent_
 
 
 def _auditor_verify_clip(proposal: dict, source_data: dict, clip_transcript: str) -> dict:
-    """العقل الثاني: مدقق الكوميديا وأمان تحقيق الدخل قبل تحميل الفيديو."""
+    """العقل الثاني: مدقق الكوميديا وأمان تحقيق الدخل قبل تحميل الفيديو عالي الدقة."""
     system_prompt = (
         "You are a ruthless YouTube Shorts Monetization & Comedy Quality Auditor.\n"
         "Inspect the selected clip transcript and metadata, and either APPROVE+UPGRADE it or REJECT it.\n"
@@ -496,45 +403,45 @@ def _extract_segment_text(entries: list, start_s: float, end_s: float) -> str:
 
 def discover_and_select_comedy_clip(work_dir: str) -> dict:
     """
-    يبحث تلقائياً في فيديوهات الكوميديا الواقعية المرخّصة (Creative Commons)،
-    يفحص الترجمة عبر العقل المزدوج، ويعيد أفضل لقطة معتمدة وجاهزة للتحميل والقص.
+    يبحث تلقائياً في فيديوهات الكوميديا الإنجليزية المرخّصة (Creative Commons)،
+    يفرّغ الصوت محلياً عبر Faster-Whisper، ويختار أضحك لقطة معتمدة لتحقيق الدخل.
     """
     history = load_history()
-    seen_vid_ids = {h.get("source_video_id") for h in history[-40:] if h.get("source_video_id")}
+    history_ids = {h.get("source_video_id") for h in history[-50:] if h.get("source_video_id")}
     recent_titles = [h.get("title", "") for h in history[-10:] if h.get("title")]
 
-    queries = list(config.CC_COMEDY_QUERIES)
+    queries = list(ENGLISH_CC_COMEDY_QUERIES)
     random.shuffle(queries)
-    sub_tmp = os.path.join(work_dir, "subs_tmp")
+    sub_tmp = os.path.join(work_dir, "audio_scan_tmp")
 
     checked_videos = 0
-    max_checks = 10
+    max_checks = 5
 
-    for q in queries[:6]:
+    for q in queries[:4]:
         if checked_videos >= max_checks:
             break
 
-        print(f"[Research] Searching Creative Commons real comedy: '{q}'")
+        print(f"[Research] Searching English Creative Commons comedy: '{q}'")
         cands = _search_cc_comedy_candidates(q, limit=14)
         random.shuffle(cands)
 
         for cand in cands:
             if checked_videos >= max_checks:
                 break
-            if cand["id"] in seen_vid_ids:
+            if cand["id"] in history_ids or cand["id"] in _SESSION_SEEN_IDS:
                 continue
-            seen_vid_ids.add(cand["id"])
+            _SESSION_SEEN_IDS.add(cand["id"])
 
             checked_videos += 1
             print(f"[Research] Inspecting CC candidate #{checked_videos}/{max_checks}: {cand['title'][:60]} ({cand['id']})")
-            ok, msg, src_data = _fetch_verified_cc_metadata_and_transcript(cand["url"], cand["id"], sub_tmp)
+            ok, msg, src_data = _fetch_verified_cc_and_transcribe_whisper(cand["url"], cand["id"], sub_tmp)
             if not ok or not src_data:
                 print(f"[Research] Skipped {cand['id']}: {msg}")
                 continue
 
             print(
                 f"[Research] VERIFIED CC VIDEO: '{src_data['title'][:55]}' | "
-                f"Creator: {src_data['channel']} | {len(src_data['entries'])} cues"
+                f"Creator: {src_data['channel']} | {len(src_data['entries'])} segments"
             )
             chunk = _build_transcript_window(src_data["entries"])
 
@@ -551,6 +458,7 @@ def discover_and_select_comedy_clip(work_dir: str) -> dict:
                     print(f"[Brain Hunter] Skipped {cand['id']}: Invalid clip duration ({c_dur:.1f}s).")
                     continue
 
+                # هامش أمان لضمان التقاط بداية الجملة وضحك النهاية كاملاً
                 c_start = max(0.0, round(c_start - 0.8, 2))
                 c_end = min(src_data["duration"], round(c_end + 1.4, 2))
                 if c_end - c_start > config.MAX_DURATION - 1.5:
@@ -616,5 +524,5 @@ def discover_and_select_comedy_clip(work_dir: str) -> dict:
                 print(f"[Brain] Evaluation error on {cand['id']}: {str(e)[:150]}")
 
     raise RuntimeError(
-        "Could not find a verified Creative Commons funny clip with English transcript after scanning candidates."
+        "Could not find a verified English Creative Commons funny clip after scanning candidates."
     )
