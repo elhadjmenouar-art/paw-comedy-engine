@@ -472,4 +472,96 @@ def _normalize_and_validate(ep: dict, star: dict, angle: dict) -> tuple:
                     clean_qs.append(sq)
 
             # ضمان وجود 3 مستويات بحث حقيقية دائماً لمنع أي فشل
-            for 
+            for fb in fallbacks:
+                if len(clean_qs) >= 3:
+                    break
+                if fb not in clean_qs:
+                    clean_qs.append(fb)
+            if species not in clean_qs:
+                clean_qs.append(species)
+
+            norm_shots.append({
+                "search_queries": clean_qs[:4],
+                "visual_expectation": str(
+                    (sh.get("visual_expectation") if isinstance(sh, dict) else "")
+                    or f"real {star['star_animal']} at home"
+                )[:140],
+                "snap_zoom": bool(sh.get("snap_zoom", False)) if isinstance(sh, dict) else False,
+            })
+
+        normalized_beats.append({
+            "text": text,
+            "pace": pace,
+            "sfx": sfx,
+            "shots": norm_shots,
+        })
+
+    if not (config.MIN_SCRIPT_WORDS <= total_words <= config.MAX_SCRIPT_WORDS):
+        return False, f"Total script words ({total_words}) outside optimal Shorts range ({config.MIN_SCRIPT_WORDS}-{config.MAX_SCRIPT_WORDS})."
+
+    qa_score = int(ep.get("brain_qa_score") or 8)
+    if qa_score < config.MIN_BRAIN_QA_SCORE:
+        return False, f"Brain Auditor rejected draft (score={qa_score} < {config.MIN_BRAIN_QA_SCORE})."
+
+    title = str(ep.get("title") or f"POV: Living With a Dramatic {star['star_animal'].title()}").strip()[:75]
+    hook_overlay = str(ep.get("hook_overlay") or f"POV: {star['star_animal'].title()} Logic").strip()
+    hook_overlay = " ".join(hook_overlay.split()[:6])
+    desc = str(ep.get("description") or f"{title} #shorts #funnyanimals #{species}s").strip()
+    if "#shorts" not in desc.lower():
+        desc = f"{desc} #shorts"
+    pinned = str(ep.get("pinned_comment") or "Be honest, am I wrong or is my human overreacting?").strip()
+    fp = str(ep.get("topic_fingerprint") or f"{star['species_tag']}_{angle['format_type']}").strip()
+
+    clean_episode = {
+        "title": title,
+        "hook_overlay": hook_overlay,
+        "description": desc,
+        "pinned_comment": pinned,
+        "topic_fingerprint": fp,
+        "format_type": angle["format_type"],
+        "character_id": star["character_id"],
+        "star_animal": star["star_animal"],
+        "species_tag": species,
+        "voice_id": star["voice_id"],
+        "voice_rate": star["voice_rate"],
+        "music_mood": angle["music_mood"],
+        "narration_beats": normalized_beats,
+        "word_count": total_words,
+        "brain_qa_score": qa_score,
+        "brain_qa_notes": str(ep.get("brain_qa_notes", "Passed smart audit.")),
+    }
+    return True, clean_episode
+
+
+def generate_episode() -> dict:
+    """يشغّل العقل المزدوج (الكاتب + المدقق الذكي) مع إعادة المحاولة تلقائياً حتى إخراج سيناريو مثالي."""
+    history = load_history()
+    recent_titles = [h.get("title", "") for h in history[-10:] if h.get("title")]
+    season_ctx = get_us_season_context()
+    trends = fetch_live_pet_trends()
+
+    last_err = "Unknown generation failure."
+    for attempt in range(1, 4):
+        star, angle = _pick_fresh_combo(history)
+        print(
+            f"[Brain] Attempt {attempt}/3 | Star={star['star_animal']} | "
+            f"Format={angle['format_type']} | Mood={angle['music_mood']}"
+        )
+        try:
+            draft = _director_generate_draft(star, angle, season_ctx, trends, recent_titles)
+            audited = _auditor_review_and_fix(draft, star)
+            ok, result = _normalize_and_validate(audited, star, angle)
+            if ok:
+                print(
+                    f"[Brain Auditor] APPROVED | Score={result['brain_qa_score']}/10 | "
+                    f"Words={result['word_count']} | Title='{result['title']}' | "
+                    f"Notes: {result['brain_qa_notes']}"
+                )
+                return result
+            last_err = str(result)
+            print(f"[Brain Auditor] Rejected attempt {attempt}: {last_err}")
+        except Exception as e:
+            last_err = str(e)
+            print(f"[Brain] Attempt {attempt} error: {last_err}")
+
+    raise RuntimeError(f"Smart Brain failed to produce a validated script after 3 attempts: {last_err}")
