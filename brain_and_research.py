@@ -4,71 +4,162 @@ import os
 import random
 import re
 import subprocess
-import urllib.parse
 import requests
 import config
 
-GROQ_BASE_URL = "https://api.groq.com/openai/v1"
-GROQ_PREFERRED_MODELS = [
-    "openai/gpt-oss-120b",
-    "qwen/qwen3.6-27b",
-    "openai/gpt-oss-20b",
-    "llama-3.3-70b-versatile",
-    "llama-3.1-8b-instant",
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+
+# ملفات تعريف الأبطال المتوافقة 100% مع مكتبة Pixabay الحقيقية
+STAR_PROFILES = [
+    {
+        "character_id": "barnaby_orange_cat",
+        "star_animal": "orange cat",
+        "species_tag": "cat",
+        "persona": "entitled dramatic orange tabby cat who thinks he owns the house and pays zero rent",
+        "voice_id": "en-US-AndrewMultilingualNeural",
+        "voice_rate": "+8%",
+        "fallback_queries": [
+            "orange cat staring",
+            "funny cat face",
+            "cat looking angry",
+            "ginger cat home",
+            "cat eyes close up",
+            "cat grooming",
+        ],
+    },
+    {
+        "character_id": "shadow_black_cat",
+        "star_animal": "black cat",
+        "species_tag": "cat",
+        "persona": "sarcastic judgmental black cat who secretly runs the house like a strict CEO",
+        "voice_id": "en-US-BrianMultilingualNeural",
+        "voice_rate": "+7%",
+        "fallback_queries": [
+            "black cat staring",
+            "black cat eyes",
+            "cat staring camera",
+            "cat indoors",
+            "cat yawning",
+            "cat sitting sofa",
+        ],
+    },
+    {
+        "character_id": "luna_tabby_cat",
+        "star_animal": "tabby cat",
+        "species_tag": "cat",
+        "persona": "passive-aggressive indoor house cat who rates her human servant 1 star daily",
+        "voice_id": "en-US-AvaMultilingualNeural",
+        "voice_rate": "+8%",
+        "fallback_queries": [
+            "cat staring camera",
+            "tabby cat face",
+            "cat eating food",
+            "cat playing home",
+            "cute cat looking",
+            "cat sleeping bed",
+        ],
+    },
+    {
+        "character_id": "cooper_golden",
+        "star_animal": "golden retriever dog",
+        "species_tag": "dog",
+        "persona": "overdramatic golden retriever who acts innocent after destroying pillows or stealing snacks",
+        "voice_id": "en-US-AndrewMultilingualNeural",
+        "voice_rate": "+9%",
+        "fallback_queries": [
+            "golden retriever face",
+            "funny dog staring",
+            "happy golden retriever",
+            "dog begging food",
+            "dog lying sofa",
+            "dog head tilt",
+        ],
+    },
+    {
+        "character_id": "zeus_husky",
+        "star_animal": "husky dog",
+        "species_tag": "dog",
+        "persona": "loud opinionated husky who complains dramatically about minor inconveniences",
+        "voice_id": "en-US-ChristopherNeural",
+        "voice_rate": "+9%",
+        "fallback_queries": [
+            "husky dog face",
+            "husky staring",
+            "funny dog barking",
+            "dog looking camera",
+            "husky indoors",
+            "dog playing",
+        ],
+    },
+    {
+        "character_id": "biscuit_pug",
+        "star_animal": "pug dog",
+        "species_tag": "dog",
+        "persona": "grumpy food-obsessed pug who judges everyone while breathing heavily",
+        "voice_id": "en-US-EmmaMultilingualNeural",
+        "voice_rate": "+7%",
+        "fallback_queries": [
+            "pug dog face",
+            "funny pug staring",
+            "dog eating snack",
+            "small dog sofa",
+            "cute dog eyes",
+            "dog sleeping",
+        ],
+    },
 ]
 
-# خريطة المواسم والذروات الأمريكية على مدار شهور السنة
-MONTHLY_US_THEMES = {
-    1: "New Year resolutions (quitting the gym in 3 minutes), post-holiday bills, freezing winter mornings, Dry January drama",
-    2: "Super Bowl snack heists, Valentine's Day third-wheeling drama, winter cabin fever, overpriced dinner dates",
-    3: "Spring cleaning chaos, Daylight Saving sleep deprivation, March Madness shouting, St. Patrick's Day",
-    4: "April Fools pranks gone wrong, US Tax Season panic, spring allergies, rainy muddy paws inside the house",
-    5: "Memorial Day BBQ grill theft, overly intense yard work, summer heat starting, Mother's Day chaos",
-    6: "Summer vacation road trips, cranking the AC thermostat wars, pool party disasters, Father's Day",
-    7: "4th of July fireworks drama, extreme summer heatwaves, iced coffee obsession, beach sand everywhere",
-    8: "Back-to-school panic, late summer laziness, air conditioner breaking down, airport travel nightmares",
-    9: "Pumpkin spice latte madness, Labor Day weekend ending, football season yelling, early fall hoodies",
-    10: "Ridiculous Halloween pet costumes, candy bowl theft, spooky house noises at 3 AM, autumn leaves",
-    11: "Thanksgiving turkey heist, chaotic family dinner guests, Black Friday shopping stampedes, travel delays",
-    12: "Destroying the Christmas tree, Secret Santa terrible gifts, holiday houseguests stealing the couch, freezing snow, New Year's Eve chaos",
-}
-
-DAY_OF_WEEK_VIBES = {
-    0: "Monday morning disbelief, hating alarms, desperate caffeine energy",
-    1: "Tuesday awkward everyday chaos and petty complaints",
-    2: "Midweek meltdown, ridiculous courtroom excuses, dramatic overreactions",
-    3: "Thursday fake productivity and plotting weekend mischief",
-    4: "Friday freedom energy, reckless spending, chaotic weekend plans",
-    5: "Saturday errands, vet/groomer betrayal, noisy houseguests, shopping drama",
-    6: "Sunday scaries, refusing to move from the couch, dreading tomorrow",
-}
-
-# أماكن متنوعة لكسر تكرار الخلفية في قالب التقييمات وقالب الفلاش باك
-REVIEW_LOCATIONS = [
-    "the neighborhood veterinary clinic",
-    "a fancy pet grooming spa",
-    "their human owner's living room and kitchen",
-    "a crowded airport boarding gate",
-    "a luxury pet-friendly hotel",
-    "the grocery store pet-food aisle",
-    "a chaotic family holiday dinner party",
-    "a suburban backyard barbecue",
-    "a drive-thru fast food window",
-    "a noisy weekend car road trip",
+# قوالب كوميدية مبنية حصراً على سلوكيات حقيقية متوفرة بكثرة في Pixabay
+COMEDY_ANGLES = [
+    {
+        "format_type": "empty_bowl_betrayal",
+        "premise": "The bottom 2% of the food bowl is visible, so the pet accuses the human of starvation and files a mental HR complaint.",
+        "music_mood": "playful_sneaky",
+    },
+    {
+        "format_type": "3am_zoomies_defense",
+        "premise": "Defending why sprinting across the house at 3 AM and waking up the human is actually a vital security service.",
+        "music_mood": "goofy_upbeat",
+    },
+    {
+        "format_type": "work_from_home_boss",
+        "premise": "Judging the human for staring at a glowing laptop all day instead of handing out snacks and belly rubs.",
+        "music_mood": "playful_sneaky",
+    },
+    {
+        "format_type": "guilty_crime_alibi",
+        "premise": "Caught red-handed after messing up the living room or stealing food, insisting with zero shame that the furniture exploded by itself.",
+        "music_mood": "dramatic_comedy",
+    },
+    {
+        "format_type": "expensive_bed_rejection",
+        "premise": "Explaining why the $90 luxury pet bed is garbage compared to an empty cardboard box or the middle of the human's pillow.",
+        "music_mood": "goofy_upbeat",
+    },
+    {
+        "format_type": "vet_trip_betrayal",
+        "premise": "Exposing the human's biggest lie: promising a fun car ride and pulling into the vet parking lot.",
+        "music_mood": "dramatic_comedy",
+    },
+    {
+        "format_type": "closed_door_crisis",
+        "premise": "The audacity of the human closing the bathroom or bedroom door for five seconds, treated like an international emergency.",
+        "music_mood": "playful_sneaky",
+    },
+    {
+        "format_type": "human_food_tax",
+        "premise": "Explaining the mandatory Cheese & Snack Tax whenever the human opens the fridge or eats dinner on the couch.",
+        "music_mood": "goofy_upbeat",
+    },
 ]
 
-COURT_OFFENSES = [
-    "toppling the fully decorated holiday tree at 3:04 AM",
-    "eating an entire unattended rotisserie chicken off the kitchen counter",
-    "shredding the brand-new living room sofa into confetti",
-    "calling 911 because the bottom of the food bowl became visible",
-    "stealing the warm spot on the couch from a visiting guest",
-    "staging a midnight zoomies sprint across the sleeping owner's face",
-    "knocking an expensive smartphone straight into a full water bowl",
-    "locking the human outside in the freezing rain to steal snacks",
-    "unplugging the Wi-Fi router during an important video call",
-    "raiding the grocery bags before the human even took off their shoes",
-]
+# كلمات خيالية محظورة في استعلامات البحث لأنها غير موجودة في فيديوهات Pixabay الحقيقية
+BANNED_QUERY_TERMS = (
+    "courtroom", "judge", "gavel", "lawyer", "lawsuit", "prison", "mugshot",
+    "iphone", "smartphone", "typing", "suit", "necktie", "briefcase",
+    "driving", "steering wheel", "cooking", "chef", "police officer",
+    "bank", "cashier", "restaurant waiter", "superhero", "spaceship", "alien",
+)
 
 
 def load_history() -> list:
@@ -85,361 +176,300 @@ def load_history() -> list:
 def record_episode_history(episode: dict, filename: str):
     history = load_history()
     history.append({
-        "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         "filename": filename,
         "title": episode.get("title", ""),
         "format_type": episode.get("format_type", ""),
         "character_id": episode.get("character_id", ""),
-        "location": episode.get("location", ""),
+        "species_tag": episode.get("species_tag", ""),
         "topic_fingerprint": episode.get("topic_fingerprint", ""),
     })
-    # الاحتفاظ بآخر 60 حلقة لمنع تكرار الأفكار على المدى الطويل
-    history = history[-60:]
     with open(config.HISTORY_FILE, "w", encoding="utf-8") as f:
-        json.dump(history, f, indent=2, ensure_ascii=False)
+        json.dump(history[-60:], f, indent=2, ensure_ascii=False)
 
 
-def get_seasonal_and_day_context() -> dict:
-    """يقرأ التاريخ الحالي تلقائياً لربط الكوميديا بالموسم الأمريكي وأيام الأسبوع."""
+def get_us_season_context() -> str:
     now = datetime.datetime.now(datetime.timezone.utc)
     month = now.month
     day = now.day
-    weekday = now.weekday()
+    weekday = now.strftime("%A")
 
-    # إذا كنا في آخر 3 أيام من الشهر نبدأ بالتلميح لموسم الشهر القادم (مثل نهاية نوفمبر -> ديسمبر)
-    next_month = 1 if month == 12 else month + 1
-    seasonal_note = MONTHLY_US_THEMES[month]
-    if day >= 28:
-        seasonal_note += f" | ALSO trending early next-month hype: {MONTHLY_US_THEMES[next_month]}"
+    if month == 11 and day >= 20:
+        season = "Late November / Thanksgiving & Black Friday week in the US (leftover turkey, online delivery boxes, cold weather)."
+    elif month == 12:
+        season = "December holiday season in the US (Christmas trees to knock over, cold winter blankets, delivery boxes)."
+    elif month == 1:
+        season = "January winter & New Year resolutions in the US (humans trying diets, freezing walks, staying under blankets)."
+    elif month == 2:
+        season = "February winter & Valentine's vibes in the US (cold mornings, cozy couch naps)."
+    elif month in (3, 4, 5):
+        season = "US Spring season (shedding fur everywhere, allergies, open windows, sunny naps)."
+    elif month in (6, 7, 8):
+        season = "US Summer season (hogging the air conditioner, ice cubes, lazy afternoons)."
+    elif month == 10:
+        season = "US October & Halloween season (spooky shadows at 3 AM, pumpkin spice chaos, crisp fall air)."
+    else:
+        season = "US Autumn cozy season (sweater weather, back-to-routine workdays, warm blankets)."
 
-    return {
-        "date_str": now.strftime("%B %d, %Y"),
-        "day_name": now.strftime("%A"),
-        "day_vibe": DAY_OF_WEEK_VIBES[weekday],
-        "seasonal_themes": seasonal_note,
-    }
+    return f"Today is {weekday}, {now.strftime('%B %d, %Y')}. Seasonal US vibe: {season}"
 
 
-def fetch_live_outlier_trends() -> str:
-    """يصطاد أحدث فيديوهات كوميديا الحيوانات (آخر 30 يوماً) ويفلترها بالمشاهدات والمدة."""
-    query = random.choice(config.TREND_QUERIES)
-    encoded_q = urllib.parse.quote_plus(query)
-    # sp=EgIIBA%3D%3D يفلتر نتائج يوتيوب لآخر 30 يوماً فقط (This Month)
-    search_targets = [
-        f"https://www.youtube.com/results?search_query={encoded_q}&sp=EgIIBA%3D%3D",
-        f"ytsearch12:{query}",
+def fetch_live_pet_trends() -> list:
+    """رادار خفيف يلتقط أنماط العناوين الرائجة في كوميديا الحيوانات الأمريكية على YouTube Shorts."""
+    queries = [
+        "ytsearch5:funny cat voiceover shorts",
+        "ytsearch5:funny dog voiceover shorts",
     ]
-
-    outliers = []
-    for target in search_targets:
-        try:
-            cmd = [
-                "yt-dlp",
-                "--flat-playlist",
-                "--dump-json",
-                "--playlist-end", "12",
-                "--no-warnings",
-                target,
-            ]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
-            for line in res.stdout.strip().splitlines():
+    q = random.choice(queries)
+    titles = []
+    try:
+        res = subprocess.run(
+            ["yt-dlp", "--flat-playlist", "--dump-json", "--no-warnings", q],
+            capture_output=True,
+            text=True,
+            timeout=16,
+        )
+        if res.returncode == 0 and res.stdout:
+            for line in res.stdout.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
                 try:
                     item = json.loads(line)
-                except json.JSONDecodeError:
+                    t = str(item.get("title", "")).strip()
+                    if t:
+                        titles.append(t[:85])
+                except Exception:
                     continue
-
-                title = (item.get("title") or "").strip()
-                views = item.get("view_count") or 0
-                duration = item.get("duration") or 0
-
-                if not title:
-                    continue
-                if duration and duration > 65:
-                    continue
-                outliers.append((int(views), title))
-
-            if outliers:
-                break
-        except Exception as e:
-            print(f"[Research] Trend scan fallback ({e})")
-
-    if outliers:
-        outliers.sort(key=lambda x: x[0], reverse=True)
-        top = outliers[:6]
-        formatted = [f"{title} ({views:,} views)" if views > 0 else title for views, title in top]
-        return " | ".join(formatted)
-
-    return (
-        "Guilty dog on trial for eating holiday dinner | Dramatic cat leaving a 1-star review of the vet | "
-        "POV your pet judges your life choices at 3 AM"
-    )
-
-
-def _extract_json(raw_text: str) -> dict:
-    """يستخرج كائن JSON بأمان حتى مع وسوم التفكير أو التنسيق الإضافي."""
-    cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL).strip()
-    cleaned = cleaned.replace("```json", "").replace("```", "").strip()
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        raise ValueError(f"No valid JSON object found: {cleaned[:160]}")
-    return json.loads(cleaned[start:end + 1])
-
-
-def _discover_groq_models() -> list:
-    try:
-        resp = requests.get(
-            f"{GROQ_BASE_URL}/models",
-            headers={"Authorization": f"Bearer {config.GROQ_API_KEY}"},
-            timeout=15,
-        )
-        if resp.status_code != 200:
-            return []
-        excluded = ("whisper", "tts", "guard", "embed", "audio", "orpheus", "playai", "vision")
-        models = []
-        for item in resp.json().get("data", []):
-            mid = item.get("id", "")
-            if mid and not any(bad in mid.lower() for bad in excluded):
-                models.append(mid)
-        return models
     except Exception as e:
-        print(f"[Brain] Could not list Groq models: {e}")
-        return []
+        print(f"[Brain] Live trend radar skipped safely: {e}")
+
+    return titles[:5]
 
 
-def _request_completion(url: str, api_key: str, model: str, system_prompt: str, user_prompt: str, extra_headers=None) -> dict:
+def _extract_json_object(raw_text: str) -> dict:
+    txt = (raw_text or "").strip()
+    txt = re.sub(r"^```(?:json)?\s*", "", txt)
+    txt = re.sub(r"\s*```$", "", txt)
+    start = txt.find("{")
+    end = txt.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        raise ValueError("No valid JSON object found in LLM response.")
+    return json.loads(txt[start:end + 1])
+
+
+def _call_groq_json(messages: list, temperature: float = 0.8) -> dict:
+    if not config.GROQ_API_KEY:
+        raise RuntimeError("GROQ_API_KEY is missing in GitHub Secrets.")
+
     headers = {
-        "Authorization": f"Bearer {api_key}",
+        "Authorization": f"Bearer {config.GROQ_API_KEY}",
         "Content-Type": "application/json",
     }
-    if extra_headers:
-        headers.update(extra_headers)
+    last_err = ""
 
-    payload = {
-        "model": model,
-        "messages": [
+    for model_name in config.GROQ_TEXT_MODELS:
+        payload = {
+            "model": model_name,
+            "messages": messages,
+            "temperature": temperature,
+            "response_format": {"type": "json_object"},
+        }
+        try:
+            resp = requests.post(GROQ_CHAT_URL, headers=headers, json=payload, timeout=45)
+            if resp.status_code == 200:
+                content = resp.json()["choices"][0]["message"]["content"]
+                return _extract_json_object(content)
+            last_err = f"{model_name} HTTP {resp.status_code}: {resp.text[:180]}"
+            print(f"[Brain] Groq model fallback ({last_err})")
+        except Exception as e:
+            last_err = f"{model_name} error: {str(e)[:160]}"
+            print(f"[Brain] Groq call note ({last_err})")
+
+    raise RuntimeError(f"All Groq text models failed. Last error: {last_err}")
+
+
+def _pick_fresh_combo(history: list) -> tuple:
+    recent_chars = {h.get("character_id") for h in history[-3:]}
+    recent_formats = {h.get("format_type") for h in history[-5:]}
+
+    char_pool = [c for c in STAR_PROFILES if c["character_id"] not in recent_chars] or STAR_PROFILES
+    fmt_pool = [f for f in COMEDY_ANGLES if f["format_type"] not in recent_formats] or COMEDY_ANGLES
+
+    return random.choice(char_pool), random.choice(fmt_pool)
+
+
+def _director_generate_draft(star: dict, angle: dict, season_ctx: str, trends: list, recent_titles: list) -> dict:
+    """الطبقة الأولى من العقل: كتابة سيناريو كوميدي أمريكي بضمير المتكلم متوافق مع الفيديو الحقيقي."""
+    system_prompt = (
+        "You are an elite viral US YouTube Shorts comedy writer and video director for '@CorporatePawsUs'.\n"
+        "CRITICAL SYSTEM ARCHITECTURE RULE:\n"
+        "Every single visual shot is fetched from REAL stock video clips on Pixabay (NO AI images, NO cartoons, NO fantasy).\n"
+        "Therefore:\n"
+        "1. Write ONLY hilarious FIRST-PERSON sarcastic monologues spoken BY the pet ('I', 'my human', 'bro', 'excuse me'). "
+        "NEVER write dry documentary or news-report narration like 'The prosecution argues' or 'Today we look at'.\n"
+        "2. Base every joke on REAL pet behaviors that exist in real home videos: staring angrily, yawning, eating, "
+        "sleeping on the couch/bed, looking guilty, begging for food, playing, hiding under blankets, tilting head, grooming.\n"
+        "3. NEVER ask for impossible stock video clips (NO courtrooms, NO judges, NO phones, NO driving, NO wearing suits).\n"
+        "4. Keep total spoken words STRICTLY between 55 and 85 words (so the final Short is a punchy 24-36 seconds).\n"
+        "5. Structure: 5 or 6 spoken narration beats. Each beat has exactly 2 visual shots (10 to 12 total shots).\n"
+        "   - Beat 1 MUST be a brutal scroll-stopping 1-sentence hook (pace='hook').\n"
+        "   - Middle beats escalate the petty drama with sharp American humor (pace='normal').\n"
+        "   - Final beat delivers a killer punchline + quick comment-bait question (pace='punchline').\n"
+        "6. Every shot MUST include 'search_queries': a list of 3 ultra-simple 2-to-3 word English stock video queries "
+        "STRICTLY featuring the SAME animal species (never switch species or ask for unrelated people).\n"
+        "Return ONLY valid JSON."
+    )
+
+    user_prompt = (
+        f"Create a fresh, laugh-out-loud YouTube Short episode.\n"
+        f"- Star Animal: {star['star_animal']} (species_tag MUST stay '{star['species_tag']}')\n"
+        f"- Persona: {star['persona']}\n"
+        f"- Comedy Premise ({angle['format_type']}): {angle['premise']}\n"
+        f"- Context: {season_ctx}\n"
+        f"- Current Viral Title Styles for inspiration (do not copy): {trends}\n"
+        f"- Recent channel titles to avoid repeating: {recent_titles}\n\n"
+        "Return JSON with EXACT schema:\n"
+        "{\n"
+        '  "title": "Punchy viral US Shorts title under 55 chars with 1 emoji",\n'
+        '  "hook_overlay": "2 to 5 bold words shown on screen for first 3 seconds (e.g. POV: 3 AM Zoomies)",\n'
+        '  "description": "Short funny caption + 3-4 targeted hashtags including #shorts #funnyanimals",\n'
+        '  "pinned_comment": "Short funny debate question to trigger US comments",\n'
+        '  "topic_fingerprint": "3_word_unique_slug",\n'
+        '  "narration_beats": [\n'
+        "    {\n"
+        '      "text": "Short punchy spoken line in first-person US English.",\n'
+        '      "pace": "hook" | "normal" | "punchline",\n'
+        '      "sfx": "pop" | "whoosh" | "boing" | "none",\n'
+        '      "shots": [\n'
+        "        {\n"
+        '          "search_queries": ["2-3 word real query 1", "2-3 word query 2", "broad animal query 3"],\n'
+        '          "visual_expectation": "Brief description of what real animal clip should show",\n'
+        '          "snap_zoom": true or false\n'
+        "        }\n"
+        "      ]\n"
+        "    }\n"
+        "  ]\n"
+        "}"
+    )
+
+    return _call_groq_json(
+        [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "temperature": 0.88,
-        "response_format": {"type": "json_object"},
-    }
-
-    resp = requests.post(url, headers=headers, json=payload, timeout=55)
-    if resp.status_code == 400 and "response_format" in resp.text.lower():
-        payload.pop("response_format", None)
-        resp = requests.post(url, headers=headers, json=payload, timeout=55)
-
-    if resp.status_code != 200:
-        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:220]}")
-
-    content = resp.json()["choices"][0]["message"]["content"]
-    return _extract_json(content)
-
-
-def _call_llm(system_prompt: str, user_prompt: str) -> dict:
-    if config.GROQ_API_KEY:
-        tried = set()
-        for model in GROQ_PREFERRED_MODELS:
-            tried.add(model)
-            try:
-                print(f"[Brain] Calling Groq ({model})...")
-                return _request_completion(
-                    f"{GROQ_BASE_URL}/chat/completions",
-                    config.GROQ_API_KEY,
-                    model,
-                    system_prompt,
-                    user_prompt,
-                )
-            except Exception as e:
-                print(f"[Brain] Groq ({model}) failed: {e}")
-
-        discovered = [m for m in _discover_groq_models() if m not in tried]
-        for model in discovered[:4]:
-            try:
-                print(f"[Brain] Calling auto-discovered Groq ({model})...")
-                return _request_completion(
-                    f"{GROQ_BASE_URL}/chat/completions",
-                    config.GROQ_API_KEY,
-                    model,
-                    system_prompt,
-                    user_prompt,
-                )
-            except Exception as e:
-                print(f"[Brain] Auto-discovered Groq ({model}) failed: {e}")
-
-    if config.OPENROUTER_API_KEY:
-        try:
-            print("[Brain] Calling OpenRouter (openrouter/free)...")
-            return _request_completion(
-                "https://openrouter.ai/api/v1/chat/completions",
-                config.OPENROUTER_API_KEY,
-                "openrouter/free",
-                system_prompt,
-                user_prompt,
-                extra_headers={"HTTP-Referer": "https://github.com/paw-comedy-engine"},
-            )
-        except Exception as e:
-            print(f"[Brain] OpenRouter failed: {e}")
-
-    raise RuntimeError("All LLM providers failed. Check GROQ_API_KEY in GitHub Secrets.")
-
-
-def _pick_next_format_and_character(history: list) -> tuple:
-    """يبدّل تلقائياً بين المحاكمة والتقييمات وينوّع الشخصيات لمنع أي تكرار."""
-    last_format = history[-1].get("format_type") if history else None
-    format_type = "one_star_review" if last_format == "pet_court" else "pet_court"
-
-    recent_chars = [h.get("character_id") for h in history[-2:]]
-    all_chars = list(config.CHARACTER_BIBLE.keys())
-    available_chars = [c for c in all_chars if c not in recent_chars] or all_chars
-    char_id = random.choice(available_chars)
-
-    return format_type, char_id
-
-
-def _validate_episode(data: dict, recent_fingerprints: set) -> bool:
-    if not isinstance(data, dict):
-        return False
-    required = ("title", "description", "pinned_comment", "topic_fingerprint", "location", "narration_beats")
-    for key in required:
-        if not data.get(key):
-            return False
-
-    fp = str(data["topic_fingerprint"]).strip().lower()
-    if fp in recent_fingerprints:
-        print(f"[Brain] Rejected duplicate topic fingerprint: {fp}")
-        return False
-
-    beats = data["narration_beats"]
-    if not isinstance(beats, list) or not (5 <= len(beats) <= 8):
-        print(f"[Brain] Invalid narration_beats count: {len(beats) if isinstance(beats, list) else 'N/A'}")
-        return False
-
-    total_shots = 0
-    for beat in beats:
-        if not isinstance(beat, dict):
-            return False
-        if not str(beat.get("text", "")).strip():
-            return False
-        shots = beat.get("shots")
-        if not isinstance(shots, list) or not (2 <= len(shots) <= 4):
-            return False
-        for sh in shots:
-            if not isinstance(sh, dict) or not str(sh.get("image_prompt", "")).strip():
-                return False
-            total_shots += 1
-
-    if not (config.TARGET_MIN_SHOTS <= total_shots <= config.TARGET_MAX_SHOTS):
-        print(f"[Brain] Total shots ({total_shots}) outside optimal range {config.TARGET_MIN_SHOTS}-{config.TARGET_MAX_SHOTS}.")
-        return False
-
-    return True
-
-
-def generate_episode() -> dict:
-    """يولد حلقة كوميدية أمريكية أصلية بإيقاع 18-21 لقطة متغيرة السرعة ومنفصلة عن تقطيع الصوت."""
-    history = load_history()
-    format_type, char_id = _pick_next_format_and_character(history)
-    char = config.CHARACTER_BIBLE[char_id]
-    seasonal = get_seasonal_and_day_context()
-    live_trends = fetch_live_outlier_trends()
-
-    recent_titles = [h.get("title", "") for h in history[-15:]]
-    recent_fingerprints = {str(h.get("topic_fingerprint", "")).strip().lower() for h in history[-25:]}
-    recent_locations = {str(h.get("location", "")).strip().lower() for h in history[-6:]}
-
-    # اختيار بيئة أو قضية جديدة لم تُستخدم مؤخراً
-    if format_type == "pet_court":
-        seed_options = [o for o in COURT_OFFENSES if o.lower() not in recent_locations] or COURT_OFFENSES
-        chosen_seed = random.choice(seed_options)
-        format_instructions = f"""FORMAT: PET COURTROOM / POLICE INTERROGATION WITH CRIME-SCENE FLASHBACKS.
-- Premise inspiration (make it fresh & hilarious): {char['name']} is on trial or under interrogation for: {chosen_seed} (tie in current seasonal vibes if it makes it funnier!).
-- DO NOT keep all shots inside a boring courtroom! Cut rapidly between the dramatic courtroom (stern owl/bulldog judge, nervous cat lawyer, innocent-looking defendant) AND hilarious FLASHBACK evidence shots from the actual crime scene (kitchen, living room, backyard, holiday tree, etc.).
-- End with an unexpected hilarious verdict or plot twist that loops straight back into the opening hook."""
-    else:
-        loc_options = [l for l in REVIEW_LOCATIONS if l.lower() not in recent_locations] or REVIEW_LOCATIONS
-        chosen_seed = random.choice(loc_options)
-        format_instructions = f"""FORMAT: PET LEAVING A SAVAGE 1-STAR REVIEW.
-- Premise inspiration (make it fresh & hilarious): {char['name']} is writing a dramatic, entitled 1-star Yelp-style review of: {chosen_seed} (tie in current seasonal vibes if it makes it funnier!).
-- Every absurd complaint must cut rapidly to exaggerated visual proof of what REALLY happened vs. what the pet claims.
-- End with a petty final rating twist that loops cleanly back into the opening hook."""
-
-    system_prompt = f"""You are an elite viral US YouTube Shorts comedy writer and visual director.
-Your goal is maximum US audience retention (Watch Time > 100% via seamless loop), big laughs, and high comments.
-
-STRICT SAFETY & MONETIZATION RULES:
-1. 100% FAMILY-FRIENDLY (G-RATED): Zero NSFW, zero profanity, zero violence, zero dark/sad animal abuse. Pure wholesome chaotic comedy.
-2. ORIGINALITY: Never repeat any recent episode topics or titles.
-3. VOICE & PACING: Write 6 or 7 natural, punchy spoken narration beats (total ~75-95 words so the final video lands around 27-35 seconds).
-   - Beat 1 MUST be an instant 3-second HOOK (no "Hey guys", start right in the chaos).
-   - Final beat MUST finish cleanly on a complete punchline that naturally loops back into Beat 1.
-4. DECOUPLED FAST VISUALS (CRITICAL):
-   - Every single narration beat MUST contain EXACTLY 3 distinct visual shots (so 6 beats = 18 shots, or 7 beats = 21 shots).
-   - Vary camera angles aggressively across consecutive shots: wide establishing shot -> medium action -> extreme close-up on eyes -> over-the-shoulder -> crime-scene flashback -> shocked reaction.
-   - ALWAYS keep the main character visually identical by including this exact anchor in shots featuring them:
-     "{char['visual_anchor']}"
-   - Keep the main subject centered in the frame (safe for vertical 9:16 framing), photorealistic 8k cinematic photography, dramatic lighting, expressive faces, ZERO text or letters inside images.
-   - Mark `"snap_zoom": true` on 4 to 6 key comedic punchline/reaction shots (never two shots in a row) so the editor applies a comedic snap punch-in zoom.
-
-{format_instructions}
-
-Return ONLY valid JSON matching this EXACT schema:
-{{
-  "title": "Punchy US Shorts title under 55 chars with 1 emoji",
-  "description": "2 short hilarious lines + 1 playful debate/poll question to spark US comments + 5 relevant hashtags including #shorts #funnyanimals",
-  "pinned_comment": "A funny engagement-bait question in the pet's voice",
-  "location": "Main setting/crime scene name",
-  "topic_fingerprint": "short-unique-kebab-case-slug",
-  "narration_beats": [
-    {{
-      "beat_id": 1,
-      "pace": "hook",
-      "text": "Natural punchy spoken line (10-16 words).",
-      "shots": [
-        {{
-          "shot_type": "normal",
-          "snap_zoom": false,
-          "image_prompt": "Detailed photorealistic prompt with camera angle, lighting, centered subject, NO text"
-        }},
-        {{
-          "shot_type": "flashback",
-          "snap_zoom": false,
-          "image_prompt": "Next distinct camera angle or comedic evidence moment, photorealistic, NO text"
-        }},
-        {{
-          "shot_type": "punchline",
-          "snap_zoom": true,
-          "image_prompt": "Hilarious close-up reaction shot, photorealistic, NO text"
-        }}
-      ]
-    }}
-  ]
-}}"""
-
-    user_prompt = (
-        f"Today is {seasonal['date_str']} ({seasonal['day_name']}).\n"
-        f"Day vibe: {seasonal['day_vibe']}.\n"
-        f"Current US seasonal themes: {seasonal['seasonal_themes']}.\n"
-        f"Fresh viral pet comedy inspiration from the past 30 days (learn the comedic energy, do NOT copy): {live_trends}.\n"
-        f"Lead character: {char['name']} ({char['personality']}).\n"
-        f"AVOID repeating any of these recent titles: {recent_titles[-10:]}.\n"
-        f"Generate 6 or 7 narration_beats with EXACTLY 3 shots per beat (18 to 21 total shots). "
-        f"Use pace='hook' for beat 1, pace='punchline' for the last beat, and pace='normal' for middle beats."
+        temperature=0.85,
     )
 
-    for attempt in range(1, 4):
-        data = _call_llm(system_prompt, user_prompt)
-        if _validate_episode(data, recent_fingerprints):
-            data["format_type"] = format_type
-            data["character_id"] = char_id
-            data["voice_id"] = char["voice"]
-            total_shots = sum(len(b["shots"]) for b in data["narration_beats"])
-            print(
-                f"[Brain] Episode ready: '{data['title']}' | format={format_type} | "
-                f"char={char['name']} | beats={len(data['narration_beats'])} | shots={total_shots}"
-            )
-            return data
-        print(f"[Brain] Episode failed validation (attempt {attempt}/3), retrying...")
 
-    raise ValueError("LLM failed to produce a valid 18-21 shot episode after 3 attempts.")
+def _auditor_review_and_fix(draft: dict, star: dict) -> dict:
+    """الطبقة الثانية من العقل: مدقق ذكي يراجع السيناريو ويصلح أي خلل قبل تحميل الفيديوهات."""
+    auditor_system = (
+        "You are a ruthless YouTube Shorts Quality Controller & System Architect.\n"
+        "Your job is to inspect a generated episode JSON and FIX any flaw that could ruin video quality or views.\n"
+        "Check these 5 strict rules:\n"
+        "1. COMEDY & VOICE: Must sound like a real, witty, sarcastic American pet speaking in FIRST PERSON ('I', 'my human'). "
+        "Rewrite any robotic, generic, or documentary-like sentence immediately.\n"
+        "2. LENGTH: Total words across all beats MUST be between 54 and 86 words. Trim fluff or tighten jokes if outside.\n"
+        "3. STOCK VIDEO FEASIBILITY: Every shot's 'search_queries' MUST be simple 2-3 word real Pixabay queries containing "
+        f"'{star['species_tag']}' (e.g., '{star['species_tag']} staring', 'funny {star['species_tag']}', '{star['species_tag']} eating'). "
+        "Remove any fantasy, human-only, or unsearchable terms.\n"
+        "4. VARIETY: Do not repeat the exact same search_query across consecutive shots.\n"
+        "5. STRUCTURE: Keep 5-6 beats, 2 shots per beat, strong hook on beat 1, punchline + question on last beat, "
+        "and a clean 2-5 word 'hook_overlay'.\n"
+        "Return the COMPLETE, FIXED JSON object with two extra keys:\n"
+        '  "brain_qa_score": integer from 1 to 10 (score AFTER your fixes),\n'
+        '  "brain_qa_notes": "brief 1-sentence audit summary".'
+    )
+
+    auditor_user = (
+        f"Star species lock: '{star['species_tag']}' ({star['star_animal']}).\n"
+        f"Audit and upgrade this episode JSON:\n{json.dumps(draft, ensure_ascii=False)}"
+    )
+
+    return _call_groq_json(
+        [
+            {"role": "system", "content": auditor_system},
+            {"role": "user", "content": auditor_user},
+        ],
+        temperature=0.35,
+    )
+
+
+def _sanitize_query(q: str, species: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", str(q or "").lower())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return ""
+    for banned in BANNED_QUERY_TERMS:
+        if banned in cleaned:
+            return ""
+    words = cleaned.split()[:4]
+    cleaned = " ".join(words)
+    if species not in cleaned:
+        cleaned = f"{species} {cleaned}".strip()
+    return " ".join(cleaned.split()[:4])
+
+
+def _normalize_and_validate(ep: dict, star: dict, angle: dict) -> tuple:
+    """بوابة تحقق برمجية صارمة تضمن سلامة البنية وعدد الكلمات وقفل نوع الحيوان."""
+    if not isinstance(ep, dict):
+        return False, "Episode payload is not a JSON object."
+
+    beats = ep.get("narration_beats")
+    if not isinstance(beats, list) or not (4 <= len(beats) <= 7):
+        return False, f"Invalid beats count: {len(beats) if isinstance(beats, list) else 'none'}."
+
+    species = star["species_tag"]
+    fallbacks = list(star["fallback_queries"])
+    total_words = 0
+    normalized_beats = []
+
+    for b_idx, beat in enumerate(beats):
+        if not isinstance(beat, dict):
+            return False, f"Beat #{b_idx} is malformed."
+        text = re.sub(r"\s+", " ", str(beat.get("text", "")).strip())
+        # إزالة أي علامات مسرحية مثل [laughs] أو (sigh) حتى لا يقرأها الصوت الآلي
+        text = re.sub(r"[\[\(].*?[\]\)]", "", text).strip()
+        if len(text.split()) < 4:
+            return False, f"Beat #{b_idx} spoken text too short."
+
+        total_words += len(text.split())
+
+        if b_idx == 0:
+            pace = "hook"
+        elif b_idx == len(beats) - 1:
+            pace = "punchline"
+        else:
+            pace = str(beat.get("pace", "normal")).lower()
+            if pace not in ("hook", "normal", "punchline"):
+                pace = "normal"
+
+        sfx = str(beat.get("sfx", "whoosh")).lower()
+        if sfx not in ("pop", "whoosh", "boing", "none"):
+            sfx = "whoosh"
+
+        raw_shots = beat.get("shots")
+        if not isinstance(raw_shots, list) or len(raw_shots) == 0:
+            raw_shots = [{"search_queries": [fallbacks[b_idx % len(fallbacks)]]}]
+        raw_shots = raw_shots[:2]
+        if len(raw_shots) == 1:
+            raw_shots.append({
+                "search_queries": [fallbacks[(b_idx + 2) % len(fallbacks)]],
+                "visual_expectation": f"close up of {star['star_animal']} reacting",
+                "snap_zoom": False,
+            })
+
+        norm_shots = []
+        for s_idx, sh in enumerate(raw_shots):
+            raw_qs = sh.get("search_queries") if isinstance(sh, dict) else []
+            if isinstance(raw_qs, str):
+                raw_qs = [raw_qs]
+            clean_qs = []
+            for rq in (raw_qs or []):
+                sq = _sanitize_query(rq, species)
+                if sq and sq not in clean_qs:
+                    clean_qs.append(sq)
+
+            # ضمان وجود 3 مستويات بحث حقيقية دائماً لمنع أي فشل
+            for 
