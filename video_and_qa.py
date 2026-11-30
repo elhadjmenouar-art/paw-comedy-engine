@@ -64,8 +64,8 @@ def render_skit_beat(
     work_dir: str,
 ) -> tuple:
     """
-    يبني مشهداً مسرحياً كاملاً للقطط بالكروما الخضراء الاحترافية (chromakey + despill)
-    فوق خلفية المكان الحقيقية مع تكبير المتحدث النشط وحركة الكاميرا (Punch-Zoom / Shake) وطبقة النصوص.
+    يبني مشهداً مسرحياً كاملاً للقطط بالكروما الخضراء (chromakey + despill)
+    فوق خلفية المكان الحقيقية مع توحيد كامل لـ SAR 1:1 في جميع الفلاتر وتأثيرات الكاميرا.
     """
     dur = float(beat["duration_sec"])
     speaker = beat["speaker"]
@@ -75,7 +75,6 @@ def render_skit_beat(
     W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
     stage_bottom_y = 1320
 
-    # حساب مقاسات ومواقع الشخصيتين بدقة (تكبير المتحدث النشط + تعتيم خفيف للمستمع)
     if has_b:
         a_active = speaker in ("A", "BOTH")
         b_active = speaker in ("B", "BOTH")
@@ -99,7 +98,6 @@ def render_skit_beat(
         anchor_a = (ax + aw // 2, ay)
         anchor_b = None
 
-    # رسم طبقة النصوص (POV Banner + شارات الأدوار + الحوار) بـ Pillow
     ui_png = os.path.join(work_dir, f"ui_beat_{beat_idx:02d}.png")
     media.render_beat_ui_overlay(
         out_png=ui_png,
@@ -113,7 +111,6 @@ def render_skit_beat(
         cat_b_top_anchor=anchor_b,
     )
 
-    # تجهيز مدخلات FFmpeg
     inputs = [
         "-ss", f"{bg_offset:.2f}", "-i", bg_master_mp4,
         "-stream_loop", "-1", "-i", cat_a["path"],
@@ -125,13 +122,12 @@ def render_skit_beat(
         ui_idx = 2
     inputs.extend(["-loop", "1", "-r", str(config.FPS), "-i", ui_png])
 
-    # بناء سلسلة الفلاتر: Auto-Sample chromakey + despill + Staging + Camera FX + UI Overlay
     fc_parts = [
-        f"[0:v]trim=0:{dur:.3f},setpts=PTS-STARTPTS,fps={config.FPS},scale={W}:{H},setsar=1[bg]",
+        f"[0:v]fps={config.FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS,scale={W}:{H},setsar=1,format=yuv420p[bg]",
         (
-            f"[1:v]trim=0:{dur:.3f},setpts=PTS-STARTPTS,fps={config.FPS},"
+            f"[1:v]fps={config.FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS,"
             f"crop={cat_a['crop_w']}:{cat_a['crop_h']}:{cat_a['crop_x']}:{cat_a['crop_y']},"
-            f"scale={aw}:{ah}:flags=lanczos,"
+            f"scale={aw}:{ah}:flags=lanczos,setsar=1,"
             f"format=yuva420p,chromakey={cat_a['hex_color']}:{cat_a['similarity']}:{cat_a['blend']},"
             f"format=rgba,despill=type=green:mix=0.55:expand=0{dim_a}[ca]"
         ),
@@ -139,39 +135,39 @@ def render_skit_beat(
 
     if has_b:
         fc_parts.append(
-            f"[2:v]trim=0:{dur:.3f},setpts=PTS-STARTPTS,fps={config.FPS},"
+            f"[2:v]fps={config.FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS,"
             f"crop={cat_b['crop_w']}:{cat_b['crop_h']}:{cat_b['crop_x']}:{cat_b['crop_y']},"
-            f"hflip,scale={bw}:{bh}:flags=lanczos,"
+            f"hflip,scale={bw}:{bh}:flags=lanczos,setsar=1,"
             f"format=yuva420p,chromakey={cat_b['hex_color']}:{cat_b['similarity']}:{cat_b['blend']},"
             f"format=rgba,despill=type=green:mix=0.55:expand=0{dim_b}[cb]"
         )
-        # وضع المتحدث النشط في الطبقة الأمامية دائماً
         if speaker == "B":
             fc_parts.append(f"[bg][ca]overlay=x={ax}:y={ay}:shortest=1:format=auto[bg1]")
-            fc_parts.append(f"[bg1][cb]overlay=x={bx}:y={by}:shortest=1:format=auto[scene]")
+            fc_parts.append(f"[bg1][cb]overlay=x={bx}:y={by}:shortest=1:format=auto,format=yuv420p,setsar=1[scene]")
         else:
             fc_parts.append(f"[bg][cb]overlay=x={bx}:y={by}:shortest=1:format=auto[bg1]")
-            fc_parts.append(f"[bg1][ca]overlay=x={ax}:y={ay}:shortest=1:format=auto[scene]")
+            fc_parts.append(f"[bg1][ca]overlay=x={ax}:y={ay}:shortest=1:format=auto,format=yuv420p,setsar=1[scene]")
     else:
-        fc_parts.append(f"[bg][ca]overlay=x={ax}:y={ay}:shortest=1:format=auto[scene]")
+        fc_parts.append(f"[bg][ca]overlay=x={ax}:y={ay}:shortest=1:format=auto,format=yuv420p,setsar=1[scene]")
 
-    # تأثيرات الكاميرا الحية (على الخلفية والقطط فقط حتى تبقى النصوص ثابتة ومريحة للعين)
+    # تأثيرات الكاميرا بأبعاد 9:16 دقيقة وتوحيد SAR=1 لتجنّب أي فشل في concat
     if cam_fx == "shake":
         fc_parts.append(
-            f"[scene]scale=1140:2026:flags=lanczos,"
-            f"crop={W}:{H}:x='30+if(lt(t,0.70),18*sin(55*t),0)':y='53+if(lt(t,0.70),14*cos(65*t),0)'[cam]"
+            f"[scene]scale=1152:2048:flags=lanczos,setsar=1,"
+            f"crop={W}:{H}:x='36+if(lt(t,0.70),18*sin(55*t),0)':y='64+if(lt(t,0.70),14*cos(65*t),0)',"
+            f"setsar=1,format=yuv420p[cam]"
         )
     elif cam_fx == "punch_zoom" and dur >= 1.6:
         split_t = round(dur * 0.35, 3)
         fc_parts.append(
             f"[scene]split=2[sc1][sc2];"
-            f"[sc1]trim=0:{split_t:.3f},setpts=PTS-STARTPTS[p1];"
+            f"[sc1]trim=0:{split_t:.3f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[p1];"
             f"[sc2]trim={split_t:.3f}:{dur:.3f},setpts=PTS-STARTPTS,"
-            f"scale=1232:2188:flags=lanczos,crop={W}:{H}[p2];"
-            f"[p1][p2]concat=n=2:v=1:a=0[cam]"
+            f"scale=1224:2176:flags=lanczos,crop={W}:{H},setsar=1,format=yuv420p[p2];"
+            f"[p1][p2]concat=n=2:v=1:a=0,setsar=1,format=yuv420p[cam]"
         )
     else:
-        fc_parts.append("[scene]copy[cam]")
+        fc_parts.append("[scene]setsar=1,format=yuv420p[cam]")
 
     fc_parts.append(
         f"[cam][{ui_idx}:v]overlay=0:0:shortest=1:format=auto,format=yuv420p,setsar=1[vout]"
@@ -189,7 +185,6 @@ def render_skit_beat(
         out_clip,
     ], f"render_skit_beat_{beat_idx}")
 
-    # استخراج الصوت الحقيقي للقط المتحدث + إضافة مؤثر الميم المطلوب
     sr = 44100
     tmp_a_wav = os.path.join(work_dir, f"aud_a_{beat_idx:02d}.wav")
     tmp_b_wav = os.path.join(work_dir, f"aud_b_{beat_idx:02d}.wav")
@@ -203,15 +198,14 @@ def render_skit_beat(
     else:
         beat_audio = media.extract_cat_beat_audio(cat_a["path"], dur, tmp_a_wav, sr=sr)
 
-    # إضافة مؤثر صوتي واقعي عند الحاجة (أو pop خفيف إذا كان مقطع القط صامتاً)
     sfx_name = beat.get("sfx", "none")
     rms_val = float(np.sqrt(np.mean(beat_audio ** 2)))
     if rms_val < 0.004 and sfx_name == "none":
-        sfx_name = "pop"
+        sfx_name = "vine_boom" if cam_fx in ("punch_zoom", "shake") else "pop"
     if sfx_name != "none":
         sfx_mono = media.generate_meme_sfx_array(sfx_name, sr=sr)
         n_copy = min(len(beat_audio), len(sfx_mono))
-        gain = 0.58 if sfx_name == "vine_boom" else 0.42
+        gain = 0.62 if sfx_name == "vine_boom" else 0.46
         beat_audio[:n_copy, 0] += sfx_mono[:n_copy] * gain
         beat_audio[:n_copy, 1] += sfx_mono[:n_copy] * gain
 
@@ -222,7 +216,7 @@ def _opencv_chroma_and_visual_scan(video_path: str, duration: float, beats_count
     """
     الطبقة الرابعة من السكانار:
     - فحص الحدة والحركة وخلو الإطارات من السواد.
-    - فحص بقايا الكروما الخضراء (يرفض الفيديو فوراً إذا فشل العزل وبقيت مساحات خضراء).
+    - فحص بقايا الكروما الخضراء.
     - بناء شبكة 6 لقطات (3x2) للمراجعة البصرية النهائية بـ Groq Vision.
     """
     cap = cv2.VideoCapture(video_path)
@@ -254,7 +248,6 @@ def _opencv_chroma_and_visual_scan(video_path: str, duration: float, beats_count
                 motions.append(float(np.mean(cv2.absdiff(gray, prev_gray))))
             prev_gray = gray
 
-            # كشف بقايا الكروما الخضراء الفاقعة في المنطقة الوسطى (منطقة القطط)
             mid_zone = small[120:460, :]
             hsv = cv2.cvtColor(mid_zone, cv2.COLOR_BGR2HSV)
             bad_green = (
@@ -282,7 +275,6 @@ def _opencv_chroma_and_visual_scan(video_path: str, duration: float, beats_count
         if avg_motion < config.MIN_FINAL_MOTION:
             return False, f"Static video detected (motion={avg_motion:.2f} < {config.MIN_FINAL_MOTION}).", None
 
-        # التقاط 6 لقطات موزعة زمنياً لتكوين شبكة 3x2 لفحص Groq Vision النهائي
         fracs = [0.08, 0.25, 0.42, 0.58, 0.75, 0.91]
         thumbs = []
         for frac in fracs:
@@ -318,7 +310,6 @@ def qa_scan_video(video_path: str, episode: dict) -> tuple:
     if not os.path.exists(video_path) or os.path.getsize(video_path) < 250_000:
         return False, "Rendered file missing or too small (<250 KB)."
 
-    # 1. الفحص التقني عبر FFprobe
     probe = run_cmd([
         "ffprobe", "-v", "error",
         "-show_entries", "format=duration",
@@ -344,7 +335,6 @@ def qa_scan_video(video_path: str, episode: dict) -> tuple:
         return False, f"A/V sync mismatch (video={v_dur:.2f}s, audio={a_dur:.2f}s)."
     report["duration_sec"] = round(duration, 2)
 
-    # 2. فحص مستوى الصوت الحقيقي (volumedetect)
     vol_res = run_cmd([
         "ffmpeg", "-v", "info", "-i", video_path,
         "-af", "volumedetect", "-vn", "-f", "null", "-",
@@ -355,11 +345,10 @@ def qa_scan_video(video_path: str, episode: dict) -> tuple:
         return False, "Silent or unreadable audio track."
     mean_db = float(mean_m.group(1))
     max_db = float(max_m.group(1))
-    if mean_db < -34.0 or max_db < -12.0:
+    if mean_db < -42.0 or max_db < -14.0:
         return False, f"Audio too quiet (mean={mean_db}dB, max={max_db}dB)."
     report["mean_volume_db"] = mean_db
 
-    # 3. كشف الشاشات السوداء والتجمّد (blackdetect + freezedetect)
     bf_res = run_cmd([
         "ffmpeg", "-v", "info", "-i", video_path,
         "-vf", f"blackdetect=d=0.30:pix_th=0.08,freezedetect=n=0.002:d={config.MAX_FREEZE_SEC}",
@@ -376,18 +365,15 @@ def qa_scan_video(video_path: str, episode: dict) -> tuple:
         return False, f"Frozen video detected for {max(freeze_durs):.2f}s (limit {config.MAX_FREEZE_SEC}s)."
     report["black_ratio"] = round(black_ratio, 4)
 
-    # 4. فحص OpenCV للحدة والحركة وبقايا الكروما الخضراء
     cv_ok, cv_data, grid_bytes = _opencv_chroma_and_visual_scan(video_path, duration, len(episode["beats"]))
     if not cv_ok:
         return False, str(cv_data)
     report.update(cv_data)
 
-    # 5. فحص سلامة البنية والتنويع الدرامي
     if len(episode.get("beats") or []) < 4:
         return False, "Too few comedy beats in skit."
     report["beats_count"] = len(episode["beats"])
 
-    # 6. المراجعة البصرية النهائية عبر Groq Vision
     if grid_bytes:
         vis_ok, vis_info = media.verify_final_contact_sheet(grid_bytes, episode)
         if not vis_ok:
@@ -411,12 +397,10 @@ def produce_and_queue_video(run_idx: int) -> bool:
     try:
         print(f"\n=== Producing POV Cat Memes Short Candidate #{run_idx} ===")
 
-        # 1. العقل المدبر المزدوج (كاتب السكيتش + مدقق هندسة النكتة)
         episode = brain.generate_episode()
         beats = episode["beats"]
         total_dur = sum(float(b["duration_sec"]) for b in beats)
 
-        # 2. جلب خلفية المكان الحقيقية النظيفة (بلا حيوانات دخيلة)
         bg_master_mp4 = os.path.join(work_dir, "bg_master.mp4")
         media.fetch_clean_scene_background(
             bg_queries=episode["background_queries"],
@@ -426,7 +410,6 @@ def produce_and_queue_video(run_idx: int) -> bool:
             work_dir=work_dir,
         )
 
-        # 3. جلب وتخزين مقاطع الكروما الخضراء المطلوبة للمشاعر المستخدمة في الحلقة
         needed_emotions = set()
         for b in beats:
             needed_emotions.add(b["emotion_a"])
@@ -437,7 +420,6 @@ def produce_and_queue_video(run_idx: int) -> bool:
         for emo in sorted(needed_emotions):
             cat_assets[emo] = media.get_cat_meme_asset(emo, work_dir)
 
-        # 4. بناء كل مشهد مع الكروما الاحترافية وحركة الكاميرا والصوت الحقيقي للقطط
         beat_clips = []
         audio_chunks = []
         bg_cursor = 0.0
@@ -463,7 +445,6 @@ def produce_and_queue_video(run_idx: int) -> bool:
             audio_chunks.append(aud_chunk)
             bg_cursor += float(b["duration_sec"])
 
-        # 5. دمج المشاهد المرئية بدقة كاملة
         concat_txt = os.path.join(work_dir, "beats_concat.txt")
         with open(concat_txt, "w", encoding="utf-8") as f:
             for cp in beat_clips:
@@ -476,10 +457,8 @@ def produce_and_queue_video(run_idx: int) -> bool:
             "-c", "copy", silent_video,
         ], "concat_skit_beats")
 
-        # 6. تجميع الصوت الحقيقي للقطط والمؤثرات وتوحيده على معيار يوتيوب -14 LUFS
         sr = 44100
         full_audio = np.vstack(audio_chunks)
-        # دعم موسيقى خلفية حقيقية اختيارية إذا أضافها المستخدم لاحقاً في assets/music/
         if os.path.isdir("assets/music"):
             music_files = []
             for ext in ("*.mp3", "*.wav", "*.m4a"):
@@ -509,13 +488,12 @@ def produce_and_queue_video(run_idx: int) -> bool:
             norm_master_wav,
         ], "normalize_master_audio")
 
-        # 7. الإخراج النهائي مع شريط تقدم رفيع أسفل الشاشة لرفع نسبة الإكمال
         actual_dur = media.get_media_duration(silent_video)
         candidate_mp4 = os.path.join(work_dir, "candidate_final.mp4")
         fc_final = (
             f"color=c=0x00E5FF:s={config.VIDEO_WIDTH}x12:r={config.FPS}:d={actual_dur:.3f}[bar];"
             f"[0:v][bar]overlay=x='-W+W*t/{actual_dur:.3f}':y={config.VIDEO_HEIGHT - 12}:shortest=1,"
-            f"format=yuv420p[vout]"
+            f"format=yuv420p,setsar=1[vout]"
         )
         run_cmd([
             "ffmpeg", "-y",
@@ -530,13 +508,11 @@ def produce_and_queue_video(run_idx: int) -> bool:
             candidate_mp4,
         ], "render_final_pov_short")
 
-        # 8. تمرير الفيديو عبر السكانار السداسي الشامل
         passed, qa_result = qa_scan_video(candidate_mp4, episode)
         if not passed:
             print(f"[QA SCANNER] BLOCKED VIDEO: {qa_result}")
             return False
 
-        # 9. اعتماد الفيديو ونقله إلى Ready_To_Publish وتسجيل التاريخ
         os.makedirs(config.QUEUE_DIR, exist_ok=True)
         ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
         base_name = f"pov_{ts}_{_slugify(episode.get('topic_fingerprint', episode['title']))}"
