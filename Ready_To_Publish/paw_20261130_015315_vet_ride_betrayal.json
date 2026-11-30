@@ -1,0 +1,27 @@
+{
+  "filename": "paw_20261130_015315_vet_ride_betrayal.mp4",
+  "created_at": "2026-11-30 01:53 UTC",
+  "title": "1-Star Vet Ride 😾",
+  "hook_overlay": "CAR LIE",
+  "description": "When your human promises a road trip but drops you at the vet. #shorts #funnyanimals #catsofinstagram #thanksgiving",
+  "pinned_comment": "Ever been duped by a ‘fun ride’? Share your worst car-trip betrayal!",
+  "format_type": "vet_trip_betrayal",
+  "character_id": "luna_tabby_cat",
+  "star_animal": "tabby cat",
+  "species_tag": "cat",
+  "music_mood": "dramatic_comedy",
+  "topic_fingerprint": "vet_ride_betrayal",
+  "shots_count": 10,
+  "brain_qa_score": 9,
+  "qa_report": {
+    "duration_sec": 21.07,
+    "mean_volume_db": -18.3,
+    "black_ratio": 0.0,
+    "avg_laplacian": 341.5,
+    "avg_motion": 55.52,
+    "transcribed_words": 53,
+    "first_word_sec": 0.0,
+    "last_word_sec": 20.56,
+    "vision_final": "skipped_rate_limit"
+  }
+}
