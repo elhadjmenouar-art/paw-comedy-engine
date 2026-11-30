@@ -9,156 +9,98 @@ import config
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-# ملفات تعريف الأبطال المتوافقة 100% مع مكتبة Pixabay الحقيقية
-STAR_PROFILES = [
+# سيناريوهات يومية عالمية مضحكة ومجربة في YouTube Shorts مع خلفيات أماكن حقيقية نظيفة (بلا حيوانات دخيلة)
+RELATABLE_SCENARIOS = [
     {
-        "character_id": "barnaby_orange_cat",
-        "star_animal": "orange cat",
-        "species_tag": "cat",
-        "persona": "entitled dramatic orange tabby cat who thinks he owns the house and pays zero rent",
-        "voice_id": "en-US-AndrewMultilingualNeural",
-        "voice_rate": "+8%",
-        "fallback_queries": [
-            "orange cat staring",
-            "funny cat face",
-            "cat looking angry",
-            "ginger cat home",
-            "cat eyes close up",
-            "cat grooming",
-        ],
+        "scenario_id": "mom_dishes_chore",
+        "theme": "Mom asks you to do one tiny chore right when you finally sit down to relax",
+        "char_a": "ME",
+        "char_b": "MOM",
+        "bg_queries": ["modern home kitchen interior", "living room couch cozy", "kitchen sink counter"],
     },
     {
-        "character_id": "shadow_black_cat",
-        "star_animal": "black cat",
-        "species_tag": "cat",
-        "persona": "sarcastic judgmental black cat who secretly runs the house like a strict CEO",
-        "voice_id": "en-US-BrianMultilingualNeural",
-        "voice_rate": "+7%",
-        "fallback_queries": [
-            "black cat staring",
-            "black cat eyes",
-            "cat staring camera",
-            "cat indoors",
-            "cat yawning",
-            "cat sitting sofa",
-        ],
+        "scenario_id": "boss_friday_5pm",
+        "theme": "Boss drops a 'quick urgent task' at 4:58 PM on Friday right as you pack your bag",
+        "char_a": "ME",
+        "char_b": "BOSS",
+        "bg_queries": ["modern office workspace desk", "corporate office interior", "office computer monitor"],
     },
     {
-        "character_id": "luna_tabby_cat",
-        "star_animal": "tabby cat",
-        "species_tag": "cat",
-        "persona": "passive-aggressive indoor house cat who rates her human servant 1 star daily",
-        "voice_id": "en-US-AvaMultilingualNeural",
-        "voice_rate": "+8%",
-        "fallback_queries": [
-            "cat staring camera",
-            "tabby cat face",
-            "cat eating food",
-            "cat playing home",
-            "cute cat looking",
-            "cat sleeping bed",
-        ],
+        "scenario_id": "job_interview_salary",
+        "theme": "Job interview where HR asks why you want the job and you try not to say 'because I like eating food and paying rent'",
+        "char_a": "ME",
+        "char_b": "HR",
+        "bg_queries": ["office meeting room interior", "corporate conference table", "modern office desk"],
     },
     {
-        "character_id": "cooper_golden",
-        "star_animal": "golden retriever dog",
-        "species_tag": "dog",
-        "persona": "overdramatic golden retriever who acts innocent after destroying pillows or stealing snacks",
-        "voice_id": "en-US-AndrewMultilingualNeural",
-        "voice_rate": "+9%",
-        "fallback_queries": [
-            "golden retriever face",
-            "funny dog staring",
-            "happy golden retriever",
-            "dog begging food",
-            "dog lying sofa",
-            "dog head tilt",
-        ],
+        "scenario_id": "exam_night_before",
+        "theme": "Trying to study the entire semester at 2 AM the night before the exam while your brain sabotages you",
+        "char_a": "ME",
+        "char_b": "MY BRAIN",
+        "bg_queries": ["study desk night lamp", "university library books", "bedroom desk laptop"],
     },
     {
-        "character_id": "zeus_husky",
-        "star_animal": "husky dog",
-        "species_tag": "dog",
-        "persona": "loud opinionated husky who complains dramatically about minor inconveniences",
-        "voice_id": "en-US-ChristopherNeural",
-        "voice_rate": "+9%",
-        "fallback_queries": [
-            "husky dog face",
-            "husky staring",
-            "funny dog barking",
-            "dog looking camera",
-            "husky indoors",
-            "dog playing",
-        ],
+        "scenario_id": "teacher_random_question",
+        "theme": "Making accidental eye contact with the teacher when nobody knows the answer in class",
+        "char_a": "ME",
+        "char_b": "TEACHER",
+        "bg_queries": ["school classroom empty desks", "university lecture hall", "classroom chalkboard"],
     },
     {
-        "character_id": "biscuit_pug",
-        "star_animal": "pug dog",
-        "species_tag": "dog",
-        "persona": "grumpy food-obsessed pug who judges everyone while breathing heavily",
-        "voice_id": "en-US-EmmaMultilingualNeural",
-        "voice_rate": "+7%",
-        "fallback_queries": [
-            "pug dog face",
-            "funny pug staring",
-            "dog eating snack",
-            "small dog sofa",
-            "cute dog eyes",
-            "dog sleeping",
-        ],
+        "scenario_id": "alarm_monday_morning",
+        "theme": "You vs your 6:00 AM Monday alarm clock negotiating for 'just five more minutes'",
+        "char_a": "ME",
+        "char_b": "ALARM",
+        "bg_queries": ["cozy bedroom morning light", "bedroom bed window sunlight", "home bedroom interior"],
+    },
+    {
+        "scenario_id": "payday_vs_bills",
+        "theme": "Feeling like a billionaire for 10 seconds on payday until Rent and Bills walk into the room",
+        "char_a": "ME",
+        "char_b": "BILLS",
+        "bg_queries": ["shopping mall interior", "city street cafe", "modern apartment living room"],
+    },
+    {
+        "scenario_id": "gym_day_one",
+        "theme": "Walking into the gym on Day 1 thinking you are an athlete vs your body after 3 minutes on the treadmill",
+        "char_a": "ME",
+        "char_b": "MY LEGS",
+        "bg_queries": ["fitness gym interior", "gym weights equipment", "modern gym floor"],
+    },
+    {
+        "scenario_id": "friend_borrowing_food",
+        "theme": "Your friend says 'I'm not hungry, I don't want anything' then eats half your fries",
+        "char_a": "ME",
+        "char_b": "FRIEND",
+        "bg_queries": ["fast food restaurant table", "coffee shop interior table", "cafe restaurant cozy"],
+    },
+    {
+        "scenario_id": "diet_at_midnight",
+        "theme": "Eating healthy salads all day vs your 2 AM self standing in front of the open fridge",
+        "char_a": "ME AT 2AM",
+        "char_b": "MY DIET",
+        "bg_queries": ["home kitchen night", "modern kitchen interior", "kitchen dining table"],
+    },
+    {
+        "scenario_id": "mom_guest_coming",
+        "theme": "Mom announces guests are arriving in 10 minutes and suddenly the whole house must look like a museum",
+        "char_a": "ME",
+        "char_b": "MOM",
+        "bg_queries": ["living room sofa home", "clean modern apartment", "home hallway interior"],
+    },
+    {
+        "scenario_id": "group_project_lazy",
+        "theme": "Doing 99% of the group project while the lazy teammate shows up on presentation day acting proud",
+        "char_a": "ME",
+        "char_b": "TEAMMATE",
+        "bg_queries": ["university library study", "office desk laptop", "classroom presentation"],
     },
 ]
 
-# قوالب كوميدية مبنية حصراً على سلوكيات حقيقية متوفرة بكثرة في Pixabay
-COMEDY_ANGLES = [
-    {
-        "format_type": "empty_bowl_betrayal",
-        "premise": "The bottom 2% of the food bowl is visible, so the pet accuses the human of starvation and files a mental HR complaint.",
-        "music_mood": "playful_sneaky",
-    },
-    {
-        "format_type": "3am_zoomies_defense",
-        "premise": "Defending why sprinting across the house at 3 AM and waking up the human is actually a vital security service.",
-        "music_mood": "goofy_upbeat",
-    },
-    {
-        "format_type": "work_from_home_boss",
-        "premise": "Judging the human for staring at a glowing laptop all day instead of handing out snacks and belly rubs.",
-        "music_mood": "playful_sneaky",
-    },
-    {
-        "format_type": "guilty_crime_alibi",
-        "premise": "Caught red-handed after messing up the living room or stealing food, insisting with zero shame that the furniture exploded by itself.",
-        "music_mood": "dramatic_comedy",
-    },
-    {
-        "format_type": "expensive_bed_rejection",
-        "premise": "Explaining why the $90 luxury pet bed is garbage compared to an empty cardboard box or the middle of the human's pillow.",
-        "music_mood": "goofy_upbeat",
-    },
-    {
-        "format_type": "vet_trip_betrayal",
-        "premise": "Exposing the human's biggest lie: promising a fun car ride and pulling into the vet parking lot.",
-        "music_mood": "dramatic_comedy",
-    },
-    {
-        "format_type": "closed_door_crisis",
-        "premise": "The audacity of the human closing the bathroom or bedroom door for five seconds, treated like an international emergency.",
-        "music_mood": "playful_sneaky",
-    },
-    {
-        "format_type": "human_food_tax",
-        "premise": "Explaining the mandatory Cheese & Snack Tax whenever the human opens the fridge or eats dinner on the couch.",
-        "music_mood": "goofy_upbeat",
-    },
-]
-
-# كلمات خيالية محظورة في استعلامات البحث لأنها غير موجودة في فيديوهات Pixabay الحقيقية
-BANNED_QUERY_TERMS = (
-    "courtroom", "judge", "gavel", "lawyer", "lawsuit", "prison", "mugshot",
-    "iphone", "smartphone", "typing", "suit", "necktie", "briefcase",
-    "driving", "steering wheel", "cooking", "chef", "police officer",
-    "bank", "cashier", "restaurant waiter", "superhero", "spaceship", "alien",
+# حظر كلمات الحيوانات في استعلامات الخلفية حتى لا تجلب Pixabay نموراً أو قططاً عشوائية في الخلفية
+BANNED_BG_WORDS = (
+    "cat", "kitten", "dog", "puppy", "tiger", "leopard", "lion", "animal",
+    "pet", "wildlife", "forest beast", "cartoon", "anime", "meme",
 )
 
 
@@ -179,9 +121,8 @@ def record_episode_history(episode: dict, filename: str):
         "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         "filename": filename,
         "title": episode.get("title", ""),
-        "format_type": episode.get("format_type", ""),
-        "character_id": episode.get("character_id", ""),
-        "species_tag": episode.get("species_tag", ""),
+        "scenario_id": episode.get("scenario_id", ""),
+        "pov_banner": episode.get("pov_banner", ""),
         "topic_fingerprint": episode.get("topic_fingerprint", ""),
     })
     with open(config.HISTORY_FILE, "w", encoding="utf-8") as f:
@@ -191,43 +132,29 @@ def record_episode_history(episode: dict, filename: str):
 def get_us_season_context() -> str:
     now = datetime.datetime.now(datetime.timezone.utc)
     month = now.month
-    day = now.day
     weekday = now.strftime("%A")
-
-    if month == 11 and day >= 20:
-        season = "Late November / Thanksgiving & Black Friday week in the US (leftover turkey, online delivery boxes, cold weather)."
-    elif month == 12:
-        season = "December holiday season in the US (Christmas trees to knock over, cold winter blankets, delivery boxes)."
-    elif month == 1:
-        season = "January winter & New Year resolutions in the US (humans trying diets, freezing walks, staying under blankets)."
-    elif month == 2:
-        season = "February winter & Valentine's vibes in the US (cold mornings, cozy couch naps)."
+    if month in (11, 12):
+        season = "US holiday & winter season (cold mornings, Black Friday/Christmas spending, family visits, finals)."
+    elif month in (1, 2):
+        season = "US winter & New Year season (broken gym resolutions, freezing mornings, back to work/school)."
     elif month in (3, 4, 5):
-        season = "US Spring season (shedding fur everywhere, allergies, open windows, sunny naps)."
+        season = "US Spring season (spring exams, sunny weather while stuck at work/school)."
     elif month in (6, 7, 8):
-        season = "US Summer season (hogging the air conditioner, ice cubes, lazy afternoons)."
-    elif month == 10:
-        season = "US October & Halloween season (spooky shadows at 3 AM, pumpkin spice chaos, crisp fall air)."
+        season = "US Summer season (heatwaves, AC bills, summer laziness, iced coffee)."
     else:
-        season = "US Autumn cozy season (sweater weather, back-to-routine workdays, warm blankets)."
+        season = "US Fall season (back to school/office routine, cozy blankets, rainy days)."
+    return f"Today is {weekday}, {now.strftime('%B %d, %Y')}. Seasonal US context: {season}"
 
-    return f"Today is {weekday}, {now.strftime('%B %d, %Y')}. Seasonal US vibe: {season}"
 
-
-def fetch_live_pet_trends() -> list:
-    """رادار خفيف يلتقط أنماط العناوين الرائجة في كوميديا الحيوانات الأمريكية على YouTube Shorts."""
-    queries = [
-        "ytsearch5:funny cat voiceover shorts",
-        "ytsearch5:funny dog voiceover shorts",
-    ]
-    q = random.choice(queries)
+def fetch_live_catmeme_trends() -> list:
+    """رادار خفيف يلتقط أنماط عناوين POV Cat Memes الرائجة حالياً على YouTube Shorts."""
     titles = []
     try:
         res = subprocess.run(
-            ["yt-dlp", "--flat-playlist", "--dump-json", "--no-warnings", q],
+            ["yt-dlp", "--flat-playlist", "--dump-json", "--no-warnings", "ytsearch5:CAT MEMES POV relatable shorts"],
             capture_output=True,
             text=True,
-            timeout=16,
+            timeout=15,
         )
         if res.returncode == 0 and res.stdout:
             for line in res.stdout.splitlines():
@@ -243,7 +170,6 @@ def fetch_live_pet_trends() -> list:
                     continue
     except Exception as e:
         print(f"[Brain] Live trend radar skipped safely: {e}")
-
     return titles[:5]
 
 
@@ -251,14 +177,14 @@ def _extract_json_object(raw_text: str) -> dict:
     txt = (raw_text or "").strip()
     txt = re.sub(r"^```(?:json)?\s*", "", txt)
     txt = re.sub(r"\s*```$", "", txt)
-    start = txt.find("{")
-    end = txt.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        raise ValueError("No valid JSON object found in LLM response.")
-    return json.loads(txt[start:end + 1])
+    s = txt.find("{")
+    e = txt.rfind("}")
+    if s == -1 or e == -1 or e <= s:
+        raise ValueError("No valid JSON object found in Groq response.")
+    return json.loads(txt[s:e + 1])
 
 
-def _call_groq_json(messages: list, temperature: float = 0.8) -> dict:
+def _call_groq_json(messages: list, temperature: float = 0.85) -> dict:
     if not config.GROQ_API_KEY:
         raise RuntimeError("GROQ_API_KEY is missing in GitHub Secrets.")
 
@@ -267,7 +193,6 @@ def _call_groq_json(messages: list, temperature: float = 0.8) -> dict:
         "Content-Type": "application/json",
     }
     last_err = ""
-
     for model_name in config.GROQ_TEXT_MODELS:
         payload = {
             "model": model_name,
@@ -280,74 +205,68 @@ def _call_groq_json(messages: list, temperature: float = 0.8) -> dict:
             if resp.status_code == 200:
                 content = resp.json()["choices"][0]["message"]["content"]
                 return _extract_json_object(content)
-            last_err = f"{model_name} HTTP {resp.status_code}: {resp.text[:180]}"
-            print(f"[Brain] Groq model fallback ({last_err})")
+            last_err = f"{model_name} HTTP {resp.status_code}: {resp.text[:160]}"
+            print(f"[Brain] Model fallback ({last_err})")
         except Exception as e:
-            last_err = f"{model_name} error: {str(e)[:160]}"
-            print(f"[Brain] Groq call note ({last_err})")
+            last_err = f"{model_name} error: {str(e)[:140]}"
+            print(f"[Brain] Model note ({last_err})")
 
     raise RuntimeError(f"All Groq text models failed. Last error: {last_err}")
 
 
-def _pick_fresh_combo(history: list) -> tuple:
-    recent_chars = {h.get("character_id") for h in history[-3:]}
-    recent_formats = {h.get("format_type") for h in history[-5:]}
-
-    char_pool = [c for c in STAR_PROFILES if c["character_id"] not in recent_chars] or STAR_PROFILES
-    fmt_pool = [f for f in COMEDY_ANGLES if f["format_type"] not in recent_formats] or COMEDY_ANGLES
-
-    return random.choice(char_pool), random.choice(fmt_pool)
+def _pick_fresh_scenario(history: list) -> dict:
+    recent_ids = {h.get("scenario_id") for h in history[-6:]}
+    pool = [s for s in RELATABLE_SCENARIOS if s["scenario_id"] not in recent_ids] or RELATABLE_SCENARIOS
+    return random.choice(pool)
 
 
-def _director_generate_draft(star: dict, angle: dict, season_ctx: str, trends: list, recent_titles: list) -> dict:
-    """الطبقة الأولى من العقل: كتابة سيناريو كوميدي أمريكي بضمير المتكلم متوافق مع الفيديو الحقيقي."""
+def _director_write_skit(scenario: dict, season_ctx: str, trends: list, recent_titles: list) -> dict:
+    """الطبقة الأولى من العقل: كاتب سكيتشات POV Cat Memes حقيقية بإيقاع سريع ومضحك."""
+    emotions_str = ", ".join(config.VALID_EMOTIONS)
     system_prompt = (
-        "You are an elite viral US YouTube Shorts comedy writer and video director for '@CorporatePawsUs'.\n"
-        "CRITICAL SYSTEM ARCHITECTURE RULE:\n"
-        "Every single visual shot is fetched from REAL stock video clips on Pixabay (NO AI images, NO cartoons, NO fantasy).\n"
-        "Therefore:\n"
-        "1. Write ONLY hilarious FIRST-PERSON sarcastic monologues spoken BY the pet ('I', 'my human', 'bro', 'excuse me'). "
-        "NEVER write dry documentary or news-report narration like 'The prosecution argues' or 'Today we look at'.\n"
-        "2. Base every joke on REAL pet behaviors that exist in real home videos: staring angrily, yawning, eating, "
-        "sleeping on the couch/bed, looking guilty, begging for food, playing, hiding under blankets, tilting head, grooming.\n"
-        "3. NEVER ask for impossible stock video clips (NO courtrooms, NO judges, NO phones, NO driving, NO wearing suits).\n"
-        "4. Keep total spoken words STRICTLY between 55 and 85 words (so the final Short is a punchy 24-36 seconds).\n"
-        "5. Structure: 5 or 6 spoken narration beats. Each beat has exactly 2 visual shots (10 to 12 total shots).\n"
-        "   - Beat 1 MUST be a brutal scroll-stopping 1-sentence hook (pace='hook').\n"
-        "   - Middle beats escalate the petty drama with sharp American humor (pace='normal').\n"
-        "   - Final beat delivers a killer punchline + quick comment-bait question (pace='punchline').\n"
-        "6. Every shot MUST include 'search_queries': a list of 3 ultra-simple 2-to-3 word English stock video queries "
-        "STRICTLY featuring the SAME animal species (never switch species or ask for unrelated people).\n"
+        "You are an elite viral YouTube Shorts comedy writer specializing in 'POV Cat Memes' (like Cat Memes Hub / OhCrayZ).\n"
+        "HOW THIS VIDEO FORMAT WORKS:\n"
+        "- There is NO boring AI narrator! Instead, animated green-screen Cat Memes act out a hilarious relatable human skit "
+        "over a real-world background (office, kitchen, bedroom, classroom, gym), using the cats' REAL iconic meme sounds "
+        "(meowing, screaming, 'Huh?', crying, happy happy cat, yapping) + bold on-screen dialogue captions + role labels.\n"
+        "- A bold 'POV: ...' banner stays at the top so viewers instantly get the joke in 0.5 seconds.\n\n"
+        "STRICT COMEDY RULES:\n"
+        "1. Structure a tight 5-beat or 6-beat comedy arc (total duration 18 to 26 seconds): "
+        "Beat 1 = Setup/Calm -> Beat 2 = Disruption -> Beat 3 = Ridiculous Excuse/Reaction -> Beat 4 = Escalation -> Beat 5/6 = Killer Punchline Twist.\n"
+        "2. Keep EVERY dialogue line ULTRA-SHORT and punchy (3 to 11 words max) so it is effortlessly readable in 2.5-4.0 seconds.\n"
+        "3. Use ONLY these exact emotion keys for cats: "
+        f"[{emotions_str}]. Match the meme emotion perfectly to the joke (e.g., 'shocked' for 'Huh?!', 'crying'/'sad' for defeat, 'angry' for yelling, 'side_eye' for suspicion, 'happy'/'dancing' for celebration, 'talking' for excuses).\n"
+        "4. Use at least 4 DIFFERENT emotions across the skit so the video feels dynamic and fresh.\n"
+        "5. Keep content 100% advertiser-friendly (no slurs, no harm to kids, pure relatable everyday US comedy).\n"
         "Return ONLY valid JSON."
     )
 
     user_prompt = (
-        f"Create a fresh, laugh-out-loud YouTube Short episode.\n"
-        f"- Star Animal: {star['star_animal']} (species_tag MUST stay '{star['species_tag']}')\n"
-        f"- Persona: {star['persona']}\n"
-        f"- Comedy Premise ({angle['format_type']}): {angle['premise']}\n"
+        f"Write a laugh-out-loud POV Cat Meme Short:\n"
+        f"- Scenario Theme: {scenario['theme']}\n"
+        f"- Character A (Left): {scenario['char_a']}\n"
+        f"- Character B (Right): {scenario['char_b']}\n"
         f"- Context: {season_ctx}\n"
-        f"- Current Viral Title Styles for inspiration (do not copy): {trends}\n"
-        f"- Recent channel titles to avoid repeating: {recent_titles}\n\n"
+        f"- Viral Reference Styles (do not copy): {trends}\n"
+        f"- Recent titles to avoid: {recent_titles}\n\n"
         "Return JSON with EXACT schema:\n"
         "{\n"
-        '  "title": "Punchy viral US Shorts title under 55 chars with 1 emoji",\n'
-        '  "hook_overlay": "2 to 5 bold words shown on screen for first 3 seconds (e.g. POV: 3 AM Zoomies)",\n'
-        '  "description": "Short funny caption + 3-4 targeted hashtags including #shorts #funnyanimals",\n'
-        '  "pinned_comment": "Short funny debate question to trigger US comments",\n'
+        '  "title": "Punchy viral Shorts title under 58 chars, e.g. CAT MEMES: When Boss Emails At 4:59 PM",\n'
+        '  "pov_banner": "Short scroll-stopping top text (6 to 11 words max), starting with POV: or When...",\n'
+        '  "description": "Funny 1-sentence caption + #shorts #catmemes #relatable #funny",\n'
+        '  "pinned_comment": "Funny relatable question to spark comments",\n'
         '  "topic_fingerprint": "3_word_unique_slug",\n'
-        '  "narration_beats": [\n'
+        '  "char_a_label": "SHORT UPPERCASE ROLE (e.g. ME)",\n'
+        '  "char_b_label": "SHORT UPPERCASE ROLE (e.g. BOSS)",\n'
+        '  "beats": [\n'
         "    {\n"
-        '      "text": "Short punchy spoken line in first-person US English.",\n'
-        '      "pace": "hook" | "normal" | "punchline",\n'
-        '      "sfx": "pop" | "whoosh" | "boing" | "none",\n'
-        '      "shots": [\n'
-        "        {\n"
-        '          "search_queries": ["2-3 word real query 1", "2-3 word query 2", "broad animal query 3"],\n'
-        '          "visual_expectation": "Brief description of what real animal clip should show",\n'
-        '          "snap_zoom": true or false\n'
-        "        }\n"
-        "      ]\n"
+        '      "speaker": "A" | "B" | "BOTH",\n'
+        '      "emotion_a": "valid_emotion_key",\n'
+        '      "emotion_b": "valid_emotion_key or none",\n'
+        '      "line": "Ultra-short funny dialogue or action caption (3-11 words)",\n'
+        '      "duration_sec": 3.0,\n'
+        '      "camera_fx": "none" | "punch_zoom" | "shake",\n'
+        '      "sfx": "none" | "pop" | "vine_boom" | "record_scratch"\n'
         "    }\n"
         "  ]\n"
         "}"
@@ -358,33 +277,31 @@ def _director_generate_draft(star: dict, angle: dict, season_ctx: str, trends: l
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        temperature=0.85,
+        temperature=0.88,
     )
 
 
-def _auditor_review_and_fix(draft: dict, star: dict) -> dict:
-    """الطبقة الثانية من العقل: مدقق ذكي يراجع السيناريو ويصلح أي خلل قبل تحميل الفيديوهات."""
+def _auditor_upgrade_skit(draft: dict, scenario: dict) -> dict:
+    """الطبقة الثانية من العقل (Joke-Engineering Auditor): يرفع حدة النكتة والتوقيت قبل المونتاج."""
+    emotions_str = ", ".join(config.VALID_EMOTIONS)
     auditor_system = (
-        "You are a ruthless YouTube Shorts Quality Controller & System Architect.\n"
-        "Your job is to inspect a generated episode JSON and FIX any flaw that could ruin video quality or views.\n"
-        "Check these 5 strict rules:\n"
-        "1. COMEDY & VOICE: Must sound like a real, witty, sarcastic American pet speaking in FIRST PERSON ('I', 'my human'). "
-        "Rewrite any robotic, generic, or documentary-like sentence immediately.\n"
-        "2. LENGTH: Total words across all beats MUST be between 54 and 86 words. Trim fluff or tighten jokes if outside.\n"
-        "3. STOCK VIDEO FEASIBILITY: Every shot's 'search_queries' MUST be simple 2-3 word real Pixabay queries containing "
-        f"'{star['species_tag']}' (e.g., '{star['species_tag']} staring', 'funny {star['species_tag']}', '{star['species_tag']} eating'). "
-        "Remove any fantasy, human-only, or unsearchable terms.\n"
-        "4. VARIETY: Do not repeat the exact same search_query across consecutive shots.\n"
-        "5. STRUCTURE: Keep 5-6 beats, 2 shots per beat, strong hook on beat 1, punchline + question on last beat, "
-        "and a clean 2-5 word 'hook_overlay'.\n"
-        "Return the COMPLETE, FIXED JSON object with two extra keys:\n"
-        '  "brain_qa_score": integer from 1 to 10 (score AFTER your fixes),\n'
-        '  "brain_qa_notes": "brief 1-sentence audit summary".'
+        "You are a ruthless Viral Comedy Editor & Joke-Engineering Auditor for YouTube Shorts.\n"
+        "Audit and UPGRADE this POV Cat Memes skit JSON before rendering:\n"
+        "1. PUNCHINESS: Rewrite any generic, robotic, or unfunny line into sharp, relatable Gen-Z / US internet humor.\n"
+        "2. READABILITY: Every 'line' MUST be 2 to 11 words max (no long sentences!). 'pov_banner' MUST be under 11 words and hook instantly.\n"
+        "3. COMEDIC TIMING: Keep 5 or 6 beats. Each beat 'duration_sec' MUST be between 2.4 and 4.4 seconds (total ~17-25s for max loop rate).\n"
+        "4. VISUAL VARIETY: Ensure 'emotion_a' and 'emotion_b' strictly use valid keys "
+        f"[{emotions_str}] (or 'none' for emotion_b only on beat 1 if character B hasn't entered yet). "
+        "Do NOT repeat the exact same active emotion in back-to-back beats.\n"
+        "5. FX DISCIPLINE: Use 'shake' only on angry/shocked moments and 'punch_zoom' on the twist/punchline beat.\n"
+        "Return the COMPLETE upgraded JSON object plus:\n"
+        '  "brain_qa_score": integer 1 to 10 (after your upgrades),\n'
+        '  "brain_qa_notes": "brief 1-sentence comedy verdict".'
     )
 
     auditor_user = (
-        f"Star species lock: '{star['species_tag']}' ({star['star_animal']}).\n"
-        f"Audit and upgrade this episode JSON:\n{json.dumps(draft, ensure_ascii=False)}"
+        f"Scenario theme: {scenario['theme']}\n"
+        f"Draft JSON to audit & upgrade:\n{json.dumps(draft, ensure_ascii=False)}"
     )
 
     return _call_groq_json(
@@ -392,176 +309,189 @@ def _auditor_review_and_fix(draft: dict, star: dict) -> dict:
             {"role": "system", "content": auditor_system},
             {"role": "user", "content": auditor_user},
         ],
-        temperature=0.35,
+        temperature=0.4,
     )
 
 
-def _sanitize_query(q: str, species: str) -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", str(q or "").lower())
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    if not cleaned:
-        return ""
-    for banned in BANNED_QUERY_TERMS:
-        if banned in cleaned:
-            return ""
-    words = cleaned.split()[:4]
-    cleaned = " ".join(words)
-    if species not in cleaned:
-        cleaned = f"{species} {cleaned}".strip()
-    return " ".join(cleaned.split()[:4])
+def _clean_emotion(val: str, allow_none: bool = False) -> str:
+    e = re.sub(r"[^a-z_]", "", str(val or "").strip().lower())
+    if allow_none and e in ("", "none", "null"):
+        return "none"
+    if e in config.CAT_MEME_CATALOG:
+        return e
+    # مطابقة تقريبية ذكية إذا اخترع النموذج مرادفاً
+    alias_map = {
+        "mad": "angry", "furious": "angry", "yelling": "angry", "screaming": "angry",
+        "surprised": "shocked", "confused": "shocked", "huh": "shocked", "stunned": "shocked",
+        "suspicious": "side_eye", "judging": "side_eye", "staring": "side_eye",
+        "excited": "happy", "joy": "happy", "smiling": "happy", "celebrating": "dancing",
+        "working": "typing", "studying": "typing", "coding": "typing",
+        "sleepy": "tired", "exhausted": "tired", "bored": "tired", "dead": "tired",
+        "hungry": "eating", "snack": "eating", "munching": "eating",
+        "yapping": "talking", "arguing": "talking", "explaining": "talking",
+        "sobbing": "crying", "weeping": "crying", "devastated": "sad",
+        "mocking": "laughing", "giggling": "laughing", "funny": "laughing",
+    }
+    for k, target in alias_map.items():
+        if k in e:
+            return target
+    return "shocked" if not allow_none else "none"
 
 
-def _normalize_and_validate(ep: dict, star: dict, angle: dict) -> tuple:
-    """بوابة تحقق برمجية صارمة تضمن سلامة البنية وعدد الكلمات وقفل نوع الحيوان."""
+def _sanitize_bg_queries(queries: list) -> list:
+    clean = []
+    for q in queries:
+        low = re.sub(r"[^a-zA-Z0-9\s]", " ", str(q or "").lower())
+        low = re.sub(r"\s+", " ", low).strip()
+        if not low:
+            continue
+        if any(bad in low for bad in BANNED_BG_WORDS):
+            continue
+        if low not in clean:
+            clean.append(low)
+    if not clean:
+        clean = ["modern apartment interior", "office room interior", "cozy living room"]
+    return clean[:4]
+
+
+def _normalize_and_validate(ep: dict, scenario: dict) -> tuple:
     if not isinstance(ep, dict):
-        return False, "Episode payload is not a JSON object."
+        return False, "Episode response is not a JSON object."
 
-    beats = ep.get("narration_beats")
-    if not isinstance(beats, list) or not (4 <= len(beats) <= 7):
-        return False, f"Invalid beats count: {len(beats) if isinstance(beats, list) else 'none'}."
+    raw_beats = ep.get("beats")
+    if not isinstance(raw_beats, list) or not (4 <= len(raw_beats) <= 7):
+        return False, f"Invalid beats count: {len(raw_beats) if isinstance(raw_beats, list) else 'none'}."
 
-    species = star["species_tag"]
-    fallbacks = list(star["fallback_queries"])
-    total_words = 0
-    normalized_beats = []
+    char_a_label = re.sub(r"[^A-Za-z0-9\s\-]", "", str(ep.get("char_a_label") or scenario["char_a"])).strip().upper()[:14] or "ME"
+    char_b_label = re.sub(r"[^A-Za-z0-9\s\-]", "", str(ep.get("char_b_label") or scenario["char_b"])).strip().upper()[:14] or "BOSS"
 
-    for b_idx, beat in enumerate(beats):
-        if not isinstance(beat, dict):
-            return False, f"Beat #{b_idx} is malformed."
-        text = re.sub(r"\s+", " ", str(beat.get("text", "")).strip())
-        # إزالة أي علامات مسرحية مثل [laughs] أو (sigh) حتى لا يقرأها الصوت الآلي
-        text = re.sub(r"[\[\(].*?[\]\)]", "", text).strip()
-        if len(text.split()) < 4:
-            return False, f"Beat #{b_idx} spoken text too short."
+    norm_beats = []
+    used_emotions = set()
+    total_dur = 0.0
 
-        total_words += len(text.split())
+    for idx, b in enumerate(raw_beats):
+        if not isinstance(b, dict):
+            return False, f"Beat #{idx} is malformed."
 
-        if b_idx == 0:
-            pace = "hook"
-        elif b_idx == len(beats) - 1:
-            pace = "punchline"
-        else:
-            pace = str(beat.get("pace", "normal")).lower()
-            if pace not in ("hook", "normal", "punchline"):
-                pace = "normal"
+        speaker = str(b.get("speaker", "A")).strip().upper()
+        if speaker not in ("A", "B", "BOTH"):
+            speaker = "A" if idx % 2 == 0 else "B"
 
-        sfx = str(beat.get("sfx", "whoosh")).lower()
-        if sfx not in ("pop", "whoosh", "boing", "none"):
-            sfx = "whoosh"
+        emo_a = _clean_emotion(b.get("emotion_a"), allow_none=False)
+        emo_b = _clean_emotion(b.get("emotion_b"), allow_none=True)
+        if speaker in ("B", "BOTH") and emo_b == "none":
+            emo_b = _clean_emotion("talking" if idx % 2 == 0 else "angry", allow_none=False)
 
-        raw_shots = beat.get("shots")
-        if not isinstance(raw_shots, list) or len(raw_shots) == 0:
-            raw_shots = [{"search_queries": [fallbacks[b_idx % len(fallbacks)]]}]
-        raw_shots = raw_shots[:2]
-        if len(raw_shots) == 1:
-            raw_shots.append({
-                "search_queries": [fallbacks[(b_idx + 2) % len(fallbacks)]],
-                "visual_expectation": f"close up of {star['star_animal']} reacting",
-                "snap_zoom": False,
-            })
+        used_emotions.add(emo_a)
+        if emo_b != "none":
+            used_emotions.add(emo_b)
 
-        norm_shots = []
-        for s_idx, sh in enumerate(raw_shots):
-            raw_qs = sh.get("search_queries") if isinstance(sh, dict) else []
-            if isinstance(raw_qs, str):
-                raw_qs = [raw_qs]
-            clean_qs = []
-            for rq in (raw_qs or []):
-                sq = _sanitize_query(rq, species)
-                if sq and sq not in clean_qs:
-                    clean_qs.append(sq)
+        line = re.sub(r"\s+", " ", str(b.get("line", "")).strip())
+        line = re.sub(r"[\[\]]", "", line).strip()
+        words = line.split()
+        if len(words) < 2:
+            return False, f"Beat #{idx} dialogue line too short."
+        if len(words) > 13:
+            line = " ".join(words[:12]) + "..."
 
-            # ضمان وجود 3 مستويات بحث حقيقية دائماً لمنع أي فشل
-            for fb in fallbacks:
-                if len(clean_qs) >= 3:
-                    break
-                if fb not in clean_qs:
-                    clean_qs.append(fb)
-            if species not in clean_qs:
-                clean_qs.append(species)
+        try:
+            dur = float(b.get("duration_sec", 3.2))
+        except Exception:
+            dur = 3.2
+        dur = max(2.4, min(4.6, round(dur, 2)))
+        total_dur += dur
 
-            norm_shots.append({
-                "search_queries": clean_qs[:4],
-                "visual_expectation": str(
-                    (sh.get("visual_expectation") if isinstance(sh, dict) else "")
-                    or f"real {star['star_animal']} at home"
-                )[:140],
-                "snap_zoom": bool(sh.get("snap_zoom", False)) if isinstance(sh, dict) else False,
-            })
+        cam_fx = str(b.get("camera_fx", "none")).strip().lower()
+        if cam_fx not in ("none", "punch_zoom", "shake"):
+            cam_fx = "none"
+        if idx == len(raw_beats) - 1 and cam_fx == "none":
+            cam_fx = "punch_zoom"
 
-        normalized_beats.append({
-            "text": text,
-            "pace": pace,
+        sfx = str(b.get("sfx", "none")).strip().lower()
+        if sfx not in ("none", "pop", "vine_boom", "record_scratch"):
+            sfx = "none"
+
+        norm_beats.append({
+            "speaker": speaker,
+            "role_label": char_a_label if speaker == "A" else (char_b_label if speaker == "B" else f"{char_a_label} & {char_b_label}"),
+            "emotion_a": emo_a,
+            "emotion_b": emo_b,
+            "active_emotion": emo_b if speaker == "B" else emo_a,
+            "line": line,
+            "duration_sec": dur,
+            "camera_fx": cam_fx,
             "sfx": sfx,
-            "shots": norm_shots,
         })
 
-    if not (config.MIN_SCRIPT_WORDS <= total_words <= config.MAX_SCRIPT_WORDS):
-        return False, f"Total script words ({total_words}) outside optimal Shorts range ({config.MIN_SCRIPT_WORDS}-{config.MAX_SCRIPT_WORDS})."
+    if len(used_emotions) < 3:
+        return False, f"Too little visual emotion variety ({len(used_emotions)} emotions)."
+
+    if not (config.MIN_DURATION <= total_dur <= config.MAX_DURATION):
+        # ضبط متناسب لطول المشاهد لتبقى ضمن النطاق المثالي (17-28 ثانية)
+        scale = 22.0 / max(1.0, total_dur)
+        for nb in norm_beats:
+            nb["duration_sec"] = round(max(2.3, min(4.6, nb["duration_sec"] * scale)), 2)
 
     qa_score = int(ep.get("brain_qa_score") or 8)
     if qa_score < config.MIN_BRAIN_QA_SCORE:
-        return False, f"Brain Auditor rejected draft (score={qa_score} < {config.MIN_BRAIN_QA_SCORE})."
+        return False, f"Joke Auditor rejected skit (score={qa_score} < {config.MIN_BRAIN_QA_SCORE})."
 
-    title = str(ep.get("title") or f"POV: Living With a Dramatic {star['star_animal'].title()}").strip()[:75]
-    hook_overlay = str(ep.get("hook_overlay") or f"POV: {star['star_animal'].title()} Logic").strip()
-    hook_overlay = " ".join(hook_overlay.split()[:6])
-    desc = str(ep.get("description") or f"{title} #shorts #funnyanimals #{species}s").strip()
+    pov_banner = re.sub(r"\s+", " ", str(ep.get("pov_banner") or f"POV: {scenario['theme']}").strip())
+    pov_banner = " ".join(pov_banner.split()[:12])
+    title = str(ep.get("title") or f"CAT MEMES: {pov_banner}").strip()[:72]
+    desc = str(ep.get("description") or f"{pov_banner} #shorts #catmemes #relatable #funny").strip()
     if "#shorts" not in desc.lower():
         desc = f"{desc} #shorts"
-    pinned = str(ep.get("pinned_comment") or "Be honest, am I wrong or is my human overreacting?").strip()
-    fp = str(ep.get("topic_fingerprint") or f"{star['species_tag']}_{angle['format_type']}").strip()
+    pinned = str(ep.get("pinned_comment") or "Be honest, has this happened to you this week?").strip()
+    fp = str(ep.get("topic_fingerprint") or scenario["scenario_id"]).strip()
 
     clean_episode = {
         "title": title,
-        "hook_overlay": hook_overlay,
+        "pov_banner": pov_banner,
         "description": desc,
         "pinned_comment": pinned,
         "topic_fingerprint": fp,
-        "format_type": angle["format_type"],
-        "character_id": star["character_id"],
-        "star_animal": star["star_animal"],
-        "species_tag": species,
-        "voice_id": star["voice_id"],
-        "voice_rate": star["voice_rate"],
-        "music_mood": angle["music_mood"],
-        "narration_beats": normalized_beats,
-        "word_count": total_words,
+        "scenario_id": scenario["scenario_id"],
+        "char_a_label": char_a_label,
+        "char_b_label": char_b_label,
+        "background_queries": _sanitize_bg_queries(scenario["bg_queries"]),
+        "beats": norm_beats,
+        "emotions_used": sorted(list(used_emotions)),
         "brain_qa_score": qa_score,
-        "brain_qa_notes": str(ep.get("brain_qa_notes", "Passed smart audit.")),
+        "brain_qa_notes": str(ep.get("brain_qa_notes", "Passed comedy audit.")),
     }
     return True, clean_episode
 
 
 def generate_episode() -> dict:
-    """يشغّل العقل المزدوج (الكاتب + المدقق الذكي) مع إعادة المحاولة تلقائياً حتى إخراج سيناريو مثالي."""
+    """يشغّل العقل المزدوج (كاتب POV Cat Memes + مدقق هندسة النكتة) حتى إخراج حلقة مضحكة معتمدة."""
     history = load_history()
     recent_titles = [h.get("title", "") for h in history[-10:] if h.get("title")]
     season_ctx = get_us_season_context()
-    trends = fetch_live_pet_trends()
+    trends = fetch_live_catmeme_trends()
 
     last_err = "Unknown generation failure."
     for attempt in range(1, 4):
-        star, angle = _pick_fresh_combo(history)
+        scenario = _pick_fresh_scenario(history)
         print(
-            f"[Brain] Attempt {attempt}/3 | Star={star['star_animal']} | "
-            f"Format={angle['format_type']} | Mood={angle['music_mood']}"
+            f"[Brain] Attempt {attempt}/3 | Scenario={scenario['scenario_id']} | "
+            f"Cast={scenario['char_a']} vs {scenario['char_b']}"
         )
         try:
-            draft = _director_generate_draft(star, angle, season_ctx, trends, recent_titles)
-            audited = _auditor_review_and_fix(draft, star)
-            ok, result = _normalize_and_validate(audited, star, angle)
+            draft = _director_write_skit(scenario, season_ctx, trends, recent_titles)
+            audited = _auditor_upgrade_skit(draft, scenario)
+            ok, result = _normalize_and_validate(audited, scenario)
             if ok:
                 print(
-                    f"[Brain Auditor] APPROVED | Score={result['brain_qa_score']}/10 | "
-                    f"Words={result['word_count']} | Title='{result['title']}' | "
-                    f"Notes: {result['brain_qa_notes']}"
+                    f"[Joke Auditor] APPROVED | Score={result['brain_qa_score']}/10 | "
+                    f"Beats={len(result['beats'])} | Emotions={result['emotions_used']} | "
+                    f"POV='{result['pov_banner']}' | Notes: {result['brain_qa_notes']}"
                 )
                 return result
             last_err = str(result)
-            print(f"[Brain Auditor] Rejected attempt {attempt}: {last_err}")
+            print(f"[Joke Auditor] Rejected attempt {attempt}: {last_err}")
         except Exception as e:
             last_err = str(e)
             print(f"[Brain] Attempt {attempt} error: {last_err}")
 
-    raise RuntimeError(f"Smart Brain failed to produce a validated script after 3 attempts: {last_err}")
+    raise RuntimeError(f"POV Cat Memes Brain failed after 3 attempts: {last_err}")
