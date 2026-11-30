@@ -7,7 +7,6 @@ import re
 import shutil
 import subprocess
 import sys
-import wave
 import cv2
 import numpy as np
 from PIL import Image
@@ -32,203 +31,35 @@ def count_queued_videos() -> int:
 
 def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", text.lower()).strip("_")
-    return slug[:36] or "catmeme"
+    return slug[:36] or "comedy_short"
 
 
-def _fit_box(src_w: int, src_h: int, max_w: int, max_h: int) -> tuple:
-    scale = min(max_w / max(1, src_w), max_h / max(1, src_h))
-    ow = max(64, int(round(src_w * scale)))
-    oh = max(64, int(round(src_h * scale)))
-    ow -= ow % 2
-    oh -= oh % 2
-    return ow, oh
+def _check_captions_in_first_5s(ass_path: str) -> bool:
+    if not os.path.exists(ass_path):
+        return False
+    pattern = re.compile(r"^Dialogue:\s*1,(\d+):(\d+):(\d+)\.(\d+),")
+    with open(ass_path, "r", encoding="utf-8") as f:
+        for line in f:
+            m = pattern.match(line)
+            if m:
+                h, mn, sec, cs = map(int, m.groups())
+                start_sec = h * 3600 + mn * 60 + sec + cs / 100.0
+                if start_sec <= 5.5:
+                    return True
+    return False
 
 
-def _write_wav_stereo(data: np.ndarray, out_path: str, sr: int = 44100):
-    pcm = (np.clip(data, -0.96, 0.96) * 32767.0).astype(np.int16)
-    with wave.open(out_path, "wb") as wf:
-        wf.setnchannels(2)
-        wf.setsampwidth(2)
-        wf.setframerate(sr)
-        wf.writeframes(pcm.tobytes())
-
-
-def render_skit_beat(
-    beat: dict,
-    beat_idx: int,
-    bg_offset: float,
-    bg_master_mp4: str,
-    cat_a: dict,
-    cat_b: dict,
-    episode: dict,
-    work_dir: str,
-) -> tuple:
-    """
-    يبني مشهداً مسرحياً كاملاً للقطط بالكروما الخضراء (chromakey + despill)
-    فوق خلفية المكان الحقيقية مع توحيد كامل لـ SAR 1:1 في جميع الفلاتر وتأثيرات الكاميرا.
-    """
-    dur = float(beat["duration_sec"])
-    speaker = beat["speaker"]
-    cam_fx = beat.get("camera_fx", "none")
-    has_b = cat_b is not None
-
-    W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
-    stage_bottom_y = 1320
-
-    if has_b:
-        a_active = speaker in ("A", "BOTH")
-        b_active = speaker in ("B", "BOTH")
-        aw, ah = _fit_box(cat_a["crop_w"], cat_a["crop_h"], 525 if a_active else 455, 650 if a_active else 560)
-        bw, bh = _fit_box(cat_b["crop_w"], cat_b["crop_h"], 525 if b_active else 455, 650 if b_active else 560)
-
-        ax = max(14, min(W - aw - 14, 290 - aw // 2))
-        ay = max(410, stage_bottom_y - ah)
-        bx = max(14, min(W - bw - 14, 790 - bw // 2))
-        by = max(410, stage_bottom_y - bh)
-
-        dim_a = "" if a_active else ",colorchannelmixer=rr=0.78:gg=0.78:bb=0.78:aa=1.0"
-        dim_b = "" if b_active else ",colorchannelmixer=rr=0.78:gg=0.78:bb=0.78:aa=1.0"
-        anchor_a = (ax + aw // 2, ay)
-        anchor_b = (bx + bw // 2, by)
-    else:
-        aw, ah = _fit_box(cat_a["crop_w"], cat_a["crop_h"], 740, 760)
-        ax = (W - aw) // 2
-        ay = max(410, stage_bottom_y - ah)
-        dim_a = ""
-        anchor_a = (ax + aw // 2, ay)
-        anchor_b = None
-
-    ui_png = os.path.join(work_dir, f"ui_beat_{beat_idx:02d}.png")
-    media.render_beat_ui_overlay(
-        out_png=ui_png,
-        pov_banner=episode["pov_banner"],
-        line_text=beat["line"],
-        speaker=speaker,
-        char_a_label=episode["char_a_label"],
-        char_b_label=episode["char_b_label"],
-        has_b=has_b,
-        cat_a_top_anchor=anchor_a,
-        cat_b_top_anchor=anchor_b,
-    )
-
-    inputs = [
-        "-ss", f"{bg_offset:.2f}", "-i", bg_master_mp4,
-        "-stream_loop", "-1", "-i", cat_a["path"],
-    ]
-    if has_b:
-        inputs.extend(["-stream_loop", "-1", "-i", cat_b["path"]])
-        ui_idx = 3
-    else:
-        ui_idx = 2
-    inputs.extend(["-loop", "1", "-r", str(config.FPS), "-i", ui_png])
-
-    fc_parts = [
-        f"[0:v]fps={config.FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS,scale={W}:{H},setsar=1,format=yuv420p[bg]",
-        (
-            f"[1:v]fps={config.FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS,"
-            f"crop={cat_a['crop_w']}:{cat_a['crop_h']}:{cat_a['crop_x']}:{cat_a['crop_y']},"
-            f"scale={aw}:{ah}:flags=lanczos,setsar=1,"
-            f"format=yuva420p,chromakey={cat_a['hex_color']}:{cat_a['similarity']}:{cat_a['blend']},"
-            f"format=rgba,despill=type=green:mix=0.55:expand=0{dim_a}[ca]"
-        ),
-    ]
-
-    if has_b:
-        fc_parts.append(
-            f"[2:v]fps={config.FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS,"
-            f"crop={cat_b['crop_w']}:{cat_b['crop_h']}:{cat_b['crop_x']}:{cat_b['crop_y']},"
-            f"hflip,scale={bw}:{bh}:flags=lanczos,setsar=1,"
-            f"format=yuva420p,chromakey={cat_b['hex_color']}:{cat_b['similarity']}:{cat_b['blend']},"
-            f"format=rgba,despill=type=green:mix=0.55:expand=0{dim_b}[cb]"
-        )
-        if speaker == "B":
-            fc_parts.append(f"[bg][ca]overlay=x={ax}:y={ay}:shortest=1:format=auto[bg1]")
-            fc_parts.append(f"[bg1][cb]overlay=x={bx}:y={by}:shortest=1:format=auto,format=yuv420p,setsar=1[scene]")
-        else:
-            fc_parts.append(f"[bg][cb]overlay=x={bx}:y={by}:shortest=1:format=auto[bg1]")
-            fc_parts.append(f"[bg1][ca]overlay=x={ax}:y={ay}:shortest=1:format=auto,format=yuv420p,setsar=1[scene]")
-    else:
-        fc_parts.append(f"[bg][ca]overlay=x={ax}:y={ay}:shortest=1:format=auto,format=yuv420p,setsar=1[scene]")
-
-    # تأثيرات الكاميرا بأبعاد 9:16 دقيقة وتوحيد SAR=1 لتجنّب أي فشل في concat
-    if cam_fx == "shake":
-        fc_parts.append(
-            f"[scene]scale=1152:2048:flags=lanczos,setsar=1,"
-            f"crop={W}:{H}:x='36+if(lt(t,0.70),18*sin(55*t),0)':y='64+if(lt(t,0.70),14*cos(65*t),0)',"
-            f"setsar=1,format=yuv420p[cam]"
-        )
-    elif cam_fx == "punch_zoom" and dur >= 1.6:
-        split_t = round(dur * 0.35, 3)
-        fc_parts.append(
-            f"[scene]split=2[sc1][sc2];"
-            f"[sc1]trim=0:{split_t:.3f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[p1];"
-            f"[sc2]trim={split_t:.3f}:{dur:.3f},setpts=PTS-STARTPTS,"
-            f"scale=1224:2176:flags=lanczos,crop={W}:{H},setsar=1,format=yuv420p[p2];"
-            f"[p1][p2]concat=n=2:v=1:a=0,setsar=1,format=yuv420p[cam]"
-        )
-    else:
-        fc_parts.append("[scene]setsar=1,format=yuv420p[cam]")
-
-    fc_parts.append(
-        f"[cam][{ui_idx}:v]overlay=0:0:shortest=1:format=auto,format=yuv420p,setsar=1[vout]"
-    )
-
-    out_clip = os.path.join(work_dir, f"beat_{beat_idx:02d}.mp4")
-    run_cmd([
-        "ffmpeg", "-y",
-        *inputs,
-        "-filter_complex", ";".join(fc_parts),
-        "-map", "[vout]",
-        "-t", f"{dur:.3f}",
-        "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-r", str(config.FPS),
-        "-an",
-        out_clip,
-    ], f"render_skit_beat_{beat_idx}")
-
-    sr = 44100
-    tmp_a_wav = os.path.join(work_dir, f"aud_a_{beat_idx:02d}.wav")
-    tmp_b_wav = os.path.join(work_dir, f"aud_b_{beat_idx:02d}.wav")
-
-    if speaker == "B" and has_b:
-        beat_audio = media.extract_cat_beat_audio(cat_b["path"], dur, tmp_b_wav, sr=sr)
-    elif speaker == "BOTH" and has_b:
-        aud_a = media.extract_cat_beat_audio(cat_a["path"], dur, tmp_a_wav, sr=sr)
-        aud_b = media.extract_cat_beat_audio(cat_b["path"], dur, tmp_b_wav, sr=sr)
-        beat_audio = np.clip(0.68 * aud_a + 0.52 * aud_b, -0.94, 0.94)
-    else:
-        beat_audio = media.extract_cat_beat_audio(cat_a["path"], dur, tmp_a_wav, sr=sr)
-
-    sfx_name = beat.get("sfx", "none")
-    rms_val = float(np.sqrt(np.mean(beat_audio ** 2)))
-    if rms_val < 0.004 and sfx_name == "none":
-        sfx_name = "vine_boom" if cam_fx in ("punch_zoom", "shake") else "pop"
-    if sfx_name != "none":
-        sfx_mono = media.generate_meme_sfx_array(sfx_name, sr=sr)
-        n_copy = min(len(beat_audio), len(sfx_mono))
-        gain = 0.62 if sfx_name == "vine_boom" else 0.46
-        beat_audio[:n_copy, 0] += sfx_mono[:n_copy] * gain
-        beat_audio[:n_copy, 1] += sfx_mono[:n_copy] * gain
-
-    return out_clip, beat_audio
-
-
-def _opencv_chroma_and_visual_scan(video_path: str, duration: float, beats_count: int) -> tuple:
-    """
-    الطبقة الرابعة من السكانار:
-    - فحص الحدة والحركة وخلو الإطارات من السواد.
-    - فحص بقايا الكروما الخضراء.
-    - بناء شبكة 6 لقطات (3x2) للمراجعة البصرية النهائية بـ Groq Vision.
-    """
+def _opencv_visual_scan(video_path: str, duration: float) -> tuple:
+    """الطبقة الرابعة من السكانار: فحص الحدة والحركة وخلو الإطارات من السواد وتكوين شبكة 6 لقطات."""
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
-        return False, "OpenCV failed to open final rendered video.", None
+        return False, "OpenCV could not open rendered video.", None
 
     try:
         sample_count = 16
-        step = max(0.3, (duration - 0.4) / sample_count)
+        step = max(0.3, (duration - 0.5) / sample_count)
         laps = []
         motions = []
-        max_green_ratio = 0.0
         prev_gray = None
 
         for i in range(sample_count):
@@ -248,34 +79,19 @@ def _opencv_chroma_and_visual_scan(video_path: str, duration: float, beats_count
                 motions.append(float(np.mean(cv2.absdiff(gray, prev_gray))))
             prev_gray = gray
 
-            mid_zone = small[120:460, :]
-            hsv = cv2.cvtColor(mid_zone, cv2.COLOR_BGR2HSV)
-            bad_green = (
-                (hsv[:, :, 0] >= 46) & (hsv[:, :, 0] <= 78)
-                & (hsv[:, :, 1] >= 145) & (hsv[:, :, 2] >= 110)
-            )
-            g_ratio = float(np.mean(bad_green))
-            if g_ratio > max_green_ratio:
-                max_green_ratio = g_ratio
-
         if len(laps) < 6:
             return False, "Too few readable frames during OpenCV scan.", None
 
         avg_lap = float(np.mean(laps))
         avg_motion = float(np.mean(motions)) if motions else 0.0
 
-        if max_green_ratio > config.MAX_GREEN_RESIDUE_RATIO:
-            return (
-                False,
-                f"Chroma-key failure detected (green residue={max_green_ratio:.1%} > {config.MAX_GREEN_RESIDUE_RATIO:.1%}).",
-                None,
-            )
         if avg_lap < config.MIN_VIDEO_LAPLACIAN:
             return False, f"Low visual sharpness (Laplacian={avg_lap:.1f} < {config.MIN_VIDEO_LAPLACIAN}).", None
         if avg_motion < config.MIN_FINAL_MOTION:
-            return False, f"Static video detected (motion={avg_motion:.2f} < {config.MIN_FINAL_MOTION}).", None
+            return False, f"Static/frozen video detected (motion={avg_motion:.2f} < {config.MIN_FINAL_MOTION}).", None
 
-        fracs = [0.08, 0.25, 0.42, 0.58, 0.75, 0.91]
+        # التقاط 6 لقطات موزعة لتكوين شبكة 3x2 لفحص Groq Vision النهائي
+        fracs = [0.08, 0.24, 0.42, 0.58, 0.76, 0.91]
         thumbs = []
         for frac in fracs:
             cap.set(cv2.CAP_PROP_POS_MSEC, max(0.2, duration * frac) * 1000.0)
@@ -293,23 +109,19 @@ def _opencv_chroma_and_visual_scan(video_path: str, duration: float, beats_count
             sheet.save(buf, format="JPEG", quality=82)
             grid_bytes = buf.getvalue()
 
-        metrics = {
-            "avg_laplacian": round(avg_lap, 1),
-            "avg_motion": round(avg_motion, 2),
-            "max_green_residue": round(max_green_ratio, 4),
-        }
-        return True, metrics, grid_bytes
+        return True, {"avg_laplacian": round(avg_lap, 1), "avg_motion": round(avg_motion, 2)}, grid_bytes
     finally:
         cap.release()
 
 
-def qa_scan_video(video_path: str, episode: dict) -> tuple:
-    """السكانار الشامل (6 طبقات) المخصص لفيديوهات POV Cat Memes."""
+def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) -> tuple:
+    """السكانار الشامل (6 طبقات) لفحص الفيديوهات الكوميدية الواقعية قبل دخول الطابور."""
     report = {}
 
-    if not os.path.exists(video_path) or os.path.getsize(video_path) < 250_000:
-        return False, "Rendered file missing or too small (<250 KB)."
+    if not os.path.exists(video_path) or os.path.getsize(video_path) < 350_000:
+        return False, "Rendered file missing or too small (<350 KB)."
 
+    # 1. الفحص التقني عبر FFprobe
     probe = run_cmd([
         "ffprobe", "-v", "error",
         "-show_entries", "format=duration",
@@ -327,7 +139,7 @@ def qa_scan_video(video_path: str, episode: dict) -> tuple:
     if v_stream.get("width") != config.VIDEO_WIDTH or v_stream.get("height") != config.VIDEO_HEIGHT:
         return False, f"Wrong dimensions: {v_stream.get('width')}x{v_stream.get('height')}."
     if not (config.MIN_DURATION <= duration <= config.MAX_DURATION):
-        return False, f"Duration {duration:.1f}s outside target range ({config.MIN_DURATION}-{config.MAX_DURATION}s)."
+        return False, f"Duration {duration:.1f}s outside optimal Shorts range ({config.MIN_DURATION}-{config.MAX_DURATION}s)."
 
     v_dur = float(v_stream.get("duration") or duration)
     a_dur = float(a_stream.get("duration") or duration)
@@ -335,6 +147,7 @@ def qa_scan_video(video_path: str, episode: dict) -> tuple:
         return False, f"A/V sync mismatch (video={v_dur:.2f}s, audio={a_dur:.2f}s)."
     report["duration_sec"] = round(duration, 2)
 
+    # 2. فحص مستوى الصوت الحقيقي (volumedetect)
     vol_res = run_cmd([
         "ffmpeg", "-v", "info", "-i", video_path,
         "-af", "volumedetect", "-vn", "-f", "null", "-",
@@ -345,13 +158,14 @@ def qa_scan_video(video_path: str, episode: dict) -> tuple:
         return False, "Silent or unreadable audio track."
     mean_db = float(mean_m.group(1))
     max_db = float(max_m.group(1))
-    if mean_db < -42.0 or max_db < -14.0:
+    if mean_db < -32.0 or max_db < -10.0:
         return False, f"Audio too quiet (mean={mean_db}dB, max={max_db}dB)."
     report["mean_volume_db"] = mean_db
 
+    # 3. كشف الشاشات السوداء والتجمّد (blackdetect + freezedetect)
     bf_res = run_cmd([
         "ffmpeg", "-v", "info", "-i", video_path,
-        "-vf", f"blackdetect=d=0.30:pix_th=0.08,freezedetect=n=0.002:d={config.MAX_FREEZE_SEC}",
+        "-vf", f"blackdetect=d=0.35:pix_th=0.08,freezedetect=n=0.002:d={config.MAX_FREEZE_SEC}",
         "-an", "-f", "null", "-",
     ], "qa_black_freeze", check=False)
     stderr_bf = bf_res.stderr or ""
@@ -365,15 +179,30 @@ def qa_scan_video(video_path: str, episode: dict) -> tuple:
         return False, f"Frozen video detected for {max(freeze_durs):.2f}s (limit {config.MAX_FREEZE_SEC}s)."
     report["black_ratio"] = round(black_ratio, 4)
 
-    cv_ok, cv_data, grid_bytes = _opencv_chroma_and_visual_scan(video_path, duration, len(episode["beats"]))
+    # 4. فحص OpenCV للحدة والحركة وتكوين شبكة المراجعة
+    cv_ok, cv_data, grid_bytes = _opencv_visual_scan(video_path, duration)
     if not cv_ok:
         return False, str(cv_data)
     report.update(cv_data)
 
-    if len(episode.get("beats") or []) < 4:
-        return False, "Too few comedy beats in skit."
-    report["beats_count"] = len(episode["beats"])
+    # 5. التحقق من الترجمة التفاعلية والكلام الحقيقي (مع السماح بضحك الجمهور في النهاية)
+    if not _check_captions_in_first_5s(ass_path):
+        return False, "No active captions found in the first 5.5 seconds."
+    if len(words) < 18:
+        return False, f"Too few transcribed words ({len(words)})."
 
+    first_start = words[0][1]
+    last_end = words[-1][2]
+    if first_start > 5.0:
+        return False, f"Speech starts too late ({first_start:.2f}s > 5.0s)."
+    if duration - last_end > 6.0:
+        return False, f"Long non-speech tail at end ({duration - last_end:.1f}s)."
+
+    report["transcribed_words"] = len(words)
+    report["first_word_sec"] = round(first_start, 2)
+    report["last_word_sec"] = round(last_end, 2)
+
+    # 6. المراجعة البصرية النهائية عبر Groq Vision
     if grid_bytes:
         vis_ok, vis_info = media.verify_final_contact_sheet(grid_bytes, episode)
         if not vis_ok:
@@ -382,8 +211,8 @@ def qa_scan_video(video_path: str, episode: dict) -> tuple:
 
     print(
         f"[QA SCANNER 6/6] PASSED | {duration:.1f}s | Lap={report['avg_laplacian']} | "
-        f"Motion={report['avg_motion']} | GreenRes={report['max_green_residue']:.2%} | "
-        f"Audio={mean_db}dB | Vision={report.get('vision_final_score', 'ok')}"
+        f"Motion={report['avg_motion']} | Audio={mean_db}dB | Words={len(words)} | "
+        f"Vision={report.get('vision_final_score', 'ok')}"
     )
     return True, report
 
@@ -395,127 +224,78 @@ def produce_and_queue_video(run_idx: int) -> bool:
     os.makedirs(work_dir, exist_ok=True)
 
     try:
-        print(f"\n=== Producing POV Cat Memes Short Candidate #{run_idx} ===")
+        print(f"\n=== Producing Auto-Clipped Real Comedy Short Candidate #{run_idx} ===")
 
-        episode = brain.generate_episode()
-        beats = episode["beats"]
-        total_dur = sum(float(b["duration_sec"]) for b in beats)
+        # 1. البحث في Creative Commons واختيار وتدقيق أضحك لقطة عبر العقل المزدوج
+        episode = brain.discover_and_select_comedy_clip(work_dir)
 
-        bg_master_mp4 = os.path.join(work_dir, "bg_master.mp4")
-        media.fetch_clean_scene_background(
-            bg_queries=episode["background_queries"],
-            theme=episode["pov_banner"],
-            total_dur=total_dur,
-            out_bg_mp4=bg_master_mp4,
+        # 2. تحميل الجزء المختار فقط عبر طبقات فك الحظر (WARP + PO Token)
+        raw_clip, needs_trim = media.download_comedy_clip_segment(episode, work_dir)
+
+        # 3. توحيد الإطارات (30fps) واستخراج الصوت البشري الحقيقي موحداً على -14 LUFS
+        norm_30fps, audio_master, audio_whisper, actual_dur = media.prepare_clean_clip_and_audio(
+            raw_video_path=raw_clip,
+            needs_local_trim=needs_trim,
+            clip_start=float(episode["clip_start"]),
+            clip_duration=float(episode["clip_duration"]),
             work_dir=work_dir,
         )
 
-        needed_emotions = set()
-        for b in beats:
-            needed_emotions.add(b["emotion_a"])
-            if b["emotion_b"] != "none":
-                needed_emotions.add(b["emotion_b"])
+        # 4. توليد الترجمة المتزامنة كلمة بكلمة عبر Faster-Whisper
+        ass_path = os.path.join(work_dir, "captions.ass")
+        words = media.generate_dynamic_ass(audio_whisper, ass_path)
 
-        cat_assets = {}
-        for emo in sorted(needed_emotions):
-            cat_assets[emo] = media.get_cat_meme_asset(emo, work_dir)
-
-        beat_clips = []
-        audio_chunks = []
-        bg_cursor = 0.0
-
-        for idx, b in enumerate(beats):
-            cat_a = cat_assets[b["emotion_a"]]
-            cat_b = cat_assets[b["emotion_b"]] if b["emotion_b"] != "none" else None
-            print(
-                f"[Editor] Rendering Beat {idx + 1}/{len(beats)} | speaker={b['speaker']} | "
-                f"A={b['emotion_a']} | B={b['emotion_b']} | fx={b['camera_fx']} | sfx={b['sfx']} | {b['duration_sec']}s"
-            )
-            clip_p, aud_chunk = render_skit_beat(
-                beat=b,
-                beat_idx=idx,
-                bg_offset=bg_cursor,
-                bg_master_mp4=bg_master_mp4,
-                cat_a=cat_a,
-                cat_b=cat_b,
-                episode=episode,
-                work_dir=work_dir,
-            )
-            beat_clips.append(clip_p)
-            audio_chunks.append(aud_chunk)
-            bg_cursor += float(b["duration_sec"])
-
-        concat_txt = os.path.join(work_dir, "beats_concat.txt")
-        with open(concat_txt, "w", encoding="utf-8") as f:
-            for cp in beat_clips:
-                safe_cp = os.path.abspath(cp).replace("\\", "/")
-                f.write(f"file '{safe_cp}'\n")
-
-        silent_video = os.path.join(work_dir, "skit_silent.mp4")
-        run_cmd([
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
-            "-c", "copy", silent_video,
-        ], "concat_skit_beats")
-
-        sr = 44100
-        full_audio = np.vstack(audio_chunks)
-        if os.path.isdir("assets/music"):
-            music_files = []
-            for ext in ("*.mp3", "*.wav", "*.m4a"):
-                music_files.extend(glob.glob(os.path.join("assets/music", ext)))
-            if music_files:
-                chosen_bgm = music_files[0]
-                bgm_wav = os.path.join(work_dir, "user_bgm.wav")
-                run_cmd([
-                    "ffmpeg", "-y", "-stream_loop", "-1", "-i", chosen_bgm,
-                    "-t", f"{len(full_audio) / sr:.3f}", "-ar", str(sr), "-ac", "2", "-c:a", "pcm_s16le",
-                    bgm_wav,
-                ], "prepare_user_bgm")
-                with wave.open(bgm_wav, "rb") as wf:
-                    raw_bgm = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
-                bgm_arr = raw_bgm.reshape(-1, 2)[:len(full_audio)]
-                if len(bgm_arr) == len(full_audio):
-                    full_audio = np.clip(full_audio + bgm_arr * 0.14, -0.96, 0.96)
-
-        raw_master_wav = os.path.join(work_dir, "master_raw.wav")
-        norm_master_wav = os.path.join(work_dir, "master_norm.wav")
-        _write_wav_stereo(full_audio, raw_master_wav, sr=sr)
-
-        run_cmd([
-            "ffmpeg", "-y", "-i", raw_master_wav,
-            "-af", f"loudnorm=I={config.TARGET_LUFS}:TP=-1.5:LRA=9",
-            "-ar", str(sr), "-ac", "2", "-c:a", "pcm_s16le",
-            norm_master_wav,
-        ], "normalize_master_audio")
-
-        actual_dur = media.get_media_duration(silent_video)
-        candidate_mp4 = os.path.join(work_dir, "candidate_final.mp4")
-        fc_final = (
-            f"color=c=0x00E5FF:s={config.VIDEO_WIDTH}x12:r={config.FPS}:d={actual_dur:.3f}[bar];"
-            f"[0:v][bar]overlay=x='-W+W*t/{actual_dur:.3f}':y={config.VIDEO_HEIGHT - 12}:shortest=1,"
-            f"format=yuv420p,setsar=1[vout]"
+        # 5. تتبع الوجه الذكي والتحويل العمودي 1080x1920 + تقريب خاطف عند النكتة
+        reframed_mp4 = os.path.join(work_dir, "reframed_vertical.mp4")
+        ft_stats = media.reframe_video_face_track(
+            src_30fps_mp4=norm_30fps,
+            out_vertical_mp4=reframed_mp4,
+            punchline_rel_sec=float(episode.get("punchline_rel_sec", actual_dur * 0.72)),
+            work_dir=work_dir,
         )
+
+        # 6. رسم طبقة الهوك العلوي وشارة إسناد الرخصة (CC BY)
+        ui_png = os.path.join(work_dir, "top_hook_ui.png")
+        media.render_top_hook_and_credit_png(
+            out_png=ui_png,
+            hook_banner=episode["hook_banner"],
+            source_channel=episode["source_channel"],
+        )
+
+        # 7. الريندر النهائي النظيف (خطوة واحدة بدون أي concat أو مشاكل SAR)
+        candidate_mp4 = os.path.join(work_dir, "candidate_final.mp4")
+        ass_escaped = ass_path.replace("\\", "/").replace(":", "\\:")
+        fc_final = (
+            f"color=c=0x00E5FF:s={config.VIDEO_WIDTH}x10:r={config.FPS}:d={actual_dur:.3f}[bar];"
+            f"[0:v][1:v]overlay=0:0:shortest=1:format=auto[with_ui];"
+            f"[with_ui][bar]overlay=x='-W+W*t/{actual_dur:.3f}':y={config.VIDEO_HEIGHT - 10}:shortest=1[with_bar];"
+            f"[with_bar]ass='{ass_escaped}',format=yuv420p,setsar=1[vout]"
+        )
+
         run_cmd([
             "ffmpeg", "-y",
-            "-i", silent_video,
-            "-i", norm_master_wav,
+            "-i", reframed_mp4,
+            "-loop", "1", "-r", str(config.FPS), "-i", ui_png,
+            "-i", audio_master,
             "-filter_complex", fc_final,
-            "-map", "[vout]", "-map", "1:a:0",
+            "-map", "[vout]", "-map", "2:a:0",
             "-c:v", "libx264", "-preset", "fast", "-crf", "19", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-ar", str(sr), "-ac", "2",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
             "-movflags", "+faststart",
             "-shortest",
             candidate_mp4,
-        ], "render_final_pov_short")
+        ], "render_final_comedy_short")
 
-        passed, qa_result = qa_scan_video(candidate_mp4, episode)
+        # 8. تمرير الفيديو النهائي عبر السكانار السداسي الشامل
+        passed, qa_result = qa_scan_video(candidate_mp4, ass_path, words, episode)
         if not passed:
             print(f"[QA SCANNER] BLOCKED VIDEO: {qa_result}")
             return False
 
+        # 9. اعتماد الفيديو ونقله إلى Ready_To_Publish وتسجيل التاريخ
         os.makedirs(config.QUEUE_DIR, exist_ok=True)
         ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
-        base_name = f"pov_{ts}_{_slugify(episode.get('topic_fingerprint', episode['title']))}"
+        base_name = f"comedy_{ts}_{_slugify(episode.get('topic_fingerprint', episode['title']))}"
         queued_mp4 = os.path.join(config.QUEUE_DIR, f"{base_name}.mp4")
         queued_meta = os.path.join(config.QUEUE_DIR, f"{base_name}.json")
 
@@ -525,20 +305,25 @@ def produce_and_queue_video(run_idx: int) -> bool:
             "filename": f"{base_name}.mp4",
             "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "title": episode["title"],
-            "pov_banner": episode["pov_banner"],
+            "hook_banner": episode["hook_banner"],
             "description": episode["description"],
             "pinned_comment": episode["pinned_comment"],
-            "scenario_id": episode.get("scenario_id", ""),
-            "emotions_used": episode.get("emotions_used", []),
-            "topic_fingerprint": episode.get("topic_fingerprint", ""),
+            "source_video_id": episode["source_video_id"],
+            "source_url": episode["source_url"],
+            "source_channel": episode["source_channel"],
+            "source_license": episode["source_license"],
+            "clip_start": episode["clip_start"],
+            "clip_end": episode["clip_end"],
+            "topic_fingerprint": episode["topic_fingerprint"],
             "brain_qa_score": episode.get("brain_qa_score"),
+            "face_track_stats": ft_stats,
             "qa_report": qa_result,
         }
         with open(queued_meta, "w", encoding="utf-8") as f:
             json.dump(metadata, f, indent=2, ensure_ascii=False)
 
         brain.record_episode_history(episode, f"{base_name}.mp4")
-        print(f"[Queue] SAVED READY POV CAT MEME SHORT: {queued_mp4} | Title: {episode['title']}")
+        print(f"[Queue] SAVED READY REAL COMEDY SHORT: {queued_mp4} | Title: {episode['title']}")
         return True
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -577,7 +362,7 @@ def main():
             print(f"[Pipeline] Could not produce a QA-approved video for slot #{i} after 2 attempts.")
 
     shutil.rmtree(config.WORK_DIR, ignore_errors=True)
-    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} QA-approved POV Cat Memes Short(s) queued ===")
+    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} QA-approved Real Comedy Short(s) queued ===")
 
     if produced == 0:
         raise RuntimeError("Stage 1 failed to queue any QA-approved video.")
