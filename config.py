@@ -9,13 +9,12 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
-# --- المفاتيح وإعدادات الشبكة (من GitHub Secrets وبيئة التشغيل) ---
+# --- مفاتيح الـ API (من GitHub Secrets) ---
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 BUFFER_API_KEY = os.getenv("BUFFER_API_KEY", "").strip()
 
-# وكيل Cloudflare WARP وخادم PO Token يُفعّلان تلقائياً داخل GitHub Actions
-YT_PROXY = os.getenv("YT_PROXY", "").strip()
-POT_SERVER_URL = os.getenv("POT_SERVER_URL", "").strip()
+# هوية طلبات قياسية محترمة لواجهات Internet Archive و Wikimedia Commons
+HTTP_USER_AGENT = "PawComedyEngine/4.0 (https://github.com/paw-comedy-engine; automated-cc-shorts)"
 
 # --- قائمة احتياطية لنماذج Groq ---
 _DEFAULT_GROQ_TEXT_MODELS = [
@@ -128,56 +127,29 @@ def _discover_groq_models(api_key: str) -> tuple:
 
 GROQ_TEXT_MODELS, GROQ_VISION_MODELS = _discover_groq_models(GROQ_API_KEY)
 
+# --- استعلامات المصادر المفتوحة للكوميديا الواقعية ---
+ARCHIVE_COMEDY_QUERIES = [
+    '"stand up comedy"',
+    '"stand-up comedy"',
+    '"comedy show" funny',
+    '"improv comedy"',
+    '"comedy podcast"',
+    '"open mic" comedy',
+    'comedian monologue funny',
+]
 
-def get_ytdlp_rescue_profiles() -> list:
-    """
-    يبني طبقات الدفاع المتعددة لـ yt-dlp:
-    - الطبقة الأولى: Cloudflare WARP Proxy + خادم PO Token (bgutil) + عميل mweb/web
-    - الطبقة الثانية: Cloudflare WARP Proxy + عميل android_vr/tv
-    - الطبقة الثالثة: اتصال مباشر مع PO Token (في حال تعثر الوكيل)
-    """
-    pot_args = []
-    if POT_SERVER_URL:
-        pot_args = ["--extractor-args", f"youtubepot-bgutilhttp:base_url={POT_SERVER_URL}"]
+WIKIMEDIA_COMEDY_QUERIES = [
+    "stand-up comedy",
+    "comedy show funny",
+    "comedian performance",
+    "improv comedy",
+]
 
-    profiles = []
-    if YT_PROXY:
-        profiles.append([
-            "--proxy", YT_PROXY,
-            *pot_args,
-            "--extractor-args", "youtube:player_client=mweb,web",
-        ])
-        profiles.append([
-            "--proxy", YT_PROXY,
-            *pot_args,
-            "--extractor-args", "youtube:player_client=android_vr,tv",
-        ])
-
-    profiles.append([
-        *pot_args,
-        "--extractor-args", "youtube:player_client=mweb,web",
-    ])
-    profiles.append([
-        *pot_args,
-        "--extractor-args", "youtube:player_client=android_vr,ios",
-    ])
-    return profiles
-
-
-# --- استعلامات البحث عن الكوميديا الواقعية المرخّصة (Creative Commons) ---
-CC_COMEDY_QUERIES = [
-    "stand up comedy crowd work funny",
-    "funny stand up comedy clean",
-    "comedy club stand up hilarious",
-    "funny comedy podcast moments",
-    "funny street interview comedy",
-    "stand up comedy marriage relationships",
-    "stand up comedy parenting kids funny",
-    "stand up comedy work boss funny",
-    "hilarious story comedy show",
-    "funny improv comedy show",
-    "funny pets dogs cats comedy stand up",
-    "clean comedy special funniest moments",
+DAILYMOTION_COMEDY_QUERIES = [
+    "stand up comedy crowd work",
+    "funny stand up comedian",
+    "comedy podcast funny moment",
+    "funny street interview",
 ]
 
 # --- مسارات العمل والتحكم بالطابور ---
@@ -194,13 +166,7 @@ VIDEO_HEIGHT = 1920
 FPS = 30
 MIN_DURATION = 18.0
 MAX_DURATION = 46.0
-TARGET_CLIP_MIN = 22.0
-TARGET_CLIP_MAX = 38.0
 TARGET_LUFS = -14.0
-
-# --- حدود الفيديوهات المصدرية (1.5 دقيقة إلى 45 دقيقة) ---
-MIN_SOURCE_DURATION = 90
-MAX_SOURCE_DURATION = 2700
 
 # --- ضوابط العقل المدبر وسكانار الجودة ---
 MIN_BRAIN_QA_SCORE = 7
