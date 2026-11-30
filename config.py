@@ -9,16 +9,13 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
-# --- مفاتيح الـ API (من GitHub Secrets) ---
+# --- المفاتيح وإعدادات الشبكة (من GitHub Secrets وبيئة التشغيل) ---
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
-PEXELS_API_KEY = os.getenv("PEXELS_API_KEY", "").strip()  # اختياري للمستقبل
 BUFFER_API_KEY = os.getenv("BUFFER_API_KEY", "").strip()
 
-# مفاتيح محفوظة احتياطياً
-CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
-CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
-HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
+# وكيل Cloudflare WARP وخادم PO Token يُفعّلان تلقائياً داخل GitHub Actions
+YT_PROXY = os.getenv("YT_PROXY", "").strip()
+POT_SERVER_URL = os.getenv("POT_SERVER_URL", "").strip()
 
 # --- قائمة احتياطية لنماذج Groq ---
 _DEFAULT_GROQ_TEXT_MODELS = [
@@ -68,7 +65,7 @@ def _score_text_model(model_id: str) -> int:
 
 
 def _discover_groq_models(api_key: str) -> tuple:
-    """يكتشف تلقائياً نماذج النصوص والرؤية النشطة والمتاحة فعلياً لحسابك في Groq."""
+    """يكتشف تلقائياً نماذج النصوص والرؤية النشطة والمتاحة فعلياً في حسابك على Groq."""
     if not api_key:
         return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS)
 
@@ -131,119 +128,83 @@ def _discover_groq_models(api_key: str) -> tuple:
 
 GROQ_TEXT_MODELS, GROQ_VISION_MODELS = _discover_groq_models(GROQ_API_KEY)
 
-# --- مسارات العمل والمكتبة الدائمة لميمز الكروما ---
+
+def get_ytdlp_rescue_profiles() -> list:
+    """
+    يبني طبقات الدفاع المتعددة لـ yt-dlp:
+    - الطبقة الأولى: Cloudflare WARP Proxy + خادم PO Token (bgutil) + عميل mweb/web
+    - الطبقة الثانية: Cloudflare WARP Proxy + عميل android_vr/tv
+    - الطبقة الثالثة: اتصال مباشر مع PO Token (في حال تعثر الوكيل)
+    """
+    pot_args = []
+    if POT_SERVER_URL:
+        pot_args = ["--extractor-args", f"youtubepot-bgutilhttp:base_url={POT_SERVER_URL}"]
+
+    profiles = []
+    if YT_PROXY:
+        profiles.append([
+            "--proxy", YT_PROXY,
+            *pot_args,
+            "--extractor-args", "youtube:player_client=mweb,web",
+        ])
+        profiles.append([
+            "--proxy", YT_PROXY,
+            *pot_args,
+            "--extractor-args", "youtube:player_client=android_vr,tv",
+        ])
+
+    profiles.append([
+        *pot_args,
+        "--extractor-args", "youtube:player_client=mweb,web",
+    ])
+    profiles.append([
+        *pot_args,
+        "--extractor-args", "youtube:player_client=android_vr,ios",
+    ])
+    return profiles
+
+
+# --- استعلامات البحث عن الكوميديا الواقعية المرخّصة (Creative Commons) ---
+CC_COMEDY_QUERIES = [
+    "stand up comedy crowd work funny",
+    "funny stand up comedy clean",
+    "comedy club stand up hilarious",
+    "funny comedy podcast moments",
+    "funny street interview comedy",
+    "stand up comedy marriage relationships",
+    "stand up comedy parenting kids funny",
+    "stand up comedy work boss funny",
+    "hilarious story comedy show",
+    "funny improv comedy show",
+    "funny pets dogs cats comedy stand up",
+    "clean comedy special funniest moments",
+]
+
+# --- مسارات العمل والتحكم بالطابور ---
 PAUSE_PIPELINE = _env_bool("PAUSE_PIPELINE", False)
 QUEUE_DIR = "Ready_To_Publish"
 WORK_DIR = "work_tmp"
 HISTORY_FILE = "history.json"
-CAT_MEME_ASSETS_DIR = "assets/cat_memes"
 MAX_QUEUE_SIZE = 3
 VIDEOS_PER_RUN = 1
 
-# --- كتالوج مشاعر ميمز القطط (كروما خضراء متحركة بصوتها الحقيقي) ---
-CAT_MEME_CATALOG = {
-    "happy": {
-        "queries": [
-            "happy happy happy cat meme green screen",
-            "jumping happy cat green screen meme",
-        ],
-        "fallback": "dancing",
-    },
-    "sad": {
-        "queries": [
-            "banana cat crying green screen meme",
-            "sad crying cat meme green screen",
-        ],
-        "fallback": "crying",
-    },
-    "angry": {
-        "queries": [
-            "angry screaming cat meme green screen",
-            "angry yelling cat green screen meme",
-        ],
-        "fallback": "talking",
-    },
-    "shocked": {
-        "queries": [
-            "huh cat meme green screen",
-            "shocked surprised cat meme green screen",
-        ],
-        "fallback": "side_eye",
-    },
-    "talking": {
-        "queries": [
-            "talking cat meme green screen",
-            "yapping cat arguing green screen meme",
-        ],
-        "fallback": "angry",
-    },
-    "side_eye": {
-        "queries": [
-            "side eye cat meme green screen",
-            "staring judgmental cat green screen meme",
-        ],
-        "fallback": "shocked",
-    },
-    "crying": {
-        "queries": [
-            "crying cat meme green screen",
-            "sad meow cat green screen meme",
-        ],
-        "fallback": "sad",
-    },
-    "dancing": {
-        "queries": [
-            "chipi chipi chapa chapa cat green screen",
-            "dancing cat meme green screen",
-        ],
-        "fallback": "happy",
-    },
-    "typing": {
-        "queries": [
-            "cat typing fast green screen meme",
-            "cat working laptop green screen meme",
-        ],
-        "fallback": "talking",
-    },
-    "eating": {
-        "queries": [
-            "crunchy cat eating green screen meme",
-            "cat eating food meme green screen",
-        ],
-        "fallback": "happy",
-    },
-    "tired": {
-        "queries": [
-            "tired exhausted cat green screen meme",
-            "cat staring blankly green screen meme",
-        ],
-        "fallback": "side_eye",
-    },
-    "laughing": {
-        "queries": [
-            "laughing pointing cat meme green screen",
-            "cat laughing green screen meme",
-        ],
-        "fallback": "happy",
-    },
-}
-
-VALID_EMOTIONS = list(CAT_MEME_CATALOG.keys())
-
-# --- مواصفات YouTube Shorts المثالية لقالب POV Cat Memes ---
+# --- مواصفات YouTube Shorts ومعايير القص الآلي ---
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-MIN_DURATION = 13.0
-MAX_DURATION = 38.0
+MIN_DURATION = 18.0
+MAX_DURATION = 46.0
+TARGET_CLIP_MIN = 22.0
+TARGET_CLIP_MAX = 38.0
 TARGET_LUFS = -14.0
+
+# --- حدود الفيديوهات المصدرية (1.5 دقيقة إلى 45 دقيقة) ---
+MIN_SOURCE_DURATION = 90
+MAX_SOURCE_DURATION = 2700
 
 # --- ضوابط العقل المدبر وسكانار الجودة ---
 MIN_BRAIN_QA_SCORE = 7
-MIN_CLIP_WIDTH = 640
-MIN_CLIP_HEIGHT = 480
 MIN_VIDEO_LAPLACIAN = 24.0
-MIN_FINAL_MOTION = 0.70
+MIN_FINAL_MOTION = 0.65
 MAX_BLACK_RATIO = 0.04
-MAX_FREEZE_SEC = 1.40
-MAX_GREEN_RESIDUE_RATIO = 0.14  # يرفض الفيديو إذا فشل عزل الكروما وبقيت مساحات خضراء
+MAX_FREEZE_SEC = 1.60
