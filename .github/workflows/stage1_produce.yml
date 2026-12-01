@@ -3,7 +3,7 @@ name: Stage 1 - Produce & QA Scan Shorts
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 11 * * *' # 11:00 UTC يومياً
+    - cron: '0 18 * * *' # 18:00 UTC يومياً (قبل وقت الذروة بساعتين)
 
 permissions:
   contents: write
@@ -86,7 +86,7 @@ jobs:
           pip install -U requests faster-whisper opencv-python-headless numpy pillow edge-tts
           pip install -U kokoro-onnx || true
 
-      - name: Run Dual-Mode Pet Comedy Engine & 5-Gate QA Scanner
+      - name: Run 3-Mode Benchmark Pet Comedy Engine & QA Scanner
         if: steps.early_check.outputs.should_run == 'true'
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
@@ -94,6 +94,8 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python -u video_and_qa.py
 
       - name: Commit QA-Approved Video & History to Queue
@@ -104,7 +106,7 @@ jobs:
           [ -d Ready_To_Publish ] && git add Ready_To_Publish
           [ -f history.json ] && git add history.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(stage1): add QA-approved animal comedy Short to queue"
+            git commit -m "chore(stage1): add benchmark QA-approved animal comedy Short"
             git pull --rebase origin HEAD
             git push
           else
