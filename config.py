@@ -11,6 +11,7 @@ def _env_bool(name: str, default: bool = False) -> bool:
 
 
 # --- مفاتيح الـ API (من GitHub Secrets) ---
+YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 BUFFER_API_KEY = os.getenv("BUFFER_API_KEY", "").strip()
 
@@ -130,7 +131,7 @@ def _discover_groq_models(api_key: str) -> tuple:
 
 GROQ_TEXT_MODELS, GROQ_VISION_MODELS = _discover_groq_models(GROQ_API_KEY)
 
-# --- خوادم Cobalt الوسيطة وواجهات Piped / Invidious للعبور إلى يوتيوب بدون كوكيز ---
+# --- خوادم Cobalt الوسيطة وواجهات Piped / Invidious الاحتياطية ---
 _DEFAULT_COBALT_INSTANCES = [
     "https://cobalt-api.meowing.de",
     "https://cobalt-backend.canine.tools",
