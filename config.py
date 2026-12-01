@@ -1,3 +1,4 @@
+import json
 import os
 import requests
 
@@ -9,17 +10,73 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
-# --- مفاتيح الـ API (مربوطة مسبقاً في GitHub Secrets) ---
+# --- تحميل ملف المعيار الرسمي للقناة (style_benchmark.json) ---
+BENCHMARK_FILE = "style_benchmark.json"
+
+
+def _load_benchmark() -> dict:
+    if os.path.exists(BENCHMARK_FILE):
+        try:
+            with open(BENCHMARK_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"[Config] Warning reading {BENCHMARK_FILE}: {e}")
+    return {
+        "pacing_targets": {
+            "min_duration_sec": 16.0,
+            "max_duration_sec": 29.0,
+            "ideal_words_per_sec_min": 2.3,
+            "ideal_words_per_sec_max": 3.8,
+        },
+        "banned_ai_cliches": ["mic drop", "feathered", "runway", "dive in", "buckle up", "furry friend"],
+        "few_shot_scripts": {},
+    }
+
+
+BENCHMARK = _load_benchmark()
+
+# --- مفاتيح الـ API المربوطة في GitHub Secrets ---
 PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
 BUFFER_API_KEY = os.getenv("BUFFER_API_KEY", "").strip()
 HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
+CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 
 HTTP_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
+
+
+def _discover_cloudflare_account_id(token: str, current_id: str) -> str:
+    """يكتشف Account ID تلقائياً عبر توكن Cloudflare إذا لم يكن محفوظاً بشكل منفصل."""
+    if current_id or not token:
+        return current_id
+    try:
+        resp = requests.get(
+            "https://api.cloudflare.com/client/v4/accounts",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=15,
+        )
+        if resp.status_code == 200:
+            accs = resp.json().get("result") or []
+            if accs and accs[0].get("id"):
+                found_id = str(accs[0]["id"]).strip()
+                print("[Config] Auto-discovered Cloudflare Account ID for Vision AI.")
+                return found_id
+    except Exception as e:
+        print(f"[Config] Cloudflare account discovery note: {str(e)[:100]}")
+    return ""
+
+
+CLOUDFLARE_ACCOUNT_ID = _discover_cloudflare_account_id(CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID)
+
+CLOUDFLARE_VISION_MODELS = [
+    "@cf/meta/llama-3.2-11b-vision-instruct",
+    "@cf/llava-hf/llava-1.5-7b-hf",
+]
 
 _DEFAULT_GROQ_TEXT_MODELS = [
     "llama-3.3-70b-versatile",
@@ -62,7 +119,6 @@ def _score_text_model(model_id: str) -> int:
 
 
 def _discover_groq_models(api_key: str) -> tuple:
-    """يكتشف فقط النماذج النشطة فعلياً في حسابك دون حقن نماذج افتراضية معطّلة (404)."""
     if not api_key:
         return list(_DEFAULT_GROQ_TEXT_MODELS), [], []
 
@@ -82,7 +138,6 @@ def _discover_groq_models(api_key: str) -> tuple:
             timeout=15,
         )
         if resp.status_code != 200:
-            print(f"[Config] Groq discovery HTTP {resp.status_code}: {resp.text[:160]}")
             return list(_DEFAULT_GROQ_TEXT_MODELS), [], []
 
         raw_models = resp.json().get("data") or []
@@ -98,7 +153,6 @@ def _discover_groq_models(api_key: str) -> tuple:
         text_cands.sort(key=_score_text_model, reverse=True)
         selected_text = text_cands[:6] if text_cands else list(_DEFAULT_GROQ_TEXT_MODELS)
 
-        # لا نضيف نماذج رؤية افتراضية إلا إذا كانت فعلياً ضمن النماذج النشطة في الحساب
         vision_cands = [mid for mid in text_cands if any(h in mid.lower() for h in vision_hints)]
         vision_cands.sort(key=_score_text_model, reverse=True)
         selected_vision = vision_cands[:4]
@@ -108,58 +162,61 @@ def _discover_groq_models(api_key: str) -> tuple:
             if any(h in mid.lower() for h in tts_hints) and "arabic" not in mid.lower()
         ]
 
-        print(f"[Config] Auto-discovered {len(active_ids)} active Groq model(s).")
-        print(f"[Config] Text: {selected_text[:3]} | Vision: {selected_vision or 'None (OpenCV QA active)'} | TTS: {tts_cands or 'Local Kokoro'}")
+        vision_status = selected_vision or (["Cloudflare Vision AI"] if CLOUDFLARE_ACCOUNT_ID else ["OpenCV Motion QA"])
+        print(f"[Config] Text: {selected_text[:3]} | Vision: {vision_status} | TTS: Kokoro-82M")
         return selected_text, selected_vision, tts_cands
-    except Exception as e:
-        print(f"[Config] Groq discovery skipped ({str(e)[:120]}); using defaults.")
+    except Exception:
         return list(_DEFAULT_GROQ_TEXT_MODELS), [], []
 
 
 GROQ_TEXT_MODELS, GROQ_VISION_MODELS, GROQ_TTS_MODELS = _discover_groq_models(GROQ_API_KEY)
 
-# --- إعدادات الصوت الاحترافي (Kokoro-82M محلي -> Groq TTS -> Edge-TTS) ---
+# --- إعدادات الأصوات الحيوية (إزالة الأصوات الوثائقية الجافة وتنويع الشخصيات) ---
 KOKORO_MODEL_PATH = os.path.join("kokoro_models", "kokoro-v1.0.onnx")
 KOKORO_VOICES_PATH = os.path.join("kokoro_models", "voices-v1.0.bin")
 
 KOKORO_VOICES_BY_MODE = {
-    "pet_inner_thoughts": ["am_michael", "af_heart", "am_fenrir", "af_bella"],
-    "funny_animal_facts": ["am_adam", "af_bella", "am_michael", "af_sarah"],
+    "mashup_pet_dubbing": ["af_heart", "am_adam", "af_bella", "am_fenrir", "bf_emma", "af_sarah"],
+    "weird_behavior_hook": ["af_bella", "am_adam", "af_heart", "bf_emma"],
+    "active_single_dub": ["am_fenrir", "af_heart", "am_adam", "af_bella"],
 }
 
 EDGE_TTS_VOICES_BY_MODE = {
-    "pet_inner_thoughts": ["en-US-AndrewMultilingualNeural", "en-US-EmmaMultilingualNeural"],
-    "funny_animal_facts": ["en-US-BrianMultilingualNeural", "en-US-AndrewMultilingualNeural"],
+    "mashup_pet_dubbing": ["en-US-EmmaMultilingualNeural", "en-US-AndrewMultilingualNeural", "en-US-BrianMultilingualNeural"],
+    "weird_behavior_hook": ["en-US-EmmaMultilingualNeural", "en-US-AndrewMultilingualNeural"],
+    "active_single_dub": ["en-US-AndrewMultilingualNeural", "en-US-EmmaMultilingualNeural"],
 }
 
-# --- موضوعات النوع الأول (دبلجة أفكار الحيوانات) ---
-PET_INNER_THOUGHTS_ANIMALS = [
-    {"animal": "cat", "queries": ["funny cat", "cat playing", "kitten playful", "cat curious"]},
-    {"animal": "dog", "queries": ["funny dog", "puppy playing", "golden retriever", "dog running"]},
-    {"animal": "raccoon", "queries": ["raccoon", "raccoon eating", "cute raccoon"]},
-    {"animal": "squirrel", "queries": ["squirrel eating", "funny squirrel", "squirrel park"]},
-    {"animal": "duck", "queries": ["duck walking", "ducklings funny", "ducks swimming"]},
-    {"animal": "parrot", "queries": ["parrot talking", "funny bird", "cockatoo parrot"]},
-    {"animal": "hamster", "queries": ["hamster eating", "cute hamster", "guinea pig"]},
-    {"animal": "monkey", "queries": ["funny monkey", "monkey playing", "baboon monkey"]},
-    {"animal": "goat", "queries": ["funny goat", "baby goat jumping", "goat playing"]},
-    {"animal": "penguin", "queries": ["penguin walking", "penguins funny", "penguin snow"]},
+# --- مكتبة الحيوانات النشطة لأنماط الدبلجة (1 و2 و3) ---
+ACTIVE_ANIMAL_POOL = [
+    {"animal": "cat", "queries": ["cat playing", "kitten jumping", "funny cat", "cat chasing"]},
+    {"animal": "dog", "queries": ["puppy playing", "dog running", "funny dog", "dog jumping"]},
+    {"animal": "raccoon", "queries": ["raccoon eating", "raccoon", "cute raccoon"]},
+    {"animal": "squirrel", "queries": ["squirrel eating", "squirrel jumping", "squirrel"]},
+    {"animal": "duck", "queries": ["ducklings running", "ducks walking", "funny duck"]},
+    {"animal": "monkey", "queries": ["monkey playing", "funny monkey", "baby monkey"]},
+    {"animal": "goat", "queries": ["baby goat jumping", "goat playing", "funny goat"]},
+    {"animal": "penguin", "queries": ["penguin walking", "penguins snow", "penguin"]},
+    {"animal": "hamster", "queries": ["hamster eating", "guinea pig eating", "hamster"]},
+    {"animal": "fox", "queries": ["fox playing", "red fox snow", "fox jumping"]},
+    {"animal": "otter", "queries": ["otter playing", "otter swimming", "cute otter"]},
+    {"animal": "rabbit", "queries": ["rabbit jumping", "bunny eating", "funny rabbit"]},
 ]
 
-# --- موضوعات النوع الثاني (حقائق ومقارنات طريفة بتقطيع سريع) ---
-ANIMAL_FACTS_THEMES = [
-    "Cat reflexes vs turtle reflexes and why cats treat gravity like a game",
-    "3 animals that have zero survival instincts yet somehow still exist",
-    "Why dogs tilt their heads and judge every human decision secretly",
-    "How raccoons act like tiny masked burglars with PhD-level mischief",
-    "Why penguins propose with pebbles and still steal rocks from neighbors",
-    "Cat logic vs dog logic when the owner walks through the front door",
-    "3 hilariously dramatic animals that fake fainting or freeze under pressure",
-    "Why owls look like wise professors while having legs like runway models",
-    "Why crows remember human faces and hold petty grudges for years",
-    "Why goats climb vertical walls just to stare at humans with attitude",
-    "Why hamsters stuff half their body weight into their cheeks like tiny hoarders",
-    "Why ducks walk in synchronized squads like they own the entire sidewalk",
+# --- مواضيع نمط الفضول وتفسير التصرّفات الغريبة (أسلوب الفيديو #5) ---
+WEIRD_BEHAVIOR_TOPICS = [
+    "Why you should never pet a cat when its pupils suddenly turn huge and black",
+    "Why dogs spin in three circles before lying down on a soft couch",
+    "Why cats knock your cup off the table while staring right into your soul",
+    "Why dogs tilt their heads sharply whenever you talk to them",
+    "Why your cat suddenly sprints across the house at 3 AM for zero reason",
+    "Why dogs kick grass violently right after using the bathroom",
+    "Why cats slow-blink at you and why staring back too hard breaks their trust",
+    "Why cats knead your stomach like bread dough even when their claws hurt",
+    "Why dogs follow you straight into the bathroom and guard the door",
+    "Why cats chatter like tiny robots when they spot a bird outside the window",
+    "Why dogs carry one random shoe around the house whenever you come home",
+    "Why cats bring you random socks or toys at night like they are feeding you",
 ]
 
 # --- مسارات العمل والطابور ---
@@ -170,18 +227,19 @@ HISTORY_FILE = "history.json"
 MAX_QUEUE_SIZE = 3
 VIDEOS_PER_RUN = 1
 
-# --- مواصفات YouTube Shorts المثالية ---
+# --- مواصفات YouTube Shorts المستخرجة من المعيار ---
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
-MIN_DURATION = 18.0
-MAX_DURATION = 38.0
+MIN_DURATION = float(BENCHMARK.get("pacing_targets", {}).get("min_duration_sec", 16.0))
+MAX_DURATION = float(BENCHMARK.get("pacing_targets", {}).get("max_duration_sec", 29.0))
 TARGET_LUFS = -14.0
 
-# --- معايير السكانار الخماسي الصارم ---
+# --- معايير السكانار (أولوية للحركة والعفوية بدل التشدد في 4K الجامد) ---
 MIN_BRAIN_QA_SCORE = 8
-MIN_VISION_QA_SCORE = 8
-MIN_VIDEO_LAPLACIAN = 24.0
-MIN_FINAL_MOTION = 0.70
+MIN_VISION_QA_SCORE = 7
+MIN_RAW_CLIP_LAPLACIAN = 14.0
+MIN_VIDEO_LAPLACIAN = 16.0
+MIN_FINAL_MOTION = 0.85
 MAX_BLACK_RATIO = 0.03
-MAX_FREEZE_SEC = 1.60
+MAX_FREEZE_SEC = 1.45
