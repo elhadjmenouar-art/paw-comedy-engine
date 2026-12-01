@@ -38,5 +38,23 @@
     ],
     "source_channel": "Engin_Akyurt",
     "topic_fingerprint": "parrot_boss_vibes"
+  },
+  {
+    "date": "2026-12-01",
+    "filename": "comedy_20261201_225638_cat_staring_blank_wall.mp4",
+    "mode": "weird_behavior_hook",
+    "animal": "cat",
+    "title": "Why Cats Stare at Empty Walls",
+    "source_platform": "pixabay_mode5_behavior",
+    "source_video_id": "px_387987",
+    "used_clip_ids": [
+      "px_387987",
+      "px_310637",
+      "px_387990",
+      "px_387949",
+      "px_386463"
+    ],
+    "source_channel": "Pixabay Creators",
+    "topic_fingerprint": "cat_staring_blank_wall"
   }
 ]
