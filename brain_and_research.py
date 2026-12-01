@@ -3,29 +3,11 @@ import json
 import os
 import random
 import re
-import subprocess
-import wave
-import numpy as np
 import requests
 import config
 import media_engine as media
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-YT_API_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
-YT_API_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
-_SESSION_SEEN_IDS = set()
-
-# قائمة سوداء للمحتوى غير الإنجليزي أو المنسوخ أو غير المناسب للإعلانات
-UNSAFE_OR_NON_EN_KEYWORDS = (
-    "nsfw", "18+", "uncensored", "explicit", "roast battle brutal",
-    "fight", "knockout", "prank gone wrong violent", "injury", "blood",
-    "political debate", "election", "politics", "news report", "lecture",
-    "sermon", "church", "compilation", "try not to laugh",
-    "hindi", "urdu", "tamil", "telugu", "punjabi", "kapil", "bollywood",
-    "spanish", "español", "arabic", "french", "russian", "portuguese",
-    "full special", "dvd rip", "kings of comedy", "def comedy jam", "comicstaan",
-    "cartoon", "animation", "trailer",
-)
 
 
 def load_history() -> list:
@@ -44,16 +26,17 @@ def record_episode_history(episode: dict, filename: str):
     history.append({
         "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         "filename": filename,
+        "mode": episode.get("mode", ""),
+        "animal": episode.get("animal", ""),
         "title": episode.get("title", ""),
-        "source_platform": episode.get("source_platform", "youtube_api_cobalt"),
+        "source_platform": "pixabay_original_comedy",
         "source_video_id": episode.get("source_video_id", ""),
-        "source_channel": episode.get("source_channel", ""),
-        "clip_start": episode.get("clip_start", 0),
-        "clip_end": episode.get("clip_end", 0),
+        "used_clip_ids": episode.get("used_clip_ids", []),
+        "source_channel": episode.get("source_channel", "Pixabay"),
         "topic_fingerprint": episode.get("topic_fingerprint", ""),
     })
     with open(config.HISTORY_FILE, "w", encoding="utf-8") as f:
-        json.dump(history[-100:], f, indent=2, ensure_ascii=False)
+        json.dump(history[-120:], f, indent=2, ensure_ascii=False)
 
 
 def _extract_json_object(raw_text: str) -> dict:
@@ -63,11 +46,11 @@ def _extract_json_object(raw_text: str) -> dict:
     s = txt.find("{")
     e = txt.rfind("}")
     if s == -1 or e == -1 or e <= s:
-        raise ValueError("No valid JSON object found in response.")
+        raise ValueError("No valid JSON object in Groq response.")
     return json.loads(txt[s:e + 1])
 
 
-def _call_groq_json(messages: list, temperature: float = 0.5) -> dict:
+def _call_groq_json(messages: list, temperature: float = 0.65) -> dict:
     if not config.GROQ_API_KEY:
         raise RuntimeError("GROQ_API_KEY is missing in GitHub Secrets.")
 
@@ -91,403 +74,64 @@ def _call_groq_json(messages: list, temperature: float = 0.5) -> dict:
             last_err = f"{model_name} HTTP {resp.status_code}: {resp.text[:160]}"
             print(f"[Brain] Groq fallback ({last_err})")
         except Exception as e:
-            last_err = f"{model_name} error: {str(e)[:140]}"
+            last_err = f"{model_name} error: {str(e)[:120]}"
             print(f"[Brain] Groq note ({last_err})")
 
     raise RuntimeError(f"All Groq text models failed. Last error: {last_err}")
 
 
-def _parse_iso8601_duration(iso_dur: str) -> float:
-    m = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", str(iso_dur or "").strip())
-    if not m:
-        return 0.0
-    hours = int(m.group(1) or 0)
-    minutes = int(m.group(2) or 0)
-    seconds = int(m.group(3) or 0)
-    return float(hours * 3600 + minutes * 60 + seconds)
+def _choose_next_mode(history: list) -> str:
+    """يبدّل تلقائياً بين النوع الأول (دبلجة أفكار الحيوانات) والنوع الثاني (حقائق ومقارنات طريفة)."""
+    if not history:
+        return "pet_inner_thoughts"
+    last_mode = str(history[-1].get("mode") or "")
+    if last_mode == "pet_inner_thoughts":
+        return "funny_animal_facts"
+    return "pet_inner_thoughts"
+
+
+def _collect_seen_clip_ids(history: list) -> set:
+    seen = set()
+    for h in history[-80:]:
+        if h.get("source_video_id"):
+            seen.add(str(h["source_video_id"]))
+        for cid in (h.get("used_clip_ids") or []):
+            seen.add(str(cid))
+    return seen
 
 
 # ==============================================================================
-# 1. البحث الرسمي السريع والتحقق من الرخصة عبر YouTube Data API v3
+# بوابة السكانار الأولى: تدقيق السكربت والكوميديا والربح قبل الإنتاج
 # ==============================================================================
-def _search_and_verify_youtube_api(query: str, seen_ids: set) -> list:
-    """
-    يستخدم واجهة YouTube Data API v3 الرسمية للبحث عن فيديوهات Creative Commons الإنجليزية
-    والتحقق الفوري من رخصتها ومدتها وحالة نشرها خلال أقل من ثانية دون حظر خوادم السحابة.
-    """
-    if not config.YOUTUBE_API_KEY:
-        return []
-
-    search_params = {
-        "key": config.YOUTUBE_API_KEY,
-        "part": "snippet",
-        "q": query,
-        "type": "video",
-        "videoLicense": "creativeCommon",
-        "videoEmbeddable": "true",
-        "relevanceLanguage": "en",
-        "safeSearch": "moderate",
-        "maxResults": 15,
-        "order": random.choice(["relevance", "viewCount"]),
-    }
-
-    try:
-        s_resp = requests.get(YT_API_SEARCH_URL, params=search_params, timeout=18)
-        if s_resp.status_code != 200:
-            print(f"[YouTubeAPI] Search HTTP {s_resp.status_code}: {s_resp.text[:160]}")
-            return []
-
-        raw_items = s_resp.json().get("items") or []
-        cand_ids = []
-        for it in raw_items:
-            vid_id = str(((it.get("id") or {}).get("videoId")) or "").strip()
-            title = str(((it.get("snippet") or {}).get("title")) or "").strip()
-            if not vid_id or len(vid_id) != 11 or vid_id in seen_ids:
-                continue
-            if any(bad in title.lower() for bad in UNSAFE_OR_NON_EN_KEYWORDS):
-                continue
-            if vid_id not in cand_ids:
-                cand_ids.append(vid_id)
-
-        if not cand_ids:
-            return []
-
-        # فحص دفعة واحدة لجميع الفيديوهات المرشحة (1 وحدة حصة فقط)
-        v_resp = requests.get(
-            YT_API_VIDEOS_URL,
-            params={
-                "key": config.YOUTUBE_API_KEY,
-                "part": "snippet,contentDetails,status",
-                "id": ",".join(cand_ids),
-            },
-            timeout=18,
-        )
-        if v_resp.status_code != 200:
-            print(f"[YouTubeAPI] Videos check HTTP {v_resp.status_code}: {v_resp.text[:160]}")
-            return []
-
-        verified_list = []
-        for item in v_resp.json().get("items") or []:
-            vid_id = str(item.get("id") or "").strip()
-            snip = item.get("snippet") or {}
-            cdet = item.get("contentDetails") or {}
-            stat = item.get("status") or {}
-
-            if stat.get("license") != "creativeCommon":
-                continue
-            if stat.get("privacyStatus") != "public" or stat.get("embeddable") is False:
-                continue
-            if str(snip.get("liveBroadcastContent") or "none") != "none":
-                continue
-
-            lang = str(snip.get("defaultAudioLanguage") or snip.get("defaultLanguage") or "").lower()
-            if lang and not lang.startswith("en"):
-                continue
-
-            title = str(snip.get("title") or "").strip()
-            if any(bad in title.lower() for bad in UNSAFE_OR_NON_EN_KEYWORDS):
-                continue
-
-            dur = _parse_iso8601_duration(cdet.get("duration") or "")
-            if not (config.MIN_SOURCE_DURATION <= dur <= config.MAX_SOURCE_DURATION):
-                continue
-
-            verified_list.append({
-                "video_id": vid_id,
-                "url": f"https://www.youtube.com/watch?v={vid_id}",
-                "title": title,
-                "channel": str(snip.get("channelTitle") or "Creator").strip(),
-                "license": "Creative Commons Attribution (CC BY)",
-                "duration": dur,
-                "direct_audio_urls": [],
-            })
-
-        print(f"[YouTubeAPI] Verified {len(verified_list)} CC English comedy candidate(s) for '{query}'.")
-        return verified_list
-    except Exception as e:
-        print(f"[YouTubeAPI] Error: {str(e)[:140]}")
-        return []
-
-
-def _fallback_piped_audio_urls(video_id: str) -> list:
-    """يجلب روابط الصوت من Piped فقط عند الحاجة كمسار احتياطي."""
-    headers = {"User-Agent": config.HTTP_USER_AGENT}
-    nodes = list(config.PIPED_INSTANCES)
-    random.shuffle(nodes)
-    for base in nodes[:2]:
-        try:
-            r = requests.get(f"{base}/streams/{video_id}", headers=headers, timeout=10)
-            if r.status_code == 200:
-                streams = (r.json() or {}).get("audioStreams") or []
-                urls = [s["url"] for s in streams if isinstance(s, dict) and s.get("url")]
-                if urls:
-                    return urls[:2]
-        except Exception:
-            continue
-    return []
-
-
-# ==============================================================================
-# 2. كشف ذروات الضحك بالصوت + التفريغ المحلي عبر Faster-Whisper
-# ==============================================================================
-def _detect_laughter_peaks(wav_16k_path: str, time_offset: float = 0.0) -> list:
-    """
-    يحلّل طاقة الصوت (RMS) في نوافذ 0.5 ثانية لاكتشاف لحظات ضحك الجمهور وتفاعله الفعلي
-    ويعيد قائمة الطوابع الزمنية بالثواني التي ارتفع فيها الضحك.
-    """
-    try:
-        with wave.open(wav_16k_path, "rb") as wf:
-            sr = wf.getframerate()
-            raw = wf.readframes(wf.getnframes())
-        samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
-        if len(samples) < sr * 8:
-            return []
-
-        win_len = max(1, int(sr * 0.5))
-        n_wins = len(samples) // win_len
-        trimmed = samples[:n_wins * win_len].reshape(n_wins, win_len)
-        rms = np.sqrt(np.mean(trimmed ** 2, axis=1))
-
-        active = rms[rms > 180.0]
-        if len(active) < 8:
-            return []
-
-        baseline = float(np.percentile(active, 55))
-        threshold = max(baseline * 1.62, 850.0)
-
-        peaks = []
-        last_peak = -99.0
-        for idx, val in enumerate(rms):
-            t_sec = round(time_offset + idx * 0.5, 1)
-            if val >= threshold and (t_sec - last_peak) >= 3.0:
-                peaks.append(t_sec)
-                last_peak = t_sec
-        return peaks
-    except Exception:
-        return []
-
-
-def _fetch_audio_and_transcribe(meta: dict, tmp_dir: str) -> tuple:
-    """
-    يجلب الصوت الخفيف عبر:
-    1) خوادم Cobalt الوسيطة (وضع audio بدون كوكيز)
-    2) مسار Piped Audio الاحتياطي
-    3) عملاء InnerTube (tv / visionos / mweb)
-    ثم يحوّله إلى 16kHz WAV ويفرغه بـ Faster-Whisper مع رصد ذروات ضحك الجمهور.
-    """
-    video_id = meta["video_id"]
-    video_url = meta["url"]
-    dur = float(meta["duration"])
-    scan_offset = 8.0 if dur <= 420.0 else float(random.randint(15, int(min(240, dur - 370))))
-    scan_dur = min(360.0, max(50.0, dur - scan_offset - 2.0))
-
-    wav_16k = os.path.join(tmp_dir, f"scan_{video_id}_16k.wav")
-    audio_sources = []
-
-    # المسار 1: الحصول على رابط صوت عبر Cobalt Relay Pool
-    cobalt_audio_url = media.resolve_cobalt_stream_url(video_url, audio_only=True)
-    if cobalt_audio_url:
-        audio_sources.append(("cobalt_audio", cobalt_audio_url))
-
-    # المسار 2: مسار Piped الاحتياطي فقط إذا لم يتوفر Cobalt
-    if not audio_sources:
-        for u in _fallback_piped_audio_urls(video_id):
-            audio_sources.append(("piped_audio", u))
-
-    got_wav = False
-    for src_name, stream_u in audio_sources:
-        if os.path.exists(wav_16k):
-            os.remove(wav_16k)
-        cmd = [
-            "ffmpeg", "-y",
-            "-user_agent", config.HTTP_USER_AGENT,
-            "-ss", f"{scan_offset:.2f}",
-            "-i", stream_u,
-            "-t", f"{scan_dur:.2f}",
-            "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
-            wav_16k,
-        ]
-        try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=55)
-            if res.returncode == 0 and os.path.exists(wav_16k) and os.path.getsize(wav_16k) > 48_000:
-                print(f"[AudioScan] Extracted 16kHz scan WAV via {src_name} for {video_id}")
-                got_wav = True
-                break
-        except Exception:
-            pass
-
-    # المسار 3: احتياطي عبر yt-dlp InnerTube (tv / visionos / mweb)
-    if not got_wav:
-        aud_tpl = os.path.join(tmp_dir, f"it_aud_{video_id}.%(ext)s")
-        for client in ("tv", "visionos", "mweb"):
-            for fn in os.listdir(tmp_dir):
-                if fn.startswith(f"it_aud_{video_id}."):
-                    os.remove(os.path.join(tmp_dir, fn))
-            dl_cmd = [
-                "yt-dlp", "-q", "--no-warnings", "--no-playlist",
-                "--max-filesize", "15M",
-                "--extractor-args", f"youtube:player_client={client}",
-                "-f", "worstaudio[ext=m4a]/worstaudio/bestaudio",
-                "-o", aud_tpl,
-                video_url,
-            ]
-            try:
-                dl = subprocess.run(dl_cmd, capture_output=True, text=True, timeout=45)
-                files = [
-                    os.path.join(tmp_dir, fn)
-                    for fn in os.listdir(tmp_dir)
-                    if fn.startswith(f"it_aud_{video_id}.")
-                ]
-                if dl.returncode == 0 and files:
-                    subprocess.run(
-                        [
-                            "ffmpeg", "-y", "-ss", f"{scan_offset:.2f}", "-i", files[0],
-                            "-t", f"{scan_dur:.2f}", "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
-                            wav_16k,
-                        ],
-                        capture_output=True, text=True, timeout=35,
-                    )
-                    if os.path.exists(wav_16k) and os.path.getsize(wav_16k) > 48_000:
-                        print(f"[AudioScan] Extracted 16kHz scan WAV via InnerTube ({client}) for {video_id}")
-                        got_wav = True
-                        break
-            except Exception:
-                pass
-
-    if not got_wav:
-        return False, "Could not stream/download audio via Cobalt, Piped, or InnerTube.", [], []
-
-    try:
-        model = media._get_whisper_model()
-        segments, w_info = model.transcribe(wav_16k, beam_size=1, vad_filter=True)
-        det_lang = str(getattr(w_info, "language", "en") or "en").lower()
-        det_prob = float(getattr(w_info, "language_probability", 1.0) or 1.0)
-
-        if det_lang != "en" or det_prob < 0.72:
-            return False, f"Non-English speech detected ({det_lang}, prob={det_prob:.2f}).", [], []
-
-        entries = []
-        total_words = 0
-        for seg in segments:
-            txt = re.sub(r"\s+", " ", (seg.text or "")).strip()
-            if not txt:
-                continue
-            entries.append((round(float(seg.start) + scan_offset, 2), round(float(seg.end) + scan_offset, 2), txt))
-            total_words += len(txt.split())
-
-        if len(entries) < 12 or total_words < 55:
-            return False, f"Spoken dialogue too sparse ({len(entries)} segments, {total_words} words).", [], []
-
-        laugh_peaks = _detect_laughter_peaks(wav_16k, time_offset=scan_offset)
-        print(
-            f"[AudioScan] Transcribed {len(entries)} segments ({total_words} words) | "
-            f"Detected {len(laugh_peaks)} audience laugh/energy peaks"
-        )
-        return True, "OK", entries, laugh_peaks
-    finally:
-        for fn in os.listdir(tmp_dir):
-            if video_id in fn:
-                try:
-                    os.remove(os.path.join(tmp_dir, fn))
-                except Exception:
-                    pass
-
-
-def _build_transcript_window(entries: list, laugh_peaks: list, max_chars: int = 12500) -> str:
-    """يدمج النص المفرّغ مع علامات ذروة ضحك الجمهور [AUDIENCE LAUGH PEAK] لمساعدة العقل المدبر."""
-    lines = []
-    for s, e, txt in entries:
-        has_laugh = any((e - 0.5) <= pk <= (e + 2.8) for pk in laugh_peaks)
-        tag = "  <-- [AUDIENCE LAUGH PEAK]" if has_laugh else ""
-        lines.append(f"[{int(round(s))}s] {txt}{tag}")
-
-    full_text = "\n".join(lines)
-    if len(full_text) <= max_chars:
-        return full_text
-
-    start_idx = random.randint(min(4, len(lines) - 1), max(min(4, len(lines) - 1), len(lines) // 2))
-    out = []
-    size = 0
-    for ln in lines[start_idx:]:
-        if size + len(ln) + 1 > max_chars:
-            break
-        out.append(ln)
-        size += len(ln) + 1
-    return "\n".join(out)
-
-
-def _hunter_pick_funniest_clip(source_data: dict, transcript_chunk: str, recent_titles: list) -> dict:
+def _audit_script_gate1(draft: dict, mode: str, recent_titles: list) -> dict:
     system_prompt = (
-        "You are an elite viral YouTube Shorts Comedy Clip Editor (like Opus Clip's top human editor).\n"
-        "Your job is to scan a timestamped transcript of a REAL Creative Commons English comedy video "
-        "(stand-up comedy, crowd work, funny podcast, or improv comedy) and extract the SINGLE FUNNIEST, "
-        "most self-contained, advertiser-friendly moment for YouTube Shorts.\n\n"
-        "STRICT SELECTION & VIRALITY RULES:\n"
-        "1. DURATION: (clip_end - clip_start) MUST be strictly between 22 and 38 seconds.\n"
-        "2. ACOUSTIC LAUGH PRIORITY: Prioritize jokes that build up cleanly and end right AFTER a marked [AUDIENCE LAUGH PEAK] so viewers hear genuine human laughter!\n"
-        "3. SELF-CONTAINED JOKE: Must start right at the beginning of a clear setup sentence and end right AFTER the punchline + crowd laugh/reaction (never cut mid-word or mid-joke!).\n"
-        "4. MONETIZATION SAFETY: Zero slurs, zero hate speech, zero graphic/sexual explicitness, zero heavy F-bomb profanity spam. Pick clean or PG-13 hilarious everyday humor.\n"
-        "5. SCROLL-STOPPING HOOK: Write a short, punchy top 'hook_banner' (4 to 8 words max) that creates curiosity without spoiling the punchline.\n"
-        "6. If the transcript has NO genuinely funny moment, set 'is_funny': false.\n"
+        "You are a ruthless Viral YouTube Shorts Comedy Editor & Monetization Auditor.\n"
+        "Review this English animal comedy Short script and judge if it will actually hook US viewers "
+        "in the first 1.5 seconds, keep them watching to the punchline, and pass YouTube Partner Program "
+        "monetization (original, expressive, advertiser-friendly, zero robotic clichés).\n\n"
+        "STRICT REJECTION RULES:\n"
+        "1. Reject generic boring narration ('Cats are cute animals that love sleeping').\n"
+        "2. Reject scripts with fewer than 45 words or more than 92 words (target 20-32 seconds spoken).\n"
+        "3. Reject weak hooks or weak endings without a real comedic punchline.\n"
+        "4. Reject any slurs, violence, cruelty, or repetitive topic from recent_titles.\n"
+        "5. Polish 'hook_banner' (4 to 7 punchy words max, never spoil the punchline) and 'title' (under 56 chars).\n"
         "Return ONLY valid JSON."
     )
 
     user_prompt = (
-        f"Source Video Title: {source_data['title']}\n"
-        f"Source Creator: {source_data['channel']} ({source_data['license']})\n"
-        f"Total Video Duration: {int(source_data['duration'])} seconds\n"
-        f"Recent channel titles to avoid repeating: {recent_titles}\n\n"
-        f"TIMESTAMPED TRANSCRIPT WITH AUDIO LAUGH PEAKS:\n{transcript_chunk}\n\n"
-        "Return JSON with EXACT schema:\n"
-        "{\n"
-        '  "is_funny": true or false,\n'
-        '  "clip_start": integer_seconds,\n'
-        '  "clip_end": integer_seconds,\n'
-        '  "punchline_sec": integer_seconds_inside_clip,\n'
-        '  "title": "Viral US YouTube Shorts title under 56 chars",\n'
-        '  "hook_banner": "4 to 8 witty words shown at top of screen (e.g. Wait for his brutal comeback)",\n'
-        '  "description": "Funny 1-sentence caption + #shorts #comedy #funny #standup",\n'
-        '  "pinned_comment": "Relatable debate question to spark comments",\n'
-        '  "topic_fingerprint": "3_word_unique_slug",\n'
-        '  "why_funny": "1-sentence explanation of the setup and punchline"\n'
-        "}"
-    )
-
-    return _call_groq_json(
-        [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=0.45,
-    )
-
-
-def _auditor_verify_clip(proposal: dict, source_data: dict, clip_transcript: str) -> dict:
-    system_prompt = (
-        "You are a ruthless YouTube Shorts Monetization & Comedy Quality Auditor.\n"
-        "Inspect the selected clip transcript and metadata, and either APPROVE+UPGRADE it or REJECT it.\n"
-        "Check these 4 strict rules:\n"
-        "1. REAL LAUGH FACTOR: Does this clip actually have a funny setup and payoff that makes strangers laugh or smile? Reject dry explanations, intros, promos, or rambling.\n"
-        "2. YOUTUBE MONETIZATION SAFETY: Reject immediately if it contains slurs, hate speech, dangerous acts, child harm, or excessive harsh profanity that causes yellow-icon demonetization.\n"
-        "3. STANDALONE CLARITY: Does the joke make complete sense on its own without watching the rest of the video?\n"
-        "4. HOOK & TITLE POLISH: Upgrade 'hook_banner' (4 to 8 words max, never spoil the punchline) and 'title' (under 56 chars) for maximum US Shorts retention.\n"
-        "Return ONLY JSON:\n"
+        f"Mode: {mode}\n"
+        f"Recent channel titles to avoid repeating: {recent_titles}\n"
+        f"DRAFT JSON:\n{json.dumps(draft, ensure_ascii=False)}\n\n"
+        "Return JSON:\n"
         "{\n"
         '  "approved": true or false,\n'
         '  "brain_qa_score": integer 1 to 10,\n'
-        '  "title": "upgraded title",\n'
-        '  "hook_banner": "upgraded 4-8 word top banner",\n'
-        '  "description": "upgraded description with #shorts",\n'
-        '  "pinned_comment": "upgraded funny comment question",\n'
-        '  "brain_qa_notes": "brief 1-sentence verdict"\n'
+        '  "title": "polished viral US title under 56 chars",\n'
+        '  "hook_banner": "4 to 7 punchy words for top banner",\n'
+        '  "description": "witty 1-sentence caption + #shorts #animals #funny #comedy",\n'
+        '  "pinned_comment": "fun comment-bait question",\n'
+        '  "critique": "brief 1-sentence verdict or exact fix needed if rejected"\n'
         "}"
-    )
-
-    user_prompt = (
-        f"Source: {source_data['title']} by {source_data['channel']}\n"
-        f"Proposed Clip ({proposal.get('clip_start')}s to {proposal.get('clip_end')}s):\n"
-        f"CLIP TRANSCRIPT:\n{clip_transcript}\n\n"
-        f"PROPOSED METADATA:\n{json.dumps(proposal, ensure_ascii=False)}"
     )
 
     return _call_groq_json(
@@ -499,145 +143,224 @@ def _auditor_verify_clip(proposal: dict, source_data: dict, clip_transcript: str
     )
 
 
-def _extract_segment_text(entries: list, start_s: float, end_s: float) -> str:
-    seg = [
-        f"[{int(round(s))}s] {txt}"
-        for s, e, txt in entries
-        if e >= start_s - 1.0 and s <= end_s + 1.0
-    ]
-    return "\n".join(seg)
+# ==============================================================================
+# النوع الأول: دبلجة أفكار الحيوانات (شاهد اللقطة بـ Vision أولاً ثم اكتب الدبلجة)
+# ==============================================================================
+def _build_pet_inner_thoughts(work_dir: str, history: list, seen_ids: set, recent_titles: list) -> dict:
+    recent_animals = [str(h.get("animal") or "").lower() for h in history[-4:]]
+    animal_pool = [a for a in config.PET_INNER_THOUGHTS_ANIMALS if a["animal"] not in recent_animals]
+    if not animal_pool:
+        animal_pool = list(config.PET_INNER_THOUGHTS_ANIMALS)
+    random.shuffle(animal_pool)
 
-
-def discover_and_select_comedy_clip(work_dir: str) -> dict:
-    """
-    يبحث رسمياً عبر YouTube Data API v3 عن فيديوهات كوميديا إنجليزية مرخّصة (Creative Commons)،
-    يجلب الصوت عبر Cobalt Relay، يرصد ذروات ضحك الجمهور، ويختار أضحك لقطة معتمدة للربح.
-    """
-    if not config.YOUTUBE_API_KEY:
-        raise RuntimeError("YOUTUBE_API_KEY is missing in GitHub Secrets.")
-
-    history = load_history()
-    seen_ids = {h.get("source_video_id") for h in history[-60:] if h.get("source_video_id")}
-    seen_ids.update(_SESSION_SEEN_IDS)
-    recent_titles = [h.get("title", "") for h in history[-10:] if h.get("title")]
-
-    queries = list(config.CC_COMEDY_QUERIES)
-    random.shuffle(queries)
-    scan_dir = os.path.join(work_dir, "audio_scan_tmp")
-    os.makedirs(scan_dir, exist_ok=True)
-
-    checked = 0
-    max_checks = 6
-
-    for q in queries[:4]:
-        if checked >= max_checks:
+    primary_clip, vision_obs = None, None
+    chosen_animal = ""
+    for entry in animal_pool[:4]:
+        print(f"[Mode 1 / Pet Dubbing] Searching & visually inspecting '{entry['animal']}' clips on Pixabay...")
+        clip, obs = media.find_verified_pet_clip(entry["animal"], entry["queries"], seen_ids, work_dir)
+        if clip and obs:
+            primary_clip, vision_obs = clip, obs
+            chosen_animal = entry["animal"]
             break
 
-        print(f"[Research] Searching verified CC real comedy via YouTube API: '{q}'")
-        cands = _search_and_verify_youtube_api(q, seen_ids)
-        random.shuffle(cands)
+    if not primary_clip or not vision_obs:
+        raise RuntimeError("Mode 1 failed: no Vision-approved active pet clip found on Pixabay.")
 
-        for meta in cands:
-            if checked >= max_checks:
-                break
-            vid_id = meta["video_id"]
-            if vid_id in seen_ids:
-                continue
-            seen_ids.add(vid_id)
-            _SESSION_SEEN_IDS.add(vid_id)
+    critique_note = ""
+    for attempt in range(1, 3):
+        system_prompt = (
+            "You are Dusty Dubs / RxCKSTxR-level Viral Pet Voiceover Comedy Writer for US YouTube Shorts.\n"
+            "You are given the EXACT visual progression of a REAL animal video (Frames 1 to 4).\n"
+            "Write a hilarious, fast-paced, first-person INNER MONOLOGUE spoken as the animal's dramatic, petty, "
+            "or overconfident personality.\n\n"
+            "STRICT RULES:\n"
+            "1. Write EXACTLY 4 or 5 short beats that follow Frame 1 -> Frame 2 -> Frame 3 -> Frame 4 naturally.\n"
+            "2. Total word count across all beats MUST be between 55 and 80 words (approx 22-30 seconds).\n"
+            "3. Beat 1 MUST hook instantly in the first 1.5 seconds (no 'Hello guys', jump straight into the hilarious thought!).\n"
+            "4. Final beat MUST deliver a sharp, unexpected comedic punchline and set 'is_punchline': true.\n"
+            "5. Keep language 100% YouTube advertiser-friendly (PG/clean clever humor, zero profanity).\n"
+            "6. Write natural spoken English with short punchy sentences (no stage directions like *laughs* or [pause]).\n"
+            "Return ONLY valid JSON."
+        )
 
-            checked += 1
-            print(
-                f"[Research] Inspecting verified CC #{checked}/{max_checks}: '{meta['title'][:55]}' "
-                f"({vid_id}) | Creator: {meta['channel']} | Duration: {meta['duration']:.0f}s"
-            )
+        user_prompt = (
+            f"VERIFIED VISUAL OBSERVATION OF THE VIDEO:\n{json.dumps(vision_obs, ensure_ascii=False)}\n"
+            f"Recent titles to avoid: {recent_titles}\n"
+            + (f"Fix this critique from previous draft: {critique_note}\n" if critique_note else "")
+            + "\nReturn JSON with EXACT schema:\n"
+            "{\n"
+            '  "title": "Viral US Shorts title under 56 chars",\n'
+            '  "hook_banner": "4 to 7 punchy words shown at top of screen",\n'
+            '  "description": "Funny 1-sentence caption + #shorts #funnyanimals #pets #comedy",\n'
+            '  "pinned_comment": "Relatable pet question to drive comments",\n'
+            '  "topic_fingerprint": "3_word_unique_slug",\n'
+            '  "beats": [\n'
+            '    {"spoken_line": "Punchy first thought matching Frame 1...", "is_punchline": false},\n'
+            '    {"spoken_line": "Escalating funny thought matching Frame 2...", "is_punchline": false},\n'
+            '    {"spoken_line": "Dramatic twist matching Frame 3...", "is_punchline": false},\n'
+            '    {"spoken_line": "Hilarious payoff punchline matching Frame 4!", "is_punchline": true}\n'
+            "  ]\n"
+            "}"
+        )
 
-            ok_aud, msg_aud, entries, laugh_peaks = _fetch_audio_and_transcribe(meta, scan_dir)
-            if not ok_aud:
-                print(f"[Research] Skipped {vid_id}: {msg_aud}")
-                continue
+        draft = _call_groq_json(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.72,
+        )
 
-            chunk = _build_transcript_window(entries, laugh_peaks)
-            try:
-                proposal = _hunter_pick_funniest_clip(meta, chunk, recent_titles)
-                if not proposal.get("is_funny", False):
-                    print(f"[Brain Hunter] Skipped {vid_id}: No strong standalone funny moment found.")
-                    continue
+        beats = draft.get("beats") or []
+        total_words = sum(len(str(b.get("spoken_line") or "").split()) for b in beats)
+        if not (4 <= len(beats) <= 6) or not (45 <= total_words <= 95):
+            critique_note = f"Beat count ({len(beats)}) or word count ({total_words}) out of sweet spot (4-5 beats, 55-80 words)."
+            print(f"[Gate 1] Retrying Mode 1 script ({attempt}/2): {critique_note}")
+            continue
 
-                c_start = max(0.0, float(proposal.get("clip_start", 0)))
-                c_end = min(meta["duration"], float(proposal.get("clip_end", 0)))
-                c_dur = c_end - c_start
-                if not (config.MIN_DURATION <= c_dur <= config.MAX_DURATION):
-                    print(f"[Brain Hunter] Skipped {vid_id}: Invalid clip duration ({c_dur:.1f}s).")
-                    continue
+        audit = _audit_script_gate1(draft, "pet_inner_thoughts", recent_titles)
+        score = int(audit.get("brain_qa_score") or 0)
+        if audit.get("approved", False) and score >= config.MIN_BRAIN_QA_SCORE:
+            print(f"[Gate 1] APPROVED Mode 1 script | Score={score}/10 | Words={total_words} | {audit.get('critique')}")
+            desc = str(audit.get("description") or draft.get("description") or "").strip()
+            if "#shorts" not in desc.lower():
+                desc += " #shorts"
+            return {
+                "mode": "pet_inner_thoughts",
+                "animal": chosen_animal,
+                "title": str(audit.get("title") or draft.get("title")).strip()[:70],
+                "hook_banner": " ".join(str(audit.get("hook_banner") or draft.get("hook_banner")).split()[:8]),
+                "description": desc,
+                "pinned_comment": str(audit.get("pinned_comment") or draft.get("pinned_comment") or "Would your pet do this?").strip(),
+                "topic_fingerprint": str(draft.get("topic_fingerprint") or f"pet_{chosen_animal}").strip(),
+                "beats": beats,
+                "primary_clip": primary_clip,
+                "source_video_id": primary_clip["pixabay_id"],
+                "used_clip_ids": [primary_clip["pixabay_id"]],
+                "source_url": primary_clip["page_url"],
+                "source_channel": primary_clip["creator"],
+                "source_license": "Pixabay Content License (Royalty-Free)",
+                "brain_qa_score": score,
+                "brain_qa_notes": str(audit.get("critique", "Approved")),
+            }
 
-                # هامش أمان لالتقاط بداية الجملة وضحك الجمهور كاملاً
-                c_start = max(0.0, round(c_start - 0.8, 2))
-                c_end = min(meta["duration"], round(c_end + 1.5, 2))
-                if c_end - c_start > config.MAX_DURATION - 1.5:
-                    c_end = round(c_start + config.MAX_DURATION - 2.0, 2)
+        critique_note = str(audit.get("critique") or "Make the joke sharper and funnier.")
+        print(f"[Gate 1] Rejected Mode 1 draft (score={score}/10): {critique_note}")
 
-                clip_txt = _extract_segment_text(entries, c_start, c_end)
-                if len(clip_txt.split()) < 20:
-                    print(f"[Brain Hunter] Skipped {vid_id}: Clip transcript too sparse.")
-                    continue
+    raise RuntimeError("Gate 1 rejected all Mode 1 script drafts.")
 
-                audit = _auditor_verify_clip(proposal, meta, clip_txt)
-                score = int(audit.get("brain_qa_score") or 0)
-                if not audit.get("approved", False) or score < config.MIN_BRAIN_QA_SCORE:
-                    print(
-                        f"[Monetization Auditor] Rejected {vid_id} "
-                        f"(score={score}/10): {audit.get('brain_qa_notes', 'not funny enough')}"
-                    )
-                    continue
 
-                punch_abs = float(proposal.get("punchline_sec") or (c_start + (c_end - c_start) * 0.72))
-                punch_rel = max(3.0, min((c_end - c_start) - 2.0, punch_abs - c_start))
+# ==============================================================================
+# النوع الثاني: حقائق ومقارنات طريفة عن الحيوانات (تقطيع سريع متزامن مع كل جملة)
+# ==============================================================================
+def _build_funny_animal_facts(work_dir: str, history: list, seen_ids: set, recent_titles: list) -> dict:
+    recent_fps = {str(h.get("topic_fingerprint") or "").lower() for h in history[-12:]}
+    themes = list(config.ANIMAL_FACTS_THEMES)
+    random.shuffle(themes)
+    theme = themes[0]
 
-                hook_banner = " ".join(
-                    str(audit.get("hook_banner") or proposal.get("hook_banner") or "Wait for the punchline").strip().split()[:9]
-                )
-                title = str(audit.get("title") or proposal.get("title") or meta["title"]).strip()[:70]
-                desc = str(audit.get("description") or proposal.get("description") or f"{title} #shorts #comedy #funny").strip()
-                if "#shorts" not in desc.lower():
-                    desc = f"{desc} #shorts"
-                credit_line = f"\n\nSource: {meta['channel']} ({meta['license']}) - {meta['url']}"
-                if meta["url"] not in desc:
-                    desc = desc + credit_line
+    critique_note = ""
+    for attempt in range(1, 3):
+        system_prompt = (
+            "You are a viral US YouTube Shorts Comedy Scriptwriter (like YourFactsBunny & FactZoid).\n"
+            "Write a hilarious, snappy, high-retention script featuring funny animal facts or comedic animal comparisons.\n\n"
+            "STRICT RULES:\n"
+            "1. Structure into EXACTLY 5 or 6 ultra-tight beats (each beat = 10 to 15 words, total 60 to 85 words = 22-32s).\n"
+            "2. Beat 1 MUST be an instant scroll-stopping hook ('Ever noticed why cats...' or 'Cat reflexes vs Turtle reflexes!').\n"
+            "3. Every beat MUST specify:\n"
+            "   - 'spoken_line': punchy, witty spoken English (NO stage directions or emojis).\n"
+            "   - 'pixabay_query': 1 to 2 simple concrete visual words that ALWAYS exist on Pixabay (e.g. 'cat jumping', 'turtle walking', 'dog running', 'raccoon eating', 'penguin snow').\n"
+            "   - 'fallback_query': 1 broad animal word (e.g. 'cat', 'turtle', 'dog').\n"
+            "   - 'beat_badge': short 1-3 word uppercase visual label shown on screen (e.g. 'CAT: 0.02 SEC', 'TURTLE: 3 DAYS', or '' if none).\n"
+            "   - 'is_punchline': true ONLY on the funniest final/payoff beat.\n"
+            "4. Keep language 100% advertiser-friendly and genuinely funny.\n"
+            "Return ONLY valid JSON."
+        )
 
-                pinned = str(audit.get("pinned_comment") or proposal.get("pinned_comment") or "Rate this joke from 1 to 10!").strip()
-                fp = str(proposal.get("topic_fingerprint") or f"cc_{vid_id}").strip()
+        user_prompt = (
+            f"Comedy Theme Angle: {theme}\n"
+            f"Recent titles to avoid repeating: {recent_titles}\n"
+            f"Recent fingerprints to avoid: {list(recent_fps)}\n"
+            + (f"Fix this critique from previous draft: {critique_note}\n" if critique_note else "")
+            + "\nReturn JSON with EXACT schema:\n"
+            "{\n"
+            '  "primary_animal": "main animal featured",\n'
+            '  "title": "Viral US Shorts title under 56 chars",\n'
+            '  "hook_banner": "4 to 7 punchy words shown at top of screen",\n'
+            '  "description": "Funny 1-sentence caption + #shorts #animals #facts #funny",\n'
+            '  "pinned_comment": "Fun debate question for comments",\n'
+            '  "topic_fingerprint": "3_word_unique_slug",\n'
+            '  "beats": [\n'
+            '    {"spoken_line": "...", "pixabay_query": "cat jumping", "fallback_query": "cat", "beat_badge": "CAT REFLEX", "is_punchline": false}\n'
+            "  ]\n"
+            "}"
+        )
 
-                episode = {
-                    "source_platform": "youtube_api_cobalt",
-                    "source_video_id": vid_id,
-                    "source_url": meta["url"],
-                    "media_url": meta["url"],
-                    "source_title": meta["title"],
-                    "source_channel": meta["channel"],
-                    "source_license": meta["license"],
-                    "clip_start": c_start,
-                    "clip_end": c_end,
-                    "clip_duration": round(c_end - c_start, 2),
-                    "punchline_rel_sec": round(punch_rel, 2),
-                    "title": title,
-                    "hook_banner": hook_banner,
-                    "description": desc,
-                    "pinned_comment": pinned,
-                    "topic_fingerprint": fp,
-                    "why_funny": str(proposal.get("why_funny", "")),
-                    "brain_qa_score": score,
-                    "brain_qa_notes": str(audit.get("brain_qa_notes", "Approved.")),
-                }
-                print(
-                    f"[Monetization Auditor] APPROVED | Score={score}/10 | "
-                    f"Clip={c_start:.1f}s-{c_end:.1f}s ({episode['clip_duration']:.1f}s) | "
-                    f"Hook='{hook_banner}' | Notes: {episode['brain_qa_notes']}"
-                )
-                return episode
-            except Exception as e:
-                print(f"[Brain] Evaluation error on {vid_id}: {str(e)[:150]}")
+        draft = _call_groq_json(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.70,
+        )
 
-    raise RuntimeError(
-        "Could not find a verified English Creative Commons funny clip across YouTube API + Cobalt relays."
-    )
+        beats = draft.get("beats") or []
+        total_words = sum(len(str(b.get("spoken_line") or "").split()) for b in beats)
+        if not (5 <= len(beats) <= 6) or not (50 <= total_words <= 95):
+            critique_note = f"Need 5-6 beats and 60-85 total words (got {len(beats)} beats, {total_words} words)."
+            print(f"[Gate 1] Retrying Mode 2 script ({attempt}/2): {critique_note}")
+            continue
+
+        audit = _audit_script_gate1(draft, "funny_animal_facts", recent_titles)
+        score = int(audit.get("brain_qa_score") or 0)
+        if audit.get("approved", False) and score >= config.MIN_BRAIN_QA_SCORE:
+            print(f"[Gate 1] APPROVED Mode 2 script | Score={score}/10 | Beats={len(beats)} | Words={total_words}")
+            # بوابة الجودة الثانية: جلب ومطابقة فيديو HD لكل مشهد عبر OpenCV + Groq Vision
+            beat_clips = media.find_verified_beat_clips(beats, seen_ids, work_dir)
+            desc = str(audit.get("description") or draft.get("description") or "").strip()
+            if "#shorts" not in desc.lower():
+                desc += " #shorts"
+            used_ids = [c["pixabay_id"] for c in beat_clips]
+            return {
+                "mode": "funny_animal_facts",
+                "animal": str(draft.get("primary_animal") or "animals").lower(),
+                "title": str(audit.get("title") or draft.get("title")).strip()[:70],
+                "hook_banner": " ".join(str(audit.get("hook_banner") or draft.get("hook_banner")).split()[:8]),
+                "description": desc,
+                "pinned_comment": str(audit.get("pinned_comment") or draft.get("pinned_comment") or "Which animal wins this one?").strip(),
+                "topic_fingerprint": str(draft.get("topic_fingerprint") or "funny_animal_facts").strip(),
+                "beats": beats,
+                "beat_clips": beat_clips,
+                "source_video_id": used_ids[0],
+                "used_clip_ids": used_ids,
+                "source_url": beat_clips[0]["page_url"],
+                "source_channel": "Pixabay Creators",
+                "source_license": "Pixabay Content License (Royalty-Free)",
+                "brain_qa_score": score,
+                "brain_qa_notes": str(audit.get("critique", "Approved")),
+            }
+
+        critique_note = str(audit.get("critique") or "Make the comparison funnier and snappier.")
+        print(f"[Gate 1] Rejected Mode 2 draft (score={score}/10): {critique_note}")
+
+    raise RuntimeError("Gate 1 rejected all Mode 2 script drafts.")
+
+
+def create_audited_episode(work_dir: str, force_mode: str = "") -> dict:
+    history = load_history()
+    seen_ids = _collect_seen_clip_ids(history)
+    recent_titles = [h.get("title", "") for h in history[-12:] if h.get("title")]
+
+    primary_mode = force_mode or _choose_next_mode(history)
+    fallback_mode = "funny_animal_facts" if primary_mode == "pet_inner_thoughts" else "pet_inner_thoughts"
+
+    try:
+        print(f"[Brain] Selected production mode: {primary_mode}")
+        if primary_mode == "pet_inner_thoughts":
+            return _build_pet_inner_thoughts(work_dir, history, seen_ids, recent_titles)
+        return _build_funny_animal_facts(work_dir, history, seen_ids, recent_titles)
+    except Exception as e:
+        print(f"[Brain] Primary mode '{primary_mode}' failed ({e}); switching to '{fallback_mode}'...")
+        if fallback_mode == "pet_inner_thoughts":
+            return _build_pet_inner_thoughts(work_dir, history, seen_ids, recent_titles)
+        return _build_funny_animal_facts(work_dir, history, seen_ids, recent_titles)
