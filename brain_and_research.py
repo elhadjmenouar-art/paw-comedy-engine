@@ -42,7 +42,6 @@ def record_episode_history(episode: dict, filename: str):
 
 def _extract_json_object(raw_text: str) -> dict:
     txt = (raw_text or "").strip()
-    # إزالة وسوم التفكير إن ظهرت في نماذج مثل Qwen3
     txt = re.sub(r"<think>[\s\S]*?</think>", "", txt, flags=re.IGNORECASE).strip()
     txt = re.sub(r"^```(?:json)?\s*", "", txt)
     txt = re.sub(r"\s*```$", "", txt)
@@ -67,7 +66,6 @@ def _parse_retry_wait_sec(err_text: str, headers: dict) -> float:
 
 
 def _call_cloudflare_text_json(messages: list, temperature: float = 0.68) -> dict:
-    """احتياطي مجاني مضمون عبر Cloudflare Workers AI في حال وصلت كل نماذج Groq لحد 429."""
     if not (config.CLOUDFLARE_API_TOKEN and config.CLOUDFLARE_ACCOUNT_ID):
         return {}
 
@@ -97,7 +95,6 @@ def _call_cloudflare_text_json(messages: list, temperature: float = 0.68) -> dic
 
 
 def _call_llm_json(messages: list, temperature: float = 0.68) -> dict:
-    """طلب واحد ذكي مع معالجة آمنة لخطأ 429 وتبديل تلقائي بين نماذج Groq ثم Cloudflare."""
     last_err = "No LLM credentials configured."
 
     if config.GROQ_API_KEY:
@@ -139,7 +136,6 @@ def _call_llm_json(messages: list, temperature: float = 0.68) -> dict:
                             break
 
                         if resp.status_code == 400 and use_json_mode:
-                            # بعض النماذج ترفض json_object الصارم فنجرب نفس النموذج بدونها
                             continue
 
                         print(f"[Brain] Groq skip ({last_err})")
@@ -164,20 +160,47 @@ def _call_llm_json(messages: list, temperature: float = 0.68) -> dict:
 
 
 def _clean_spoken_line(line: str) -> str:
-    """يزيل تعليمات الإخراج (*laughs* / [pause]) والرموز التعبيرية التي تربك محرك الصوت والترجمة."""
+    """يطبع علامات الترقيم والاختصارات (it's / don't) بشكل سليم تماماً دون كسر النطق."""
     txt = str(line or "")
+    # تحويل الفواصل الذكية وعلامات الاقتباس قبل التنظيف حتى لا تتحول it’s إلى it s
+    smart_map = {
+        "\u2019": "'",
+        "\u2018": "'",
+        "\u02bc": "'",
+        "`": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2014": ", ",
+        "\u2013": ", ",
+        "\u2026": "...",
+    }
+    for bad, good in smart_map.items():
+        txt = txt.replace(bad, good)
+
     txt = re.sub(r"\[[^\]]*\]", " ", txt)
     txt = re.sub(r"\*[^\*]*\*", " ", txt)
     txt = re.sub(r"[^\x20-\x7E]", " ", txt)
+    # إصلاح أي فاصلة مفصولة بالخطأ مثل "it ' s" -> "it's"
+    txt = re.sub(r"\s*'\s*(s|t|re|ve|ll|d|m)\b", r"'\1", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"\s+([.,!?])", r"\1", txt)
     txt = re.sub(r"\s+", " ", txt).strip()
     return txt
 
 
-def _clean_pixabay_query(q: str, fallback: str) -> str:
+def _clean_pixabay_query(q: str, animal: str, fallback: str) -> str:
+    """يضمن بقاء استعلام Pixabay مرتبطاً بنفس الحيوان بدقة دون كلمات مشتتة تجلب زواحف أو حيوانات برية."""
     words = re.findall(r"[a-zA-Z]+", str(q or "").lower())
-    stop = {"the", "a", "an", "in", "on", "of", "with", "to", "for", "and", "very", "cute", "funny"}
+    stop = {"the", "a", "an", "in", "on", "of", "with", "to", "for", "and", "very", "cute", "funny", "wild", "big"}
     clean = [w for w in words if w not in stop][:2]
     if not clean:
+        return fallback
+    animal_low = animal.lower().strip()
+    # إذا كان الحيوان قطة أو كلباً ولم يظهر اسمه في الاستعلام، نلصق اسمه منعاً لجلب حيوان مختلف
+    if animal_low == "cat" and not any(w in ("cat", "kitten", "kitty", "tabby") for w in clean):
+        return f"domestic cat {clean[0]}" if len(clean) == 1 else fallback
+    if animal_low == "dog" and not any(w in ("dog", "puppy", "retriever") for w in clean):
+        return f"dog {clean[0]}" if len(clean) == 1 else fallback
+    if animal_low not in ("cat", "dog") and animal_low not in clean:
         return fallback
     return " ".join(clean)
 
@@ -193,7 +216,6 @@ def _find_banned_cliche(beats: list, title: str, hook: str) -> str:
 
 def _collect_seen_clip_ids(history: list) -> set:
     seen = set()
-    # آخر 25 فيديو فقط لتجنب نفاد أفضل لقطات القطط والكلاب على Pixabay على المدى الطويل
     for h in history[-25:]:
         if h.get("source_video_id"):
             seen.add(str(h["source_video_id"]))
@@ -210,19 +232,18 @@ def _pick_fresh_topic(history: list) -> dict:
     if not fresh:
         fresh = list(config.WEIRD_BEHAVIOR_TOPICS)
 
-    # تجنّب تكرار نفس نوع الحيوان في فيديوهين متتاليين لتنويع القناة
     diff_animal = [t for t in fresh if t["animal"].lower() != last_animal]
     pool = diff_animal or fresh
     return random.choice(pool)
 
 
 def _validate_mode5_locally(draft: dict, topic_entry: dict) -> tuple:
-    """تحقق برمجي فوري (صفر طلبات API) لضمان مطابقة السكربت لمعيار النمط الخامس قبل تحميل أي لقطة."""
     raw_beats = draft.get("beats") or []
     if not isinstance(raw_beats, list) or not (5 <= len(raw_beats) <= 6):
         return False, f"Need exactly 5 or 6 beats (got {len(raw_beats)}).", None
 
     safe_fallbacks = topic_entry["safe_fallbacks"]
+    target_animal = topic_entry["animal"]
     cleaned_beats = []
     total_words = 0
 
@@ -234,21 +255,16 @@ def _validate_mode5_locally(draft: dict, topic_entry: dict) -> tuple:
         total_words += wc
 
         safe_fb = safe_fallbacks[idx % len(safe_fallbacks)]
-        pq = _clean_pixabay_query(b.get("pixabay_query", ""), safe_fb)
-        # نضمن أن fallback_query دائماً كلمة مضمونة الوجود بكثرة على Pixabay
-        fb_candidate = _clean_pixabay_query(b.get("fallback_query", ""), safe_fb)
-        if len(fb_candidate.split()) > 2:
-            fb_candidate = safe_fb
+        pq = _clean_pixabay_query(b.get("pixabay_query", ""), target_animal, safe_fb)
 
         cleaned_beats.append({
             "spoken_line": spoken,
             "pixabay_query": pq,
-            "fallback_query": safe_fb if topic_entry["animal"] not in fb_candidate else fb_candidate,
-            "beat_badge": "",  # إبقاء وسط الشاشة نظيفاً للحيوان مثل الفيديوهات المرجعية
+            "fallback_query": safe_fb,
+            "beat_badge": "",
             "is_punchline": (idx == len(raw_beats) - 1),
         })
 
-    # 44 إلى 74 كلمة = ~18 إلى 27 ثانية مثالية على Kokoro بدون أي خطر تجاوز المدة
     if not (44 <= total_words <= 74):
         return False, f"Total words ({total_words}) must be between 48 and 68 words (~20-25 seconds).", None
 
@@ -265,7 +281,7 @@ def _validate_mode5_locally(draft: dict, topic_entry: dict) -> tuple:
     if "#shorts" not in desc.lower():
         desc += " #shorts"
 
-    pinned = str(draft.get("pinned_comment") or f"Does your {topic_entry['animal']} ever do this?").strip()
+    pinned = _clean_spoken_line(draft.get("pinned_comment") or f"Does your {target_animal} ever do this?")
 
     return True, "OK", {
         "title": title,
@@ -289,22 +305,22 @@ def _build_weird_behavior_hook(work_dir: str, history: list, seen_ids: set, rece
         system_prompt = (
             "You write viral US YouTube Shorts explaining weird real animal behaviors "
             "(exact style of Mr.Yapper, Deep Facts, and Whisker Wonders).\n"
-            "NO numbered listicles ('5 things about...'). Tell ONE tight, fascinating, lightly funny story.\n\n"
+            "NO numbered listicles. Tell ONE tight, fascinating, conversational story.\n\n"
             "STRICT RULES:\n"
             "1. Exactly 5 beats (total 52 to 66 words across all 5 beats = 21 to 25 seconds spoken).\n"
-            "2. Beat 1 MUST be an instant scroll-stopping hook (curiosity or warning: 'Ever wonder why...', 'Never ignore your cat when...').\n"
-            "3. Beats 2-4 explain the real surprising reason in plain, snappy, human English with a touch of wit.\n"
-            "4. Beat 5 MUST end with a punchy direct question that sparks comments ('Does your cat do this too?').\n"
-            "5. Each beat needs 'pixabay_query': 1 to 2 simple concrete words that exist on stock video sites "
-            f"(e.g. '{topic_entry['safe_fallbacks'][0]}', '{topic_entry['safe_fallbacks'][1]}', '{topic_entry['safe_fallbacks'][2]}').\n"
-            f"6. NEVER use robotic phrases: {', '.join(banned_list)}. NO emojis or stage directions inside spoken_line.\n"
+            "2. Beat 1 MUST be an instant scroll-stopping hook ('Ever wonder why...', 'Never ignore your cat when...').\n"
+            "3. Beats 2-4 explain the real surprising reason in plain, natural, human English.\n"
+            "4. Beat 5 MUST end with a direct question for the comments ('Does your cat do this too?').\n"
+            "5. Every beat's 'pixabay_query' MUST explicitly include the target animal "
+            f"('{topic_entry['animal']}') using simple concrete terms like '{topic_entry['safe_fallbacks'][0]}' or '{topic_entry['safe_fallbacks'][1]}'.\n"
+            f"6. NEVER use robotic phrases: {', '.join(banned_list)}. Use straight ASCII apostrophes (it's, don't). NO emojis.\n"
             "Return ONLY a valid JSON object."
         )
 
         user_prompt = (
             f"REFERENCE EXAMPLE:\n{json.dumps(few_shot, ensure_ascii=False)}\n\n"
             f"TOPIC TO WRITE NOW: {topic_entry['topic']}\n"
-            f"MAIN ANIMAL: {topic_entry['animal']}\n"
+            f"TARGET ANIMAL (ALL 5 CLIPS MUST SHOW THIS EXACT ANIMAL): {topic_entry['animal']}\n"
             f"Recent titles to avoid repeating: {recent_titles[-6:]}\n"
             + (f"FIX THIS ISSUE FROM PREVIOUS DRAFT: {fix_note}\n" if fix_note else "")
             + "\nReturn JSON:\n"
@@ -314,11 +330,11 @@ def _build_weird_behavior_hook(work_dir: str, history: list, seen_ids: set, rece
             '  "description": "Engaging 1-sentence caption + #shorts #animals #pets #behavior",\n'
             '  "pinned_comment": "Fun question to spark viewer comments",\n'
             '  "beats": [\n'
-            '    {"spoken_line": "...", "pixabay_query": "cat eyes", "fallback_query": "cat"},\n'
+            '    {"spoken_line": "...", "pixabay_query": "domestic cat eyes", "fallback_query": "cat"},\n'
             '    {"spoken_line": "...", "pixabay_query": "cat playing", "fallback_query": "cat"},\n'
             '    {"spoken_line": "...", "pixabay_query": "cat face", "fallback_query": "cat"},\n'
-            '    {"spoken_line": "...", "pixabay_query": "cute cat", "fallback_query": "cat"},\n'
-            '    {"spoken_line": "...", "pixabay_query": "kitten", "fallback_query": "cat"}\n'
+            '    {"spoken_line": "...", "pixabay_query": "kitten", "fallback_query": "cat"},\n'
+            '    {"spoken_line": "...", "pixabay_query": "house cat", "fallback_query": "cat"}\n'
             "  ]\n"
             "}"
         )
@@ -339,8 +355,14 @@ def _build_weird_behavior_hook(work_dir: str, history: list, seen_ids: set, rece
             f"Words={clean['total_words']} | Title={clean['title']}"
         )
 
-        # جلب 5-6 لقطات حقيقية ومتحركة من Pixabay مع فحص OpenCV و Cloudflare Vision
-        beat_clips = media.find_verified_beat_clips(clean["beats"], seen_ids, work_dir)
+        # تمرير نوع الحيوان بدقة إلى السكانار الأوسط لمنع أي حيوان دخيل (نمر/ثعبان/سنجاب...)
+        beat_clips = media.find_verified_beat_clips(
+            clean["beats"],
+            seen_ids,
+            work_dir,
+            target_animal=topic_entry["animal"],
+            safe_fallbacks=topic_entry["safe_fallbacks"],
+        )
         used_ids = [c["pixabay_id"] for c in beat_clips]
 
         return {
@@ -359,7 +381,7 @@ def _build_weird_behavior_hook(work_dir: str, history: list, seen_ids: set, rece
             "source_channel": "Pixabay Creators",
             "source_license": "Pixabay Content License (Royalty-Free)",
             "brain_qa_score": 9,
-            "brain_qa_notes": "Passed Mode-5 Benchmark & Zero-Cliché Gate",
+            "brain_qa_notes": "Passed Mode-5 Benchmark & Mid-Pipeline Animal Scanner",
         }
 
     raise RuntimeError(f"Gate 1 could not validate Mode-5 script after 2 attempts: {fix_note}")
