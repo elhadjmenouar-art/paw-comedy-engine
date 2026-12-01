@@ -61,10 +61,11 @@ jobs:
           pip install -U requests "yt-dlp[default]" yt-dlp-ejs faster-whisper opencv-python-headless numpy pillow
           pip install -U pybalt || true
 
-      - name: Run Cobalt-Relayed Real Comedy Production & 6-Layer QA Scanner
+      - name: Run YouTube API + Cobalt Real Comedy Production & 6-Layer QA Scanner
         if: steps.early_check.outputs.should_run == 'true'
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: python -u video_and_qa.py
 
