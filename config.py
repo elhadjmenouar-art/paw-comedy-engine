@@ -10,7 +10,6 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
-# --- تحميل ملف المعيار الرسمي للقناة (style_benchmark.json) ---
 BENCHMARK_FILE = "style_benchmark.json"
 
 
@@ -24,9 +23,9 @@ def _load_benchmark() -> dict:
     return {
         "pacing_targets": {
             "min_duration_sec": 16.0,
-            "max_duration_sec": 30.0,
+            "max_duration_sec": 32.0,
             "ideal_words_per_sec_min": 2.2,
-            "ideal_words_per_sec_max": 3.8,
+            "ideal_words_per_sec_max": 4.0,
         },
         "banned_ai_cliches": [
             "mic drop", "feathered", "runway", "dive in", "buckle up",
@@ -40,7 +39,6 @@ def _load_benchmark() -> dict:
 
 BENCHMARK = _load_benchmark()
 
-# --- مفاتيح الـ API المربوطة في GitHub Secrets ---
 PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
@@ -67,11 +65,9 @@ def _discover_cloudflare_account_id(token: str, current_id: str) -> str:
         if resp.status_code == 200:
             accs = resp.json().get("result") or []
             if accs and accs[0].get("id"):
-                found_id = str(accs[0]["id"]).strip()
-                print("[Config] Auto-discovered Cloudflare Account ID.")
-                return found_id
-    except Exception as e:
-        print(f"[Config] Cloudflare discovery note: {str(e)[:100]}")
+                return str(accs[0]["id"]).strip()
+    except Exception:
+        pass
     return ""
 
 
@@ -100,7 +96,7 @@ def _score_text_model(model_id: str) -> int:
     if "llama-3.3-70b" in mid:
         return 130
     if "llama-3.1-8b-instant" in mid:
-        return 120  # حصة مجانية عالية جداً واستجابة سريعة ضد 429
+        return 120
     if "llama-4-maverick" in mid:
         return 115
     if "llama-4-scout" in mid:
@@ -162,8 +158,7 @@ def _discover_groq_models(api_key: str) -> tuple:
             if any(h in mid.lower() for h in tts_hints) and "arabic" not in mid.lower()
         ]
 
-        vision_status = selected_vision or (["Cloudflare Vision AI"] if CLOUDFLARE_ACCOUNT_ID else ["OpenCV Motion QA"])
-        print(f"[Config] Mode: Mode-5 Only | Text: {selected_text[:3]} | Vision: {vision_status} | TTS: Kokoro-82M")
+        print(f"[Config] Mode-5 Viral Behavior Engine | Text: {selected_text[:3]} | Voice: Signature BrianNeural")
         return selected_text, selected_vision, tts_cands
     except Exception:
         return list(_DEFAULT_GROQ_TEXT_MODELS), [], []
@@ -171,203 +166,306 @@ def _discover_groq_models(api_key: str) -> tuple:
 
 GROQ_TEXT_MODELS, GROQ_VISION_MODELS, GROQ_TTS_MODELS = _discover_groq_models(GROQ_API_KEY)
 
-# --- أصوات Kokoro الأمريكية الحيوية (متوافقة 100% مع lang='en-us') ---
+# --- صوت التوقيع الموحّد للقناة (ثبات الهوية مثل القنوات المليونية المنافسة) ---
 KOKORO_MODEL_PATH = os.path.join("kokoro_models", "kokoro-v1.0.onnx")
 KOKORO_VOICES_PATH = os.path.join("kokoro_models", "voices-v1.0.bin")
 
-KOKORO_VOICES_BY_MODE = {
-    "weird_behavior_hook": ["af_heart", "af_bella", "am_adam", "af_sarah"],
-}
+SIGNATURE_EDGE_VOICES = [
+    "en-US-BrianMultilingualNeural",   # الصوت الأول: واضح، حيوي، مثالي لسرد الحقائق والفضول
+    "en-US-AndrewMultilingualNeural",  # الاحتياطي الأول: دافئ وطبيعي جداً
+    "en-US-EmmaMultilingualNeural",
+]
 
-EDGE_TTS_VOICES_BY_MODE = {
-    "weird_behavior_hook": ["en-US-EmmaMultilingualNeural", "en-US-AndrewMultilingualNeural"],
-}
+SIGNATURE_KOKORO_VOICES = [
+    "am_puck",   # حيوي وعفوي لسرد المقاطع القصيرة
+    "af_heart",
+    "af_bella",
+]
 
-# --- 30 موضوعاً قوياً للنمط الخامس (تصرفات حقيقية لقطط وكلاب وحيوانات لقطاتها متوفرة بكثرة على Pixabay) ---
+# --- مقطوعات موسيقى حقيقية مجانية ومرخّصة (CC BY 4.0) تستخدمها أشهر قنوات الحيوانات على Shorts ---
+BGM_CACHE_DIR = "bgm_cache"
+BGM_TRACKS = [
+    {
+        "id": "sneaky_snitch",
+        "title": "Sneaky Snitch",
+        "mood": "curious",
+        "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sneaky%20Snitch.mp3",
+        "credit": 'Music: "Sneaky Snitch" Kevin MacLeod (incompetech.com) | CC BY 4.0',
+    },
+    {
+        "id": "investigations",
+        "title": "Investigations",
+        "mood": "mystery",
+        "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Investigations.mp3",
+        "credit": 'Music: "Investigations" Kevin MacLeod (incompetech.com) | CC BY 4.0',
+    },
+    {
+        "id": "fluffing_a_duck",
+        "title": "Fluffing a Duck",
+        "mood": "playful",
+        "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Fluffing%20a%20Duck.mp3",
+        "credit": 'Music: "Fluffing a Duck" Kevin MacLeod (incompetech.com) | CC BY 4.0',
+    },
+    {
+        "id": "monkeys_spinning_monkeys",
+        "title": "Monkeys Spinning Monkeys",
+        "mood": "playful",
+        "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Monkeys%20Spinning%20Monkeys.mp3",
+        "credit": 'Music: "Monkeys Spinning Monkeys" Kevin MacLeod (incompetech.com) | CC BY 4.0',
+    },
+    {
+        "id": "wholesome",
+        "title": "Wholesome",
+        "mood": "warm",
+        "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Wholesome.mp3",
+        "credit": 'Music: "Wholesome" Kevin MacLeod (incompetech.com) | CC BY 4.0',
+    },
+]
+
+# --- مواضيع النمط الخامس مضبوطة بمزاج المشهد والمشاهد الممنوعة لضمان تطابق الصورة مع الكلام ---
 WEIRD_BEHAVIOR_TOPICS = [
     {
         "slug": "cat_huge_pupils_never_pet",
         "animal": "cat",
+        "hook_pill": "WARNING",
+        "bgm_mood": "mystery",
         "topic": "Why you should never pet a cat when its pupils suddenly turn huge and black",
-        "safe_fallbacks": ["cat eyes", "cat face", "cat", "kitten", "cat playing", "cute cat"],
+        "scene_vibe": "close-up indoor domestic cat eyes, wide pupils, alert staring cat face, playful cat hunting crouch",
+        "avoid_scenes": "sleeping cat, outdoor far distance, eating food, bathing",
+        "safe_fallbacks": ["cat eyes", "cat face", "cat stare", "cat playing", "black cat", "kitten eyes"],
     },
     {
         "slug": "dog_head_tilt_secret",
         "animal": "dog",
-        "topic": "Why dogs tilt their heads sharply whenever you talk to them",
-        "safe_fallbacks": ["dog face", "dog", "puppy", "golden retriever", "cute dog", "dog portrait"],
+        "hook_pill": "WAIT FOR IT",
+        "bgm_mood": "curious",
+        "topic": "The real biological reason dogs tilt their heads sharply whenever you talk to them",
+        "scene_vibe": "close-up dog looking attentively at camera, expressive dog face, curious puppy ears perked up",
+        "avoid_scenes": "far away running on beach, swimming, waterfall, sleeping, eating from bowl",
+        "safe_fallbacks": ["dog face", "dog portrait", "curious dog", "puppy face", "dog eyes", "golden retriever"],
     },
     {
         "slug": "cat_kneading_dough",
         "animal": "cat",
+        "hook_pill": "PET FACT",
+        "bgm_mood": "warm",
         "topic": "Why your cat kneads your stomach like bread dough even when their claws hurt",
-        "safe_fallbacks": ["cat paws", "cat sleeping", "cat", "kitten", "cat bed", "cute cat"],
+        "scene_vibe": "cozy indoor cat paws, relaxed cat on blanket or bed, purring kitten cuddling closely",
+        "avoid_scenes": "running outdoors, angry hissing cat, tiny distant cat, jumping",
+        "safe_fallbacks": ["cat paws", "cat bed", "cat blanket", "cat sleeping", "kitten bed", "cat indoor"],
     },
     {
         "slug": "dog_spin_circles_bed",
         "animal": "dog",
+        "hook_pill": "WAIT FOR IT",
+        "bgm_mood": "curious",
         "topic": "Why dogs spin in circles before lying down on a soft couch or bed",
-        "safe_fallbacks": ["dog sleeping", "dog couch", "dog", "puppy", "dog resting", "cute dog"],
+        "scene_vibe": "indoor dog lying on bed or sofa, cozy resting dog, puppy getting comfortable on blanket",
+        "avoid_scenes": "running on beach, swimming, waterfall, eating from bowl, wearing party hat",
+        "safe_fallbacks": ["dog sleeping", "dog couch", "dog bed", "dog resting", "puppy sleeping", "dog sofa"],
     },
     {
         "slug": "cat_slow_blink_trust",
         "animal": "cat",
-        "topic": "Why cats slow-blink at you and why staring back too hard breaks their trust",
-        "safe_fallbacks": ["cat eyes", "cat face", "cat", "cute cat", "cat portrait", "kitten"],
+        "hook_pill": "PET FACT",
+        "bgm_mood": "warm",
+        "topic": "What your cat is really saying when it slowly blinks its eyes at you",
+        "scene_vibe": "close-up calm domestic cat face blinking or looking softly at camera, relaxed indoor cat eyes",
+        "avoid_scenes": "angry cat, fast chasing outdoors, distant shot",
+        "safe_fallbacks": ["cat eyes", "cat portrait", "cat face", "relaxed cat", "indoor cat", "kitten face"],
     },
     {
         "slug": "cat_belly_trap_warning",
         "animal": "cat",
+        "hook_pill": "WARNING",
+        "bgm_mood": "playful",
         "topic": "Why a cat rolling onto its back to show its belly is actually a trap",
-        "safe_fallbacks": ["cat playing", "cat lying", "cat", "kitten", "cute cat", "cat paws"],
+        "scene_vibe": "indoor domestic cat lying on back or side, playful kitten paws in air, close-up relaxed cat",
+        "avoid_scenes": "distant outdoor street cat, eating, swimming",
+        "safe_fallbacks": ["cat lying", "cat playing", "kitten playing", "cat paws", "cat bed", "indoor cat"],
     },
     {
         "slug": "dog_kick_grass_after",
         "animal": "dog",
-        "topic": "Why dogs kick grass wildly with their back paws right after walking on the lawn",
-        "safe_fallbacks": ["dog grass", "dog park", "dog running", "dog", "dog walking", "puppy"],
+        "hook_pill": "WAIT FOR IT",
+        "bgm_mood": "playful",
+        "topic": "Why dogs kick grass wildly with their back paws on walks — it is not to cover anything",
+        "scene_vibe": "dog walking or standing on green grass outdoors, dog paws on lawn, happy dog in park",
+        "avoid_scenes": "sleeping indoors on sofa, swimming in waterfall, eating from bowl",
+        "safe_fallbacks": ["dog grass", "dog park", "dog walking", "dog lawn", "dog paws", "dog outdoor"],
     },
     {
         "slug": "cat_3am_zoomies_reason",
         "animal": "cat",
+        "hook_pill": "WHY THOUGH?!",
+        "bgm_mood": "playful",
         "topic": "Why your cat suddenly sprints across the house at 3 AM for zero reason",
-        "safe_fallbacks": ["cat running", "cat jumping", "cat playing", "cat", "kitten", "cat eyes"],
+        "scene_vibe": "energetic indoor cat running, jumping, wide-eyed alert cat playing actively",
+        "avoid_scenes": "deeply sleeping cat, distant tiny silhouette",
+        "safe_fallbacks": ["cat running", "cat jumping", "cat playing", "kitten playing", "cat eyes", "active cat"],
     },
     {
         "slug": "cat_chattering_at_birds",
         "animal": "cat",
+        "hook_pill": "WAIT FOR IT",
+        "bgm_mood": "curious",
         "topic": "Why cats sit by the window and make weird clicking sounds at birds outside",
-        "safe_fallbacks": ["cat window", "bird", "cat watching", "cat face", "cat", "cat eyes"],
-    },
-    {
-        "slug": "dog_lean_against_legs",
-        "animal": "dog",
-        "topic": "Why dogs press their whole body weight against your legs like they want a hug",
-        "safe_fallbacks": ["dog owner", "dog", "golden retriever", "puppy", "dog portrait", "cute dog"],
-    },
-    {
-        "slug": "cat_head_bunting_claim",
-        "animal": "cat",
-        "topic": "Why your cat rubs its forehead and cheeks against your face every morning",
-        "safe_fallbacks": ["cat face", "cute cat", "cat", "kitten", "cat portrait", "cat eyes"],
+        "scene_vibe": "cat sitting by window looking outside, focused staring cat face, close-up alert cat ears",
+        "avoid_scenes": "sleeping cat on floor, bathing, eating from bowl",
+        "safe_fallbacks": ["cat window", "cat watching", "cat face", "cat eyes", "indoor cat", "cat sitting"],
     },
     {
         "slug": "dog_sleeping_belly_up",
         "animal": "dog",
-        "topic": "What it actually means when your dog sleeps completely upside down with paws in the air",
-        "safe_fallbacks": ["dog sleeping", "puppy sleeping", "dog", "dog resting", "cute dog", "dog couch"],
+        "hook_pill": "WAIT FOR IT",
+        "bgm_mood": "warm",
+        "topic": "The real biological reason dogs sleep completely upside down with paws in the air",
+        "scene_vibe": "indoor dog sleeping deeply, puppy resting on sofa or bed, cozy dog lying down indoors",
+        "avoid_scenes": "running on beach, wet dog at waterfall, eating from bowl, wearing hat or costume, far distant shot",
+        "safe_fallbacks": ["dog sleeping", "puppy sleeping", "dog couch", "dog resting", "dog bed", "dog sofa"],
     },
     {
         "slug": "cat_staring_blank_wall",
         "animal": "cat",
-        "topic": "Why cats freeze and stare intensely at a completely empty wall like they see a ghost",
-        "safe_fallbacks": ["cat eyes", "cat watching", "cat face", "cat", "black cat", "cat portrait"],
+        "hook_pill": "CREEPY FACT",
+        "bgm_mood": "mystery",
+        "topic": "Why cats suddenly freeze and stare at a completely empty wall like they see a ghost",
+        "scene_vibe": "alert indoor cat staring intensely, perked ears, close-up cat face watching something unseen",
+        "avoid_scenes": "sleeping cat, eating, outdoors far away",
+        "safe_fallbacks": ["cat watching", "cat eyes", "cat face", "black cat", "cat sitting", "indoor cat"],
     },
     {
         "slug": "dog_sighing_dramatically",
         "animal": "dog",
+        "hook_pill": "PET FACT",
+        "bgm_mood": "warm",
         "topic": "Why your dog lets out a loud dramatic sigh like they pay all the bills",
-        "safe_fallbacks": ["dog resting", "dog face", "dog", "dog sleeping", "puppy", "dog portrait"],
+        "scene_vibe": "calm dog lying down resting chin on floor or couch, close-up sleepy dog face",
+        "avoid_scenes": "running fast, swimming, beach, eating from bowl",
+        "safe_fallbacks": ["dog resting", "dog sleeping", "dog couch", "dog face", "dog portrait", "tired dog"],
     },
     {
         "slug": "cat_loaf_position_meaning",
         "animal": "cat",
+        "hook_pill": "PET FACT",
+        "bgm_mood": "warm",
         "topic": "Why cats tuck all four paws underneath them and turn into a loaf of bread",
-        "safe_fallbacks": ["cat sitting", "cat sleeping", "cat", "cute cat", "kitten", "cat face"],
+        "scene_vibe": "cat sitting neatly indoors with paws tucked, cozy calm cat resting on floor or sofa",
+        "avoid_scenes": "running outdoors, jumping, distant shot",
+        "safe_fallbacks": ["cat sitting", "cat resting", "indoor cat", "cat couch", "cat sleeping", "cat portrait"],
     },
     {
         "slug": "dog_pawing_your_arm",
         "animal": "dog",
-        "topic": "What your dog is really trying to tell you when they gently place one paw on you",
-        "safe_fallbacks": ["dog paw", "dog face", "dog", "puppy", "golden retriever", "cute dog"],
+        "hook_pill": "PET FACT",
+        "bgm_mood": "warm",
+        "topic": "What your dog is really trying to say when they place one paw on your arm",
+        "scene_vibe": "close-up dog paw, affectionate dog with owner indoors, expressive dog looking up",
+        "avoid_scenes": "running far away on beach, swimming, waterfall, eating",
+        "safe_fallbacks": ["dog paw", "dog owner", "dog face", "golden retriever", "dog eyes", "puppy face"],
     },
     {
         "slug": "cat_obsessed_small_boxes",
         "animal": "cat",
+        "hook_pill": "WHY THOUGH?!",
+        "bgm_mood": "playful",
         "topic": "Why cats ignore expensive beds and squeeze into tiny cardboard boxes instead",
-        "safe_fallbacks": ["cat box", "cat playing", "kitten", "cat", "cute cat", "cat sitting"],
+        "scene_vibe": "domestic cat inside cardboard box or small cozy spot, playful indoor kitten hiding",
+        "avoid_scenes": "distant outdoor street, wild forest, eating",
+        "safe_fallbacks": ["cat box", "kitten playing", "cat playing", "indoor cat", "cat sitting", "cat hiding"],
     },
     {
         "slug": "dog_staring_while_eating",
         "animal": "dog",
+        "hook_pill": "WAIT FOR IT",
+        "bgm_mood": "playful",
         "topic": "Why dogs stare straight into your soul without blinking whenever you hold food",
-        "safe_fallbacks": ["dog eyes", "dog face", "dog", "puppy", "cute dog", "dog portrait"],
-    },
-    {
-        "slug": "cat_tail_straight_up",
-        "animal": "cat",
-        "topic": "What your cat is secretly saying when their tail shoots straight up like a question mark",
-        "safe_fallbacks": ["cat walking", "cat tail", "cat", "cute cat", "kitten", "cat playing"],
-    },
-    {
-        "slug": "dog_zoomies_after_bath",
-        "animal": "dog",
-        "topic": "Why dogs go completely wild and sprint in circles right after getting wet",
-        "safe_fallbacks": ["dog running", "dog water", "dog playing", "dog", "puppy", "dog park"],
-    },
-    {
-        "slug": "cat_purring_secret_healing",
-        "animal": "cat",
-        "topic": "Why cats sometimes purr loudly even when they are nervous or in pain",
-        "safe_fallbacks": ["cat sleeping", "cat face", "cat", "kitten", "cute cat", "cat portrait"],
+        "scene_vibe": "close-up dog staring intensely at camera with big puppy eyes, indoor dog waiting",
+        "avoid_scenes": "sleeping dog, running far away on beach, swimming",
+        "safe_fallbacks": ["dog eyes", "dog face", "puppy eyes", "dog portrait", "dog sitting", "cute puppy"],
     },
     {
         "slug": "dog_sniffing_everything_walk",
         "animal": "dog",
-        "topic": "Why stopping your dog from sniffing on walks is like closing their favorite social media",
-        "safe_fallbacks": ["dog walking", "dog nose", "dog park", "dog", "dog grass", "puppy"],
-    },
-    {
-        "slug": "cat_knocking_things_over",
-        "animal": "cat",
-        "topic": "Why cats casually push objects off the table while maintaining direct eye contact",
-        "safe_fallbacks": ["cat paw", "cat playing", "cat eyes", "cat", "kitten", "cat face"],
+        "hook_pill": "WARNING",
+        "bgm_mood": "curious",
+        "topic": "Why pulling your dog away from sniffing on walks actually stresses their brain",
+        "scene_vibe": "dog sniffing grass on walk outdoors, close-up dog nose, happy dog exploring park",
+        "avoid_scenes": "sleeping indoors on bed, waterfall, eating from bowl",
+        "safe_fallbacks": ["dog walking", "dog nose", "dog grass", "dog park", "dog sniffing", "dog outdoor"],
     },
     {
         "slug": "dog_wet_nose_superpower",
         "animal": "dog",
+        "hook_pill": "MIND BLOWN",
+        "bgm_mood": "curious",
         "topic": "Why a dog nose is always wet and the hidden superpower behind it",
-        "safe_fallbacks": ["dog nose", "dog face", "dog", "puppy", "dog portrait", "cute dog"],
+        "scene_vibe": "macro close-up dog nose and face, clear portrait of alert dog sniffing",
+        "avoid_scenes": "far distant dog, swimming underwater, sleeping curled up",
+        "safe_fallbacks": ["dog nose", "dog face", "dog portrait", "dog eyes", "puppy face", "golden retriever"],
     },
     {
         "slug": "cat_ears_airplane_mode",
         "animal": "cat",
+        "hook_pill": "WARNING",
+        "bgm_mood": "mystery",
         "topic": "Never ignore your cat when their ears flatten sideways into airplane mode",
-        "safe_fallbacks": ["cat face", "cat eyes", "cat", "angry cat", "kitten", "cat portrait"],
+        "scene_vibe": "close-up alert or annoyed domestic cat face showing ears and intense eyes",
+        "avoid_scenes": "peacefully sleeping cat, distant shot, eating",
+        "safe_fallbacks": ["angry cat", "cat face", "cat eyes", "cat ears", "cat portrait", "indoor cat"],
+    },
+    {
+        "slug": "cat_purring_secret_healing",
+        "animal": "cat",
+        "hook_pill": "MIND BLOWN",
+        "bgm_mood": "warm",
+        "topic": "Why a cat purr vibrates at the exact frequency doctors use to heal bones",
+        "scene_vibe": "calm indoor cat resting peacefully, close-up cozy cat face and whiskers",
+        "avoid_scenes": "running outdoors, angry cat, distant shot",
+        "safe_fallbacks": ["cat sleeping", "cat face", "cat portrait", "cat bed", "kitten sleeping", "indoor cat"],
     },
     {
         "slug": "owl_silent_flight_head_turn",
         "animal": "owl",
+        "hook_pill": "MIND BLOWN",
+        "bgm_mood": "mystery",
         "topic": "Why owls can spin their heads almost completely backwards without getting hurt",
-        "safe_fallbacks": ["owl", "owl eyes", "owl flying", "bird", "owl portrait", "nature owl"],
-    },
-    {
-        "slug": "penguin_pebble_proposal",
-        "animal": "penguin",
-        "topic": "Why penguins search for the smoothest pebble on the beach just to impress a mate",
-        "safe_fallbacks": ["penguin", "penguins", "penguin walking", "penguin snow", "arctic bird", "penguins colony"],
-    },
-    {
-        "slug": "raccoon_washing_food_myth",
-        "animal": "raccoon",
-        "topic": "Why raccoons dip their food in water even though they are not actually washing it",
-        "safe_fallbacks": ["raccoon", "raccoon eating", "raccoon water", "cute raccoon", "wildlife", "animal eating"],
+        "scene_vibe": "close-up owl turning head, large sharp owl eyes, owl perched clearly",
+        "avoid_scenes": "tiny distant dot in sky, blurry night darkness",
+        "safe_fallbacks": ["owl", "owl eyes", "owl portrait", "barn owl", "snowy owl", "owl flying"],
     },
     {
         "slug": "fox_diving_into_snow",
         "animal": "fox",
-        "topic": "Why foxes leap straight up and dive headfirst into deep snow with pinpoint accuracy",
-        "safe_fallbacks": ["fox snow", "red fox", "fox", "fox winter", "fox running", "fox face"],
+        "hook_pill": "MIND BLOWN",
+        "bgm_mood": "curious",
+        "topic": "Why foxes dive headfirst into deep snow using Earth magnetic field like GPS",
+        "scene_vibe": "clear red fox standing, listening, or walking in snow, close-up fox face and ears",
+        "avoid_scenes": "distant tiny speck, blurry dark night",
+        "safe_fallbacks": ["fox snow", "red fox", "fox winter", "fox face", "fox", "fox running"],
     },
     {
         "slug": "otter_holding_hands_sleep",
         "animal": "otter",
+        "hook_pill": "WAIT FOR IT",
+        "bgm_mood": "warm",
         "topic": "Why sea otters hold hands while floating on their backs to fall asleep",
-        "safe_fallbacks": ["otter", "otter swimming", "otter water", "cute otter", "wildlife water", "otter face"],
+        "scene_vibe": "clear close-up otter floating or swimming in water, cute otter face and paws",
+        "avoid_scenes": "empty water with tiny speck, murky blurry shot",
+        "safe_fallbacks": ["otter", "otter swimming", "sea otter", "otter water", "otter face", "cute otter"],
+    },
+    {
+        "slug": "raccoon_washing_food_myth",
+        "animal": "raccoon",
+        "hook_pill": "MYTH BUSTED",
+        "bgm_mood": "playful",
+        "topic": "Why raccoons dip their food in water — they are not actually washing it",
+        "scene_vibe": "close-up raccoon using paws, eating, or near water, clear raccoon face",
+        "avoid_scenes": "blurry dark night, distant animal",
+        "safe_fallbacks": ["raccoon", "raccoon eating", "raccoon water", "cute raccoon", "raccoon paws", "raccoon face"],
     },
 ]
 
-# --- مسارات العمل والطابور ---
 PAUSE_PIPELINE = _env_bool("PAUSE_PIPELINE", False)
 QUEUE_DIR = "Ready_To_Publish"
 WORK_DIR = "work_tmp"
@@ -375,7 +473,6 @@ HISTORY_FILE = "history.json"
 MAX_QUEUE_SIZE = 3
 VIDEOS_PER_RUN = 1
 
-# --- مواصفات YouTube Shorts (هامش أمان 16-32 ثانية لمنع رفض الفيديوهات الممتازة بسبب نصف ثانية) ---
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
@@ -383,7 +480,6 @@ MIN_DURATION = float(BENCHMARK.get("pacing_targets", {}).get("min_duration_sec",
 MAX_DURATION = max(32.0, float(BENCHMARK.get("pacing_targets", {}).get("max_duration_sec", 29.0)))
 TARGET_LUFS = -14.0
 
-# --- معايير السكانار ---
 MIN_BRAIN_QA_SCORE = 8
 MIN_VISION_QA_SCORE = 7
 MIN_RAW_CLIP_LAPLACIAN = 14.0
