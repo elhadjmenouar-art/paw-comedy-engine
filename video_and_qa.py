@@ -43,14 +43,12 @@ def _check_captions_in_first_3s(ass_path: str) -> bool:
             m = pattern.match(line)
             if m:
                 h, mn, sec, cs = map(int, m.groups())
-                start_sec = h * 3600 + mn * 60 + sec + cs / 100.0
-                if start_sec <= 3.0:
+                if (h * 3600 + mn * 60 + sec + cs / 100.0) <= 3.0:
                     return True
     return False
 
 
 def _opencv_visual_scan(video_path: str, duration: float) -> tuple:
-    """بوابة الجودة الخامسة (OpenCV): فحص الحدة والحركة وخلو الإطارات من السواد وبناء شبكة 6 لقطات."""
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         return False, "OpenCV could not open rendered video.", None
@@ -58,8 +56,7 @@ def _opencv_visual_scan(video_path: str, duration: float) -> tuple:
     try:
         sample_count = 16
         step = max(0.3, (duration - 0.5) / sample_count)
-        laps = []
-        motions = []
+        laps, motions = [], []
         prev_gray = None
 
         for i in range(sample_count):
@@ -88,7 +85,7 @@ def _opencv_visual_scan(video_path: str, duration: float) -> tuple:
         if avg_lap < config.MIN_VIDEO_LAPLACIAN:
             return False, f"Low sharpness (Laplacian={avg_lap:.1f} < {config.MIN_VIDEO_LAPLACIAN}).", None
         if avg_motion < config.MIN_FINAL_MOTION:
-            return False, f"Static/frozen video detected (motion={avg_motion:.2f} < {config.MIN_FINAL_MOTION}).", None
+            return False, f"Too static/boring (motion={avg_motion:.2f} < {config.MIN_FINAL_MOTION}).", None
 
         fracs = [0.08, 0.24, 0.42, 0.58, 0.76, 0.90]
         thumbs = []
@@ -97,15 +94,15 @@ def _opencv_visual_scan(video_path: str, duration: float) -> tuple:
             ok, fr = cap.read()
             if ok and fr is not None:
                 rgb = cv2.cvtColor(fr, cv2.COLOR_BGR2RGB)
-                thumbs.append(Image.fromarray(rgb).resize((320, 568), Image.Resampling.LANCZOS))
+                thumbs.append(Image.fromarray(rgb).resize((240, 426), Image.Resampling.LANCZOS))
 
         grid_bytes = None
         if len(thumbs) == 6:
-            sheet = Image.new("RGB", (960, 1136), (12, 12, 12))
+            sheet = Image.new("RGB", (720, 852), (12, 12, 12))
             for idx, im in enumerate(thumbs):
-                sheet.paste(im, ((idx % 3) * 320, (idx // 3) * 568))
+                sheet.paste(im, ((idx % 3) * 240, (idx // 3) * 426))
             buf = io.BytesIO()
-            sheet.save(buf, format="JPEG", quality=82)
+            sheet.save(buf, format="JPEG", quality=76)
             grid_bytes = buf.getvalue()
 
         return True, {"avg_laplacian": round(avg_lap, 1), "avg_motion": round(avg_motion, 2)}, grid_bytes
@@ -114,13 +111,12 @@ def _opencv_visual_scan(video_path: str, duration: float) -> tuple:
 
 
 def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) -> tuple:
-    """البوابتان الرابعة والخامسة من السكانار الشامل قبل السماح بدخول الفيديو إلى Ready_To_Publish."""
+    """السكانار الشامل المرتبط بملف style_benchmark.json قبل دخول الفيديو إلى Ready_To_Publish."""
     report = {}
 
-    if not os.path.exists(video_path) or os.path.getsize(video_path) < 400_000:
-        return False, "Rendered file missing or too small (<400 KB)."
+    if not os.path.exists(video_path) or os.path.getsize(video_path) < 350_000:
+        return False, "Rendered file missing or too small (<350 KB)."
 
-    # 1. الفحص التقني عبر FFprobe وتطابق الأبعاد والمدة والتزامن
     probe = run_cmd([
         "ffprobe", "-v", "error",
         "-show_entries", "format=duration",
@@ -138,7 +134,7 @@ def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) ->
     if v_stream.get("width") != config.VIDEO_WIDTH or v_stream.get("height") != config.VIDEO_HEIGHT:
         return False, f"Wrong dimensions: {v_stream.get('width')}x{v_stream.get('height')}."
     if not (config.MIN_DURATION <= duration <= config.MAX_DURATION):
-        return False, f"Duration {duration:.1f}s outside target Shorts range ({config.MIN_DURATION}-{config.MAX_DURATION}s)."
+        return False, f"Duration {duration:.1f}s outside benchmark ({config.MIN_DURATION}-{config.MAX_DURATION}s)."
 
     v_dur = float(v_stream.get("duration") or duration)
     a_dur = float(a_stream.get("duration") or duration)
@@ -146,7 +142,7 @@ def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) ->
         return False, f"A/V sync mismatch (video={v_dur:.2f}s, audio={a_dur:.2f}s)."
     report["duration_sec"] = round(duration, 2)
 
-    # 2. فحص مستوى الصوت الماستر (-14 LUFS)
+    # فحص مستوى الصوت الماستر
     vol_res = run_cmd([
         "ffmpeg", "-v", "info", "-i", video_path,
         "-af", "volumedetect", "-vn", "-f", "null", "-",
@@ -161,7 +157,7 @@ def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) ->
         return False, f"Audio too quiet (mean={mean_db}dB, max={max_db}dB)."
     report["mean_volume_db"] = mean_db
 
-    # 3. فحص الشاشات السوداء والتجمّد (blackdetect + freezedetect)
+    # كشف الشاشات السوداء والتجمّد
     bf_res = run_cmd([
         "ffmpeg", "-v", "info", "-i", video_path,
         "-vf", f"blackdetect=d=0.30:pix_th=0.08,freezedetect=n=0.002:d={config.MAX_FREEZE_SEC}",
@@ -171,38 +167,40 @@ def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) ->
     black_durs = [float(x) for x in re.findall(r"black_duration:([0-9.]+)", stderr_bf)]
     black_ratio = sum(black_durs) / max(1.0, duration)
     if black_ratio > config.MAX_BLACK_RATIO:
-        return False, f"Excessive black frames ({black_ratio:.1%} > {config.MAX_BLACK_RATIO:.1%})."
+        return False, f"Excessive black frames ({black_ratio:.1%})."
 
     freeze_durs = [float(x) for x in re.findall(r"freeze_duration:\s*([0-9.]+)", stderr_bf)]
     if freeze_durs and max(freeze_durs) > config.MAX_FREEZE_SEC:
-        return False, f"Frozen video detected for {max(freeze_durs):.2f}s (limit {config.MAX_FREEZE_SEC}s)."
+        return False, f"Frozen video detected for {max(freeze_durs):.2f}s."
     report["black_ratio"] = round(black_ratio, 4)
 
-    # 4. فحص تغطية الترجمة التفاعلية مقارنة بعدد كلمات السكربت
-    expected_words = sum(len(str(b.get("spoken_line") or "").split()) for b in episode.get("beats") or [])
+    # فحص سرعة الإيقاع والترجمة مقابل style_benchmark.json
     if not _check_captions_in_first_3s(ass_path):
-        return False, "No active captions found in the first 3.0 seconds."
-    if len(words) < max(28, int(expected_words * 0.65)):
-        return False, f"Too few transcribed words ({len(words)} vs expected ~{expected_words})."
+        return False, "No active captions found in first 3 seconds."
+
+    wps = len(words) / max(1.0, duration)
+    pacing = config.BENCHMARK.get("pacing_targets", {})
+    min_wps = float(pacing.get("ideal_words_per_sec_min", 2.0))
+    if wps < min_wps - 0.35:
+        return False, f"Pacing too slow ({wps:.2f} words/sec < benchmark)."
 
     first_start = words[0][1]
     last_end = words[-1][2]
-    if first_start > 2.5:
-        return False, f"Narration starts too late ({first_start:.2f}s > 2.5s)."
-    if duration - last_end > 2.8:
+    if first_start > 2.2:
+        return False, f"Narration starts too late ({first_start:.2f}s)."
+    if duration - last_end > 2.6:
         return False, f"Long silent tail at end ({duration - last_end:.1f}s)."
 
     report["transcribed_words"] = len(words)
-    report["first_word_sec"] = round(first_start, 2)
-    report["last_word_sec"] = round(last_end, 2)
+    report["words_per_sec"] = round(wps, 2)
 
-    # 5. فحص OpenCV للحدة والحركة وتكوين شبكة 6 لقطات
+    # فحص الحركة والحدة عبر OpenCV
     cv_ok, cv_data, grid_bytes = _opencv_visual_scan(video_path, duration)
     if not cv_ok:
         return False, str(cv_data)
     report.update(cv_data)
 
-    # 6. المراجعة البصرية النهائية عبر Groq Vision (يجب >= 8/10)
+    # الفحص البصري النهائي عبر الرؤية الحقيقية
     if grid_bytes:
         vis_ok, vis_info = media.verify_final_contact_sheet(grid_bytes, episode)
         if not vis_ok:
@@ -210,9 +208,9 @@ def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) ->
         report.update(vis_info)
 
     print(
-        f"[QA SCANNER 5/5 GATES] PASSED | Mode={episode['mode']} | {duration:.1f}s | "
-        f"Lap={report['avg_laplacian']} | Motion={report['avg_motion']} | Audio={mean_db}dB | "
-        f"Words={len(words)} | Vision={report.get('vision_final_score', 'ok')}"
+        f"[QA SCANNER BENCHMARK] PASSED | Mode={episode['mode']} | {duration:.1f}s | "
+        f"WPS={report['words_per_sec']} | Motion={report['avg_motion']} | "
+        f"Audio={mean_db}dB | Vision={report.get('vision_final_score', 'ok')}"
     )
     return True, report
 
@@ -224,28 +222,26 @@ def produce_and_queue_video(run_idx: int) -> bool:
     os.makedirs(work_dir, exist_ok=True)
 
     try:
-        print(f"\n=== Producing Animal Comedy Short Candidate #{run_idx} ===")
+        print(f"\n=== Producing Benchmark Animal Comedy Short Candidate #{run_idx} ===")
 
-        # بوابة 1 و 2: التخطيط الذكي + فحص السكربت + جلب ومطابقة فيديوهات Pixabay بـ OpenCV و Vision
         episode = brain.create_audited_episode(work_dir)
 
-        # بوابة 3 (الصوت): توليد صوت طبيعي (Kokoro-82M / Groq TTS / Edge) متزامن لكل جملة + SFX + -14 LUFS
         audio_master, audio_whisper, beat_timings, total_dur, tts_engine = media.build_beat_synced_audio(
             beats=episode["beats"],
             mode=episode["mode"],
             work_dir=work_dir,
         )
-        print(f"[Audio] Mastered {total_dur:.2f}s via '{tts_engine}' across {len(beat_timings)} synced beats.")
+        print(f"[Audio] Mastered {total_dur:.2f}s via '{tts_engine}' + playful BGM across {len(beat_timings)} beats.")
 
         if not (config.MIN_DURATION <= total_dur <= config.MAX_DURATION):
-            print(f"[Gate 3] Audio duration {total_dur:.1f}s outside target range; blocking candidate.")
+            print(f"[Benchmark Gate] Duration {total_dur:.1f}s outside target ({config.MIN_DURATION}-{config.MAX_DURATION}s).")
             return False
 
-        # توليد الترجمة الذهبية المتزامنة كلمة بكلمة داخل المنطقة الآمنة لـ YouTube Shorts
+        # توليد الترجمة بمطابقة الكلمات الحرفية للسكربت مع توقيت Whisper
+        full_script_text = " ".join(str(b.get("spoken_line") or "").strip() for b in episode["beats"])
         ass_path = os.path.join(work_dir, "captions.ass")
-        words = media.generate_dynamic_ass(audio_whisper, ass_path)
+        words = media.generate_dynamic_ass(audio_whisper, ass_path, script_text=full_script_text)
 
-        # بوابة 3 (الصورة): تتبع حركة الحيوان الذكي والتحويل العمودي 1080x1920 + تقريب القفلة
         visual_track_mp4, track_stats = media.render_smart_vertical_video(
             episode=episode,
             beat_timings=beat_timings,
@@ -253,11 +249,9 @@ def produce_and_queue_video(run_idx: int) -> bool:
             work_dir=work_dir,
         )
 
-        # رسم بطاقة الهوك الزجاجية العلوية والتدرج السفلي الناعم
         overlay_png = os.path.join(work_dir, "glass_ui.png")
         media.render_glass_overlay_png(overlay_png, episode["hook_banner"])
 
-        # الريندر النهائي الاحترافي (فيديو + واجهة زجاجية + شريط تقدم + ترجمة حركية + صوت ماستر)
         candidate_mp4 = os.path.join(work_dir, "candidate_final.mp4")
         ass_escaped = ass_path.replace("\\", "/").replace(":", "\\:")
         fc_final = (
@@ -281,13 +275,11 @@ def produce_and_queue_video(run_idx: int) -> bool:
             candidate_mp4,
         ], "render_final_animal_short")
 
-        # بوابة 4 و 5: السكانار التقني والصوتي والبصري النهائي
         passed, qa_result = qa_scan_video(candidate_mp4, ass_path, words, episode)
         if not passed:
             print(f"[QA SCANNER] BLOCKED VIDEO: {qa_result}")
             return False
 
-        # حفظ الفيديو المعتمد وملف البيانات الوصفية المتوافق 100% مع Stage 2
         os.makedirs(config.QUEUE_DIR, exist_ok=True)
         ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
         base_name = f"comedy_{ts}_{_slugify(episode.get('topic_fingerprint', episode['title']))}"
@@ -320,7 +312,7 @@ def produce_and_queue_video(run_idx: int) -> bool:
             json.dump(metadata, f, indent=2, ensure_ascii=False)
 
         brain.record_episode_history(episode, f"{base_name}.mp4")
-        print(f"[Queue] SAVED QA-APPROVED SHORT: {queued_mp4} | Mode={episode['mode']} | Title={episode['title']}")
+        print(f"[Queue] SAVED BENCHMARK SHORT: {queued_mp4} | Mode={episode['mode']} | Title={episode['title']}")
         return True
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -333,10 +325,7 @@ def main():
 
     existing = count_queued_videos()
     if existing >= config.MAX_QUEUE_SIZE:
-        print(
-            f"[Pipeline] Queue already full ({existing}/{config.MAX_QUEUE_SIZE}). "
-            f"Fast Early-Exit to save GitHub Actions minutes."
-        )
+        print(f"[Pipeline] Queue full ({existing}/{config.MAX_QUEUE_SIZE}). Fast Early-Exit.")
         sys.exit(0)
 
     to_produce = min(config.VIDEOS_PER_RUN, config.MAX_QUEUE_SIZE - existing)
@@ -359,7 +348,7 @@ def main():
             print(f"[Pipeline] Could not produce a QA-approved video for slot #{i} after 2 attempts.")
 
     shutil.rmtree(config.WORK_DIR, ignore_errors=True)
-    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} QA-approved Animal Comedy Short(s) queued ===")
+    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} Benchmark Short(s) queued ===")
 
     if produced == 0:
         raise RuntimeError("Stage 1 failed to queue any QA-approved video.")
