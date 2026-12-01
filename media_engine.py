@@ -2,6 +2,7 @@ import base64
 import json
 import math
 import os
+import random
 import re
 import subprocess
 import cv2
@@ -50,8 +51,84 @@ def _get_whisper_model() -> WhisperModel:
 
 
 # ==============================================================================
-# 1. تحميل الجزء المضحك المختار مباشرة من المصدر المفتوح (Archive / Wikimedia / Dailymotion)
+# 1. طبقة العبور إلى يوتيوب عبر خوادم Cobalt الوسيطة + Piped/Invidious + InnerTube
 # ==============================================================================
+def resolve_cobalt_stream_url(youtube_url: str, audio_only: bool = False) -> str:
+    """
+    يرسل رابط الفيديو إلى مجموعة خوادم Cobalt الوسيطة خارج نطاق عناوين GitHub السحابية
+    للحصول على رابط بث MP4/Audio مباشر بدون كوكيز.
+    """
+    instances = list(config.COBALT_INSTANCES)
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "User-Agent": config.HTTP_USER_AGENT,
+    }
+    payload = {
+        "url": youtube_url,
+        "videoQuality": "1080",
+        "downloadMode": "audio" if audio_only else "auto",
+        "filenameStyle": "basic",
+    }
+
+    for base in instances:
+        try:
+            resp = requests.post(f"{base}/", headers=headers, json=payload, timeout=18)
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            status = str(data.get("status") or "").lower()
+            if status in ("tunnel", "redirect") and data.get("url"):
+                print(f"[Cobalt] Resolved {'audio' if audio_only else 'HD video'} stream via {base}")
+                return str(data["url"])
+            if status == "picker" and isinstance(data.get("picker"), list) and data["picker"]:
+                first_u = data["picker"][0].get("url")
+                if first_u:
+                    print(f"[Cobalt] Resolved picker stream via {base}")
+                    return str(first_u)
+        except Exception:
+            continue
+
+    return ""
+
+
+def _resolve_piped_invidious_hd_streams(video_id: str) -> tuple:
+    """مسار احتياطي يجلب رابط الفيديو HD + رابط الصوت المباشر من Piped أو Invidious."""
+    headers = {"User-Agent": config.HTTP_USER_AGENT}
+
+    piped_nodes = list(config.PIPED_INSTANCES)
+    random.shuffle(piped_nodes)
+    for base in piped_nodes[:3]:
+        try:
+            r = requests.get(f"{base}/streams/{video_id}", headers=headers, timeout=14)
+            if r.status_code != 200:
+                continue
+            data = r.json()
+            v_streams = [
+                s for s in (data.get("videoStreams") or [])
+                if isinstance(s, dict) and s.get("url") and not s.get("videoOnly", True)
+            ]
+            if v_streams:
+                v_streams.sort(key=lambda x: int(x.get("height") or 0), reverse=True)
+                return v_streams[0]["url"], ""
+
+            v_only = [
+                s for s in (data.get("videoStreams") or [])
+                if isinstance(s, dict) and s.get("url")
+            ]
+            a_only = [
+                s for s in (data.get("audioStreams") or [])
+                if isinstance(s, dict) and s.get("url")
+            ]
+            if v_only and a_only:
+                v_only.sort(key=lambda x: int(x.get("height") or 0), reverse=True)
+                return v_only[0]["url"], a_only[0]["url"]
+        except Exception:
+            continue
+
+    return "", ""
+
+
 def _fmt_hms(sec: float) -> str:
     sec = max(0.0, float(sec))
     h = int(sec // 3600)
@@ -62,77 +139,123 @@ def _fmt_hms(sec: float) -> str:
 
 def download_comedy_clip_segment(episode: dict, work_dir: str) -> tuple:
     """
-    يسحب اللقطة المختارة فقط بدقة HD من Internet Archive أو Wikimedia أو Dailymotion
-    باستخدام HTTP Range أو yt-dlp بدون أي اعتماد على يوتيوب.
+    يحمّل اللقطة المختارة فقط بدقة HD عبر:
+    1. Cobalt Relay Pool (قصّ فوري للثواني المختارة عبر HTTP Stream أو تحميل الملف)
+    2. Piped / Invidious Direct Streams
+    3. yt-dlp InnerTube (tv / visionos / mweb)
     """
-    platform = episode.get("source_platform", "archive")
-    media_url = episode["media_url"]
+    video_id = episode["source_video_id"]
+    youtube_url = episode["source_url"]
     c_start = float(episode["clip_start"])
     c_end = float(episode["clip_end"])
     c_dur = max(12.0, c_end - c_start)
     out_path = os.path.join(work_dir, "downloaded_segment.mp4")
 
-    if platform in ("archive", "wikimedia"):
-        # المسار السريع: البث المباشر عبر HTTP Range لقص الثواني المختارة فقط في ثوانٍ معدودة
+    # 1. المسار الأساسي: Cobalt Relay Pool
+    cobalt_url = resolve_cobalt_stream_url(youtube_url, audio_only=False)
+    if cobalt_url:
         try:
-            print(f"[Download] Streaming clip section ({c_start:.1f}s - {c_end:.1f}s) from {platform}...")
+            print(f"[Download] Streaming clip ({c_start:.1f}s - {c_end:.1f}s) from Cobalt relay...")
             run_ffmpeg([
                 "ffmpeg", "-y",
                 "-user_agent", config.HTTP_USER_AGENT,
                 "-ss", f"{c_start:.2f}",
-                "-i", media_url,
+                "-i", cobalt_url,
                 "-t", f"{c_dur + 1.0:.2f}",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
                 "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
                 out_path,
-            ], f"stream_segment_{platform}")
+            ], "stream_cobalt_segment")
             if os.path.exists(out_path) and os.path.getsize(out_path) > 120_000:
-                print(f"[Download] SUCCESS from {platform} ({os.path.getsize(out_path) // 1024} KB)")
+                print(f"[Download] SUCCESS via Cobalt stream ({os.path.getsize(out_path) // 1024} KB)")
                 return out_path, False
         except Exception as e:
-            print(f"[Download] Direct HTTP range seek note ({str(e)[:120]}); falling back to file download...")
+            print(f"[Download] Cobalt direct seek note ({str(e)[:110]}); downloading full Cobalt file...")
 
-        # مسار احتياطي: تحميل الملف أولاً ثم القص محلياً
-        raw_full = os.path.join(work_dir, "raw_open_source.mp4")
-        with requests.get(
-            media_url,
-            stream=True,
-            timeout=90,
-            headers={"User-Agent": config.HTTP_USER_AGENT},
-        ) as r:
-            r.raise_for_status()
-            written = 0
-            with open(raw_full, "wb") as f:
-                for chunk in r.iter_content(chunk_size=65536):
-                    if chunk:
-                        f.write(chunk)
-                        written += len(chunk)
-                        if written > 240_000_000:
-                            break
-        if os.path.exists(raw_full) and os.path.getsize(raw_full) > 120_000:
-            return raw_full, True
-        raise RuntimeError(f"Failed to download media file from {platform}: {media_url}")
+        # تنزيل الملف من Cobalt ثم القص محلياً
+        raw_cobalt = os.path.join(work_dir, "raw_cobalt_full.mp4")
+        try:
+            with requests.get(
+                cobalt_url,
+                stream=True,
+                timeout=90,
+                headers={"User-Agent": config.HTTP_USER_AGENT},
+            ) as r:
+                r.raise_for_status()
+                written = 0
+                with open(raw_cobalt, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=65536):
+                        if chunk:
+                            f.write(chunk)
+                            written += len(chunk)
+                            if written > 180_000_000:
+                                break
+            if os.path.exists(raw_cobalt) and os.path.getsize(raw_cobalt) > 120_000:
+                print(f"[Download] Downloaded Cobalt MP4 ({os.path.getsize(raw_cobalt) // 1024} KB); will trim locally.")
+                return raw_cobalt, True
+        except Exception as e:
+            print(f"[Download] Cobalt file download note: {str(e)[:110]}")
 
-    # منصة Dailymotion عبر yt-dlp
+    # 2. المسار الاحتياطي الأول: Piped Direct Streams
+    v_url, a_url = _resolve_piped_invidious_hd_streams(video_id)
+    if v_url:
+        try:
+            if a_url:
+                run_ffmpeg([
+                    "ffmpeg", "-y",
+                    "-user_agent", config.HTTP_USER_AGENT,
+                    "-ss", f"{c_start:.2f}", "-i", v_url,
+                    "-ss", f"{c_start:.2f}", "-i", a_url,
+                    "-t", f"{c_dur + 1.0:.2f}",
+                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+                    out_path,
+                ], "stream_piped_av")
+            else:
+                run_ffmpeg([
+                    "ffmpeg", "-y",
+                    "-user_agent", config.HTTP_USER_AGENT,
+                    "-ss", f"{c_start:.2f}", "-i", v_url,
+                    "-t", f"{c_dur + 1.0:.2f}",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+                    out_path,
+                ], "stream_piped_muxed")
+            if os.path.exists(out_path) and os.path.getsize(out_path) > 120_000:
+                print("[Download] SUCCESS via Piped relay stream.")
+                return out_path, False
+        except Exception as e:
+            print(f"[Download] Piped stream note: {str(e)[:110]}")
+
+    # 3. المسار الاحتياطي الثاني: yt-dlp InnerTube (tv / visionos / mweb)
     section_spec = f"*{_fmt_hms(c_start)}-{_fmt_hms(c_end)}"
-    cmd = [
-        "yt-dlp",
-        "--no-playlist",
-        "--no-warnings",
-        "--download-sections", section_spec,
-        "--force-keyframes-at-cuts",
-        "-f", "best[height<=1080][ext=mp4]/best",
-        "--merge-output-format", "mp4",
-        "-o", out_path,
-        media_url,
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-    if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 120_000:
-        actual_dur = get_media_duration(out_path)
-        needs_trim = actual_dur > (c_dur + 8.0)
-        return out_path, needs_trim
+    for client in ("tv", "visionos", "mweb"):
+        if os.path.exists(out_path):
+            os.remove(out_path)
+        cmd = [
+            "yt-dlp",
+            "--no-playlist",
+            "--no-warnings",
+            "--download-sections", section_spec,
+            "--force-keyframes-at-cuts",
+            "--extractor-args", f"youtube:player_client={client}",
+            "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
+            "--merge-output-format", "mp4",
+            "-o", out_path,
+            youtube_url,
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=110)
+            if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 120_000:
+                actual_dur = get_media_duration(out_path)
+                needs_trim = actual_dur > (c_dur + 8.0)
+                print(f"[Download] SUCCESS via InnerTube ({client})")
+                return out_path, needs_trim
+        except Exception:
+            pass
 
-    raise RuntimeError(f"Failed to download Dailymotion clip: {(res.stderr or '')[-220:]}")
+    raise RuntimeError(f"All download relays (Cobalt, Piped, InnerTube) failed for {youtube_url}.")
 
 
 def prepare_clean_clip_and_audio(
@@ -142,10 +265,6 @@ def prepare_clean_clip_and_audio(
     clip_duration: float,
     work_dir: str,
 ) -> tuple:
-    """
-    يوحّد معدل الإطارات إلى 30fps بالضبط، ويقصّ المدة بدقة، ويستخرج الصوت البشري الحقيقي
-    موحّداً على معيار يوتيوب (-14 LUFS) + نسخة 16kHz نظيفة لـ Faster-Whisper.
-    """
     norm_video = os.path.join(work_dir, "clip_30fps.mp4")
     audio_master = os.path.join(work_dir, "audio_norm_master.wav")
     audio_whisper = os.path.join(work_dir, "audio_whisper_16k.wav")
@@ -421,7 +540,7 @@ def generate_dynamic_ass(wav_16k_path: str, ass_path: str) -> list:
 
 
 # ==============================================================================
-# 4. طبقة الهوك العلوي وشارة إسناد المصدر القانوني بـ Pillow
+# 4. طبقة الهوك العلوي وشارة إسناد المصدر القانوني (CC BY) بـ Pillow
 # ==============================================================================
 def _load_bold_font(size: int) -> ImageFont.FreeTypeFont:
     for fp in (
@@ -476,7 +595,7 @@ def render_top_hook_and_credit_png(out_png: str, hook_banner: str, source_channe
         ty += lh
 
     clean_ch = re.sub(r"[^A-Za-z0-9\s_\-\.&]", "", str(source_channel or "Creator")).strip()[:26] or "Creator"
-    credit_txt = f"CC / Source: {clean_ch}"
+    credit_txt = f"CC BY: {clean_ch}"
     cr_font = _load_bold_font(26)
     bb = draw.textbbox((0, 0), credit_txt, font=cr_font)
     cw, ch = bb[2] - bb[0], bb[3] - bb[1]
@@ -508,7 +627,7 @@ def verify_final_contact_sheet(grid_jpg_bytes: bytes, episode: dict) -> tuple:
         "1. Broken/corrupted video, solid black frames, or extreme distortion.\n"
         "2. Huge ugly overlapping text, giant third-party watermarks, or unreadable broken captions.\n"
         "3. Explicit, graphic, violent, or unsafe imagery that violates YouTube monetization rules.\n"
-        "Note: Real stand-up comedy/podcast footage cropped vertically with a clean white top hook card, small source attribution pill, and bold yellow/white bottom captions is EXPECTED and GOOD.\n"
+        "Note: Real stand-up comedy/podcast footage cropped vertically with a clean white top hook card, small CC attribution pill, and bold yellow/white bottom captions is EXPECTED and GOOD.\n"
         "Return ONLY JSON:\n"
         '{"approved": true or false, "quality_score": 1-10, "reason": "short 12-word verdict"}'
     )
