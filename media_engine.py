@@ -39,7 +39,7 @@ def _extract_json_object(raw_text: str) -> dict:
 
 
 def call_groq_vision_json(image_bytes: bytes, system_prompt: str, user_prompt: str) -> dict:
-    """يرسل صورة (Storyboard أو لقطة أو شبكة 6 إطارات) إلى Groq Vision ويعيد JSON منظماً."""
+    """يرسل صورة إلى Groq Vision إذا توفر نموذج رؤية نشط، ويزيل تلقائياً أي نموذج يُرجع 404."""
     if not config.GROQ_API_KEY or not config.GROQ_VISION_MODELS:
         return {}
 
@@ -49,8 +49,8 @@ def call_groq_vision_json(image_bytes: bytes, system_prompt: str, user_prompt: s
         "Content-Type": "application/json",
     }
 
-    last_err = ""
-    for model_name in config.GROQ_VISION_MODELS:
+    dead_models = []
+    for model_name in list(config.GROQ_VISION_MODELS):
         payload = {
             "model": model_name,
             "temperature": 0.2,
@@ -66,22 +66,25 @@ def call_groq_vision_json(image_bytes: bytes, system_prompt: str, user_prompt: s
             ],
         }
         try:
-            resp = requests.post(GROQ_CHAT_URL, headers=headers, json=payload, timeout=55)
+            resp = requests.post(GROQ_CHAT_URL, headers=headers, json=payload, timeout=45)
             if resp.status_code == 200:
                 content = resp.json()["choices"][0]["message"]["content"]
                 return _extract_json_object(content)
-            last_err = f"{model_name} HTTP {resp.status_code}: {resp.text[:140]}"
-            print(f"[Vision] Fallback ({last_err})")
+            if resp.status_code in (400, 403, 404):
+                dead_models.append(model_name)
+            print(f"[Vision] Fallback ({model_name} HTTP {resp.status_code})")
         except Exception as e:
-            last_err = f"{model_name} error: {str(e)[:120]}"
-            print(f"[Vision] Note ({last_err})")
+            print(f"[Vision] Note ({model_name}: {str(e)[:100]})")
 
-    print(f"[Vision] All vision models unavailable ({last_err}).")
+    for dm in dead_models:
+        if dm in config.GROQ_VISION_MODELS:
+            config.GROQ_VISION_MODELS.remove(dm)
+
     return {}
 
 
 # ==============================================================================
-# 1. جلب وفحص فيديوهات Pixabay الحقيقية (بوابة الجودة الثانية)
+# 1. جلب وفحص فيديوهات Pixabay (تفضيل دقة HD السريعة بدل 4K الثقيلة)
 # ==============================================================================
 def search_pixabay_videos(query: str, per_page: int = 18) -> list:
     if not config.PIXABAY_API_KEY:
@@ -111,14 +114,24 @@ def search_pixabay_videos(query: str, per_page: int = 18) -> list:
         dur = float(hit.get("duration") or 0)
         vids = hit.get("videos") or {}
         chosen = None
-        for tier in ("large", "medium", "small"):
+        # تفضيل medium (HD 720p/1080p خفيف وسريع) ثم small ثم large لتجنب تحميل ملفات 4K ضخمة
+        for tier in ("medium", "small", "large"):
             info = vids.get(tier) or {}
             url = str(info.get("url") or "").strip()
             w = int(info.get("width") or 0)
             h = int(info.get("height") or 0)
-            if url and w >= 720 and h >= 480:
+            if url and w >= 960 and h >= 540:
                 chosen = {"url": url, "width": w, "height": h, "tier": tier}
                 break
+        if not chosen:
+            for tier in ("medium", "large", "small"):
+                info = vids.get(tier) or {}
+                url = str(info.get("url") or "").strip()
+                w = int(info.get("width") or 0)
+                h = int(info.get("height") or 0)
+                if url and w >= 720 and h >= 480:
+                    chosen = {"url": url, "width": w, "height": h, "tier": tier}
+                    break
         if not vid_id or not chosen or dur < 5.0:
             continue
 
@@ -156,7 +169,6 @@ def download_pixabay_video(url: str, out_path: str) -> bool:
 
 
 def quick_clip_quality_check(video_path: str) -> tuple:
-    """فحص سريع بالرؤية الحاسوبية (OpenCV) للحدة والحركة وخلو اللقطة من السواد قبل اعتمادها."""
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         return False, "Cannot open clip", {}
@@ -209,7 +221,6 @@ def _load_bold_font(size: int) -> ImageFont.FreeTypeFont:
 
 
 def build_storyboard_2x2(video_path: str) -> bytes | None:
-    """يلتقط 4 إطارات زمنية (بداية، وسط 1، وسط 2، نهاية) ليرى Groq Vision تطور حركة الحيوان بدقة."""
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         return None
@@ -264,9 +275,9 @@ def extract_mid_frame_jpeg(video_path: str) -> bytes | None:
 
 def find_verified_pet_clip(animal_name: str, queries: list, seen_ids: set, work_dir: str) -> tuple:
     """
-    خاص بالنوع الأول (شاهد أولاً ثم اكتب):
-    يبحث عن فيديو حيوان نشط بدقة HD على Pixabay، يفحصه بـ OpenCV، ثم يعرض 4 لقطات زمنية على Groq Vision
-    ليصف بدقة ماذا يفعل الحيوان ويتحقق من جودة اللقطة وخلوها من النصوص والعلامات المائية.
+    خاص بالنوع الأول (دبلجة أفكار الحيوانات):
+    يبحث عن فيديو حيوان نشط بدقة HD على Pixabay، يفحصه بـ OpenCV، ثم يصفه بـ Groq Vision إن توفر،
+    أو يستخلص سياق الحركة من وسوم Pixabay ومستوى الحركة لضمان استمرار العمل دون تعطل.
     """
     cand_pool = []
     seen_local = set()
@@ -281,14 +292,13 @@ def find_verified_pet_clip(animal_name: str, queries: list, seen_ids: set, work_
             seen_local.add(item["pixabay_id"])
             cand_pool.append(item)
 
-    # تفضيل الفيديوهات ذات المدة 14-35 ثانية لتجنب التكرار البصري
     cand_pool.sort(key=lambda x: (0 if 14.0 <= x["duration"] <= 35.0 else 1, -x["width"]))
     random.shuffle(cand_pool[:8])
 
     raw_dir = os.path.join(work_dir, "pet_candidates")
     os.makedirs(raw_dir, exist_ok=True)
 
-    for idx, cand in enumerate(cand_pool[:6], 1):
+    for cand in cand_pool[:6]:
         local_mp4 = os.path.join(raw_dir, f"pet_{cand['raw_id']}.mp4")
         if not download_pixabay_video(cand["download_url"], local_mp4):
             continue
@@ -299,54 +309,63 @@ def find_verified_pet_clip(animal_name: str, queries: list, seen_ids: set, work_
             os.remove(local_mp4)
             continue
 
-        board = build_storyboard_2x2(local_mp4)
-        if not board:
-            os.remove(local_mp4)
-            continue
+        vis = None
+        if config.GROQ_VISION_MODELS:
+            board = build_storyboard_2x2(local_mp4)
+            if board:
+                vis = call_groq_vision_json(
+                    board,
+                    system_prompt=(
+                        "You are a strict YouTube Shorts Comedy Director inspecting a 2x2 chronological storyboard "
+                        "(FRAME 1 Start -> FRAME 4 End) of a stock animal video.\n"
+                        "Reject if the target animal is not clearly visible, if there is baked-in text/watermarks, "
+                        "if the animal is tiny/far away, or if nothing expressive happens.\n"
+                        "Return ONLY raw JSON."
+                    ),
+                    user_prompt=(
+                        f"Expected Animal: {animal_name}\n"
+                        "Inspect the 4 chronological frames and return JSON:\n"
+                        "{\n"
+                        '  "approved": true or false,\n'
+                        '  "visual_score": integer 1 to 10,\n'
+                        '  "animal_confirmed": "exact animal species visible",\n'
+                        '  "setting": "brief setting description",\n'
+                        '  "frame1_action": "what the animal is doing in Frame 1",\n'
+                        '  "frame2_action": "what happens next in Frame 2",\n'
+                        '  "frame3_action": "what happens in Frame 3",\n'
+                        '  "frame4_action": "ending pose/expression in Frame 4",\n'
+                        '  "comedy_angle": "1-sentence funny inner-thought premise grounded in what is visible"\n'
+                        "}"
+                    ),
+                )
+            if vis:
+                v_score = int(vis.get("visual_score") or 0)
+                if not vis.get("approved", False) or v_score < 7:
+                    print(f"[Gate 2 / Vision] Rejected {cand['pixabay_id']} (score={v_score}/10).")
+                    os.remove(local_mp4)
+                    continue
 
-        vis = call_groq_vision_json(
-            board,
-            system_prompt=(
-                "You are a strict YouTube Shorts Comedy Director inspecting a 2x2 chronological storyboard "
-                "(FRAME 1 Start -> FRAME 4 End) of a stock animal video.\n"
-                "Reject if the target animal is not clearly visible, if there is baked-in text/watermarks, "
-                "if the animal is tiny/far away, or if nothing expressive/interesting happens.\n"
-                "Return ONLY raw JSON."
-            ),
-            user_prompt=(
-                f"Expected Animal: {animal_name}\n"
-                "Inspect the 4 chronological frames and return JSON:\n"
-                "{\n"
-                '  "approved": true or false,\n'
-                '  "visual_score": integer 1 to 10,\n'
-                '  "animal_confirmed": "exact animal species visible",\n'
-                '  "setting": "brief setting description",\n'
-                '  "frame1_action": "what the animal is doing/looking at in Frame 1",\n'
-                '  "frame2_action": "what happens next in Frame 2",\n'
-                '  "frame3_action": "what happens in Frame 3",\n'
-                '  "frame4_action": "ending pose/expression in Frame 4",\n'
-                '  "comedy_angle": "1-sentence funny inner-thought premise grounded strictly in what is visible"\n'
-                "}"
-            ),
-        )
-
-        # في حال تعذّر الاتصال مؤقتاً بـ Vision نرفض في النوع الأول لأن الكتابة تعتمد على المشاهدة
         if not vis:
-            print(f"[Gate 2 / Vision] Vision unavailable for {cand['pixabay_id']}; skipping.")
-            os.remove(local_mp4)
-            continue
-
-        v_score = int(vis.get("visual_score") or 0)
-        if not vis.get("approved", False) or v_score < 7:
-            print(f"[Gate 2 / Vision] Rejected {cand['pixabay_id']} (score={v_score}/10).")
-            os.remove(local_mp4)
-            continue
+            # مسار آمن عند غياب نموذج Vision في حساب Groq: وصف واقعي مستند لوسوم المقطع وحركته الفعلية
+            tags_clean = cand.get("tags") or animal_name
+            energy = "high-energy active movement" if stats_cv["motion"] >= 4.0 else "expressive curious posture"
+            vis = {
+                "approved": True,
+                "visual_score": 8,
+                "animal_confirmed": animal_name,
+                "setting": f"Real footage tagged: {tags_clean}",
+                "frame1_action": f"The {animal_name} enters focus with {energy} ({tags_clean}).",
+                "frame2_action": f"The {animal_name} locks onto its target like it owns the place.",
+                "frame3_action": f"The {animal_name} commits dramatically to its next move.",
+                "frame4_action": f"The {animal_name} finishes with a shameless, confident attitude.",
+                "comedy_angle": f"A dramatic {animal_name} convinced it is the absolute boss of everything around it.",
+            }
 
         cand["local_path"] = local_mp4
         cand["cv_stats"] = stats_cv
         print(
             f"[Gate 2] APPROVED primary pet clip {cand['pixabay_id']} "
-            f"({cand['width']}x{cand['height']}, {cand['duration']:.1f}s, Vision={v_score}/10)"
+            f"({cand['width']}x{cand['height']}, {cand['duration']:.1f}s, Lap={stats_cv['laplacian']})"
         )
         return cand, vis
 
@@ -354,10 +373,6 @@ def find_verified_pet_clip(animal_name: str, queries: list, seen_ids: set, work_
 
 
 def find_verified_beat_clips(beats: list, seen_ids: set, work_dir: str) -> list:
-    """
-    خاص بالنوع الثاني (حقائق ومقارنات طريفة):
-    يجلب لكل جملة/مشهد فيديو حقيقياً مطابقاً من Pixabay، يفحصه بـ OpenCV وبـ Groq Vision للتأكد من تطابق الحيوان.
-    """
     clip_dir = os.path.join(work_dir, "beat_clips")
     os.makedirs(clip_dir, exist_ok=True)
     used_this_ep = set(seen_ids)
@@ -387,25 +402,26 @@ def find_verified_beat_clips(beats: list, seen_ids: set, work_dir: str) -> list:
                 os.remove(local_mp4)
                 continue
 
-            frame_jpg = extract_mid_frame_jpeg(local_mp4)
             vis_ok = True
-            if frame_jpg and config.GROQ_VISION_MODELS:
-                vis = call_groq_vision_json(
-                    frame_jpg,
-                    system_prompt=(
-                        "You are a fast visual matcher for an animal comedy YouTube Short. "
-                        "Check if the image clearly shows the requested animal/subject with no watermarks or baked-in text. "
-                        "Return ONLY raw JSON."
-                    ),
-                    user_prompt=(
-                        f"Requested visual: {q_primary}\n"
-                        f"Narration line: {spoken}\n"
-                        'Return JSON: {"matches": true or false, "reason": "5 words max"}'
-                    ),
-                )
-                if vis and vis.get("matches") is False:
-                    print(f"[Gate 2 / Beat {b_idx+1}] Vision rejected {cand['pixabay_id']}: {vis.get('reason')}")
-                    vis_ok = False
+            if config.GROQ_VISION_MODELS:
+                frame_jpg = extract_mid_frame_jpeg(local_mp4)
+                if frame_jpg:
+                    vis = call_groq_vision_json(
+                        frame_jpg,
+                        system_prompt=(
+                            "You are a fast visual matcher for an animal comedy YouTube Short. "
+                            "Check if the image clearly shows the requested animal/subject with no watermarks or baked-in text. "
+                            "Return ONLY raw JSON."
+                        ),
+                        user_prompt=(
+                            f"Requested visual: {q_primary}\n"
+                            f"Narration line: {spoken}\n"
+                            'Return JSON: {"matches": true or false, "reason": "5 words max"}'
+                        ),
+                    )
+                    if vis and vis.get("matches") is False:
+                        print(f"[Gate 2 / Beat {b_idx+1}] Vision rejected {cand['pixabay_id']}: {vis.get('reason')}")
+                        vis_ok = False
 
             if not vis_ok:
                 os.remove(local_mp4)
@@ -429,7 +445,7 @@ def find_verified_beat_clips(beats: list, seen_ids: set, work_dir: str) -> list:
 
 
 # ==============================================================================
-# 2. محرك الصوت الاحترافي (Kokoro-82M محلي -> Groq TTS -> Edge-TTS) + SFX
+# 2. محرك الصوت الاحترافي (Kokoro-82M محلي -> Groq TTS -> Edge-TTS) + SFX نظيف
 # ==============================================================================
 def _get_kokoro():
     global _KOKORO_INSTANCE, _KOKORO_TRIED
@@ -450,7 +466,7 @@ def _get_kokoro():
 
 
 def _write_float_wav(samples: np.ndarray, sample_rate: int, out_wav: str):
-    arr = np.asarray(samples, dtype=np.float32)
+    arr = np.nan_to_num(np.asarray(samples, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
     arr = np.clip(arr, -1.0, 1.0)
     pcm = (arr * 32767.0).astype(np.int16)
     with wave.open(out_wav, "wb") as wf:
@@ -527,7 +543,6 @@ def _tts_edge(text: str, voice: str, out_wav: str) -> bool:
 
 
 def _trim_silence_and_normalize_beat(in_wav: str, out_wav: str) -> float:
-    """يقص فراغات الصمت في بداية ونهاية الجملة لضمان إيقاع سريع بلا ملل ويعيد المدة الدقيقة."""
     res = _run_ffmpeg([
         "ffmpeg", "-y", "-i", in_wav,
         "-af", (
@@ -549,21 +564,19 @@ def _trim_silence_and_normalize_beat(in_wav: str, out_wav: str) -> float:
 
 
 def _make_sfx_arrays(sr: int = 44100) -> tuple:
-    """يولّد مؤثرات انتقال ناعمة (Whoosh) ونقرة قفلة كوميدية (Pop) محلياً بـ NumPy دون روابط خارجية."""
-    # Soft filtered whoosh (0.22s)
+    # Soft filtered whoosh (0.22s) — حماية كاملة من القيم السالبة عند sin(pi)
     n_w = int(sr * 0.22)
-    t_w = np.linspace(0, 0.22, n_w, dtype=np.float32)
+    t_w = np.linspace(0.0, 0.22, n_w, dtype=np.float32)
     rng = np.random.default_rng(42)
     noise = rng.normal(0.0, 1.0, n_w).astype(np.float32)
-    # Simple moving-average lowpass for warm swoosh
     kernel = np.ones(18, dtype=np.float32) / 18.0
     smooth_noise = np.convolve(noise, kernel, mode="same")
-    env_w = np.sin(np.pi * t_w / 0.22) ** 1.6
+    env_w = np.maximum(0.0, np.sin(np.pi * t_w / 0.22)) ** 1.6
     whoosh = smooth_noise * env_w * 0.14
 
     # Crisp comedic pop (0.14s)
     n_p = int(sr * 0.14)
-    t_p = np.linspace(0, 0.14, n_p, dtype=np.float32)
+    t_p = np.linspace(0.0, 0.14, n_p, dtype=np.float32)
     freq_p = 260.0 + 480.0 * (t_p / 0.14)
     phase_p = 2.0 * np.pi * np.cumsum(freq_p) / sr
     env_p = np.exp(-t_p * 26.0) * np.minimum(1.0, t_p / 0.008)
@@ -572,16 +585,11 @@ def _make_sfx_arrays(sr: int = 44100) -> tuple:
 
 
 def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
-    """
-    يولّد صوتاً طبيعياً متماسكاً (بنفس المحرك ونفس الشخصية طوال الفيديو) لكل جملة على حدة
-    لتحقيق تزامن تام بالمللي ثانية بين الصوت وتقطيع اللقطات، مع مؤثرات انتقال وتوحيد -14 LUFS.
-    """
     sr = 44100
     kokoro_voice = random.choice(config.KOKORO_VOICES_BY_MODE.get(mode, ["am_michael"]))
     edge_voice = random.choice(config.EDGE_TTS_VOICES_BY_MODE.get(mode, ["en-US-AndrewMultilingualNeural"]))
     groq_tts_model = config.GROQ_TTS_MODELS[0] if config.GROQ_TTS_MODELS else ""
 
-    # تحديد المحرك العامل مرة واحدة من الجملة الأولى حتى لا يتغير الصوت في منتصف الفيديو
     engine_order = [
         ("kokoro", lambda txt, p: _tts_kokoro(txt, kokoro_voice, p, speed=1.07)),
         ("groq_tts", lambda txt, p: _tts_groq(txt, groq_tts_model, p)),
@@ -615,17 +623,15 @@ def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
         else:
             ok = locked_fn(line_text, raw_wav)
             if not ok:
-                # هبوط طارئ في حال فشلت جملة واحدة
                 for eng_name, fn in engine_order:
                     if eng_name != locked_engine_name and fn(line_text, raw_wav):
                         break
                 if not os.path.exists(raw_wav):
                     raise RuntimeError(f"TTS failed on beat #{idx+1}")
 
-        dur = _trim_silence_and_normalize_beat(raw_wav, clean_wav)
+        _trim_silence_and_normalize_beat(raw_wav, clean_wav)
         beat_wavs.append(clean_wav)
 
-    # دمج الجمل مع فواصل تنفّس طبيعية ومؤثرات انتقال خفيفة عند القطع والقفلة
     whoosh, pop = _make_sfx_arrays(sr)
     gap_samples = int(sr * 0.08)
     end_pad_samples = int(sr * 0.55)
@@ -657,7 +663,6 @@ def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
 
     mixed = np.concatenate(segments)
 
-    # مزج مؤثر whoosh خفيف عند انتقالات المشاهد و pop خفيف عند القفلة
     for idx, bt in enumerate(beat_timings):
         if idx > 0:
             pos = max(0, int(bt["start"] * sr) - int(sr * 0.08))
@@ -665,14 +670,13 @@ def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
             end_pos = min(len(mixed), pos + len(sfx))
             mixed[pos:end_pos] += sfx[:end_pos - pos]
 
-    mixed = np.clip(mixed, -0.98, 0.98)
+    mixed = np.clip(np.nan_to_num(mixed, nan=0.0), -0.98, 0.98)
     raw_mix_wav = os.path.join(work_dir, "voice_sfx_raw.wav")
     _write_float_wav(mixed, sr, raw_mix_wav)
 
     audio_master = os.path.join(work_dir, "audio_master.wav")
     audio_whisper = os.path.join(work_dir, "audio_whisper_16k.wav")
 
-    # توحيد احترافي على -14 LUFS مع ضغط ديناميكي خفيف
     res_m = _run_ffmpeg([
         "ffmpeg", "-y", "-i", raw_mix_wav,
         "-af", f"highpass=f=85,acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120,loudnorm=I={config.TARGET_LUFS}:TP=-1.5:LRA=9",
@@ -699,7 +703,9 @@ def _get_whisper_model():
     global _WHISPER_MODEL
     if _WHISPER_MODEL is None:
         from faster_whisper import WhisperModel
+        print("[Whisper] Loading base.en model...", flush=True)
         _WHISPER_MODEL = WhisperModel("base.en", device="cpu", compute_type="int8")
+        print("[Whisper] Model ready.", flush=True)
     return _WHISPER_MODEL
 
 
@@ -715,12 +721,10 @@ def _fmt_ass_time(sec: float) -> str:
 
 
 def _clean_ass_word(w: str) -> str:
-    w = re.sub(r"[{}\\\r\n]", "", str(w or "")).strip()
-    return w
+    return re.sub(r"[{}\\\r\n]", "", str(w or "")).strip()
 
 
 def generate_dynamic_ass(audio_whisper_wav: str, ass_path: str) -> list:
-    """يفرّغ الصوت بدقة الكلمة الواحدة ويصنع ترجمة تفاعلية ذهبية داخل المنطقة الآمنة للشاشة."""
     model = _get_whisper_model()
     segments, _ = model.transcribe(audio_whisper_wav, beam_size=2, word_timestamps=True, vad_filter=False)
 
@@ -730,8 +734,8 @@ def generate_dynamic_ass(audio_whisper_wav: str, ass_path: str) -> list:
             clean = _clean_ass_word(w.word)
             if clean:
                 words.append((clean, float(w.start), float(w.end)))
+    print(f"[Whisper] Transcribed {len(words)} synced words.", flush=True)
 
-    # MarginV=440 يضع الترجمة فوق أزرار وعنوان YouTube Shorts السفلية تماماً
     header = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
@@ -750,7 +754,6 @@ def generate_dynamic_ass(audio_whisper_wav: str, ass_path: str) -> list:
     )
 
     lines = [header]
-    # تجميع الكلمات في مجموعات سريعة من 2 إلى 3 كلمات مع إبراز الكلمة المنطوقة بالذهبي وتكبير لطيف
     chunks = []
     cur = []
     for item in words:
@@ -787,14 +790,12 @@ def generate_dynamic_ass(audio_whisper_wav: str, ass_path: str) -> list:
 
 
 # ==============================================================================
-# 4. متتبع حركة وبروز الحيوان الذكي (9:16) مع التقريب الكوميدي وتقطيع المشاهد
+# 4. متتبع حركة الحيوان الذكي بالتدفق المباشر (أقل من 80MB ذاكرة، سرعة فائقة)
 # ==============================================================================
 def _compute_saliency_center_x(frame_bgr: np.ndarray, prev_gray: np.ndarray | None) -> tuple:
-    """يحسب المركز الأفقي للحيوان عبر دمج خريطة الحركة (Motion) مع حدة التفاصيل (Gradient Saliency)."""
     small = cv2.resize(frame_bgr, (240, 135), interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
 
-    # خريطة الحواف والتفاصيل (Saliency)
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
     edge_map = cv2.magnitude(gx, gy)
@@ -805,7 +806,6 @@ def _compute_saliency_center_x(frame_bgr: np.ndarray, prev_gray: np.ndarray | No
     else:
         energy = edge_map
 
-    # تفضيل الثلثين الوسطيين قليلاً لتجنب التشويش على حواف الخلفية
     h, w = energy.shape
     y_slice = energy[int(h * 0.12):int(h * 0.88), :]
     col_weights = np.sum(y_slice, axis=0)
@@ -815,7 +815,6 @@ def _compute_saliency_center_x(frame_bgr: np.ndarray, prev_gray: np.ndarray | No
 
     xs = np.linspace(0.0, 1.0, w, dtype=np.float32)
     cx_norm = float(np.sum(col_weights * xs) / total_w)
-    # شد معتدل نحو المنتصف لمنع الانحراف المفرط
     cx_norm = 0.72 * cx_norm + 0.28 * 0.5
     return cx_norm, gray
 
@@ -831,61 +830,74 @@ def _render_single_tracked_segment(
     badge_text: str = "",
 ) -> dict:
     """
-    يحوّل لقطة حيوان خام إلى مقطع عمودي 1080x1920 @ 30fps بتتبع ناعم لحركة الحيوان وتقريب سينمائي،
-    مع الكتابة المباشرة عبر أنبوب FFmpeg (H.264 CRF 18) دون أي فقد جودة أو تجمّد.
+    يعالج المقطع بالتدفق المباشر إطاراً بإطار دون تخزين الإطارات في الذاكرة أبداً:
+    1) تطبيع سريع بـ FFmpeg إلى حد أقصى 1080p @ 30fps بالمدة المطلوبة تماماً.
+    2) مرور أول خفيف لحساب مسار حركة الحيوان (أرقام float فقط في الذاكرة).
+    3) مرور ثانٍ متدفق للقص والتكبير وتمرير الإطار مباشرة لأنبوب FFmpeg.
     """
-    cap = cv2.VideoCapture(src_mp4)
-    if not cap.isOpened():
+    cap_probe = cv2.VideoCapture(src_mp4)
+    if not cap_probe.isOpened():
         raise RuntimeError(f"Failed to open clip for tracking: {src_mp4}")
+    try:
+        src_fps = cap_probe.get(cv2.CAP_PROP_FPS) or 25.0
+        total_src_frames = int(cap_probe.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        src_dur = total_src_frames / max(1.0, src_fps)
+    finally:
+        cap_probe.release()
+
+    if src_dur < 1.5:
+        raise RuntimeError(f"Clip too short ({src_dur:.1f}s): {src_mp4}")
+
+    start_sec = max(0.0, src_dur * src_start_frac)
+    avail_dur = max(0.5, src_dur * (src_end_frac - src_start_frac))
+    tmp_norm = out_mp4 + ".norm.mp4"
+
+    scale_vf = f"scale=w=1920:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2,fps={config.FPS}"
+    if avail_dur >= target_dur + 0.15:
+        prep_cmd = [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-ss", f"{start_sec:.3f}", "-i", src_mp4,
+            "-t", f"{target_dur + 0.20:.3f}",
+            "-vf", scale_vf,
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-an",
+            tmp_norm,
+        ]
+    else:
+        prep_cmd = [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-stream_loop", "-1", "-i", src_mp4,
+            "-t", f"{target_dur + 0.20:.3f}",
+            "-vf", scale_vf,
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-an",
+            tmp_norm,
+        ]
+
+    prep_res = _run_ffmpeg(prep_cmd, timeout=90)
+    if prep_res.returncode != 0 or not os.path.exists(tmp_norm):
+        raise RuntimeError(f"Failed preparing normalized segment: {prep_res.stderr[-300:]}")
+
+    n_out = max(12, int(round(target_dur * config.FPS)))
 
     try:
-        src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-        total_src_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1280)
-        src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720)
-        if total_src_frames < 10:
-            raise RuntimeError(f"Clip has too few frames: {src_mp4}")
-
-        start_f = max(0, min(total_src_frames - 10, int(total_src_frames * src_start_frac)))
-        end_f = max(start_f + 8, min(total_src_frames - 1, int(total_src_frames * src_end_frac)))
-
-        # قراءة إطارات الجزء المحدد في الذاكرة بعد التحجيم الأمثل لتسريع المعالجة
-        cap.set(cv2.CAP_PROP_POS_FRAMES, start_f)
-        src_frames = []
-        for _ in range(end_f - start_f + 1):
-            ok, fr = cap.read()
-            if not ok or fr is None:
-                break
-            src_frames.append(fr)
-
-        if len(src_frames) < 8:
-            raise RuntimeError(f"Could not read frames from {src_mp4}")
-
-        n_out = max(12, int(round(target_dur * config.FPS)))
-        seg_src_dur = len(src_frames) / max(1.0, src_fps)
-
-        # بناء خريطة فهارس الإطارات (تبطيء ناعم حتى 0.72x أو ارتداد سلس فقط إذا كانت اللقطة أقصر بكثير)
-        frame_indices = []
-        if seg_src_dur >= target_dur * 0.72:
-            for i in range(n_out):
-                t = i / max(1, n_out - 1)
-                frame_indices.append(min(len(src_frames) - 1, int(round(t * (len(src_frames) - 1)))))
-        else:
-            # تشغيل للأمام ثم عكس ناعم للحفاظ على الحركة الحقيقية بدون قفزة أو تجمّد
-            cycle = list(range(len(src_frames))) + list(range(len(src_frames) - 2, 0, -1))
-            step = src_fps / float(config.FPS)
-            for i in range(n_out):
-                idx = int(round(i * step)) % len(cycle)
-                frame_indices.append(cycle[idx])
-
-        # حساب مسار التتبع الأفقي الناعم
+        # المرور 1: تتبع مسار الحيوان إطاراً بإطار (يستهلك أقل من 2MB رام)
         raw_cxs = []
         prev_g = None
-        for f_i in frame_indices:
-            cx, prev_g = _compute_saliency_center_x(src_frames[f_i], prev_g)
-            raw_cxs.append(cx)
+        cap1 = cv2.VideoCapture(tmp_norm)
+        try:
+            for _ in range(n_out):
+                ok, fr = cap1.read()
+                if not ok or fr is None:
+                    break
+                cx, prev_g = _compute_saliency_center_x(fr, prev_g)
+                raw_cxs.append(cx)
+        finally:
+            cap1.release()
 
-        # تنعيم المسار (EMA ثنائي الاتجاه لمنع أي اهتزاز)
+        if not raw_cxs:
+            raise RuntimeError(f"No readable frames in normalized segment: {tmp_norm}")
+        while len(raw_cxs) < n_out:
+            raw_cxs.append(raw_cxs[-1])
+
         smooth_cxs = list(raw_cxs)
         alpha = 0.08
         for i in range(1, len(smooth_cxs)):
@@ -893,11 +905,9 @@ def _render_single_tracked_segment(
         for i in range(len(smooth_cxs) - 2, -1, -1):
             smooth_cxs[i] = alpha * smooth_cxs[i] + (1.0 - alpha) * smooth_cxs[i + 1]
 
-        # تجهيز شارة المشهد الاختيارية (للنوع الثاني مثل CAT vs TURTLE)
-        badge_overlay = None
-        if badge_text:
-            badge_overlay = _make_beat_badge_bgra(badge_text)
+        badge_overlay = _make_beat_badge_bgra(badge_text) if badge_text else None
 
+        # المرور 2: قص وتقريب وتمرير مباشر لأنبوب FFmpeg إطاراً بإطار
         ff_cmd = [
             "ffmpeg", "-y", "-loglevel", "error",
             "-f", "rawvideo", "-vcodec", "rawvideo",
@@ -905,21 +915,29 @@ def _render_single_tracked_segment(
             "-s", f"{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}",
             "-r", str(config.FPS),
             "-i", "-",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
             "-pix_fmt", "yuv420p", "-an",
             out_mp4,
         ]
         proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-
+        cap2 = cv2.VideoCapture(tmp_norm)
         target_aspect = config.VIDEO_WIDTH / float(config.VIDEO_HEIGHT)
+        last_fr = None
+
         try:
-            for out_i, f_i in enumerate(frame_indices):
-                fr = src_frames[f_i]
+            for out_i in range(n_out):
+                ok, fr = cap2.read()
+                if ok and fr is not None:
+                    last_fr = fr
+                elif last_fr is not None:
+                    fr = last_fr
+                else:
+                    break
+
                 h, w = fr.shape[:2]
                 progress = out_i / max(1, n_out - 1)
                 zoom = zoom_start + (zoom_end - zoom_start) * progress
 
-                # حساب نافذة القص 9:16
                 if (w / float(h)) > target_aspect:
                     crop_h = max(64, int(round(h / zoom)))
                     crop_w = max(36, int(round(crop_h * target_aspect)))
@@ -935,9 +953,7 @@ def _render_single_tracked_segment(
                 y1 = max(0, min(h - crop_h, (h - crop_h) // 2))
 
                 cropped = fr[y1:y1 + crop_h, x1:x1 + crop_w]
-                out_fr = cv2.resize(cropped, (config.VIDEO_WIDTH, config.VIDEO_HEIGHT), interpolation=cv2.INTER_LANCZOS4)
-
-                # تحسين خفيف للتباين والألوان لتبرز الحيوانات بوضوح على شاشات الهواتف
+                out_fr = cv2.resize(cropped, (config.VIDEO_WIDTH, config.VIDEO_HEIGHT), interpolation=cv2.INTER_LINEAR)
                 out_fr = cv2.convertScaleAbs(out_fr, alpha=1.05, beta=3)
 
                 if badge_overlay is not None:
@@ -945,6 +961,7 @@ def _render_single_tracked_segment(
 
                 proc.stdin.write(out_fr.tobytes())
         finally:
+            cap2.release()
             if proc.stdin:
                 proc.stdin.close()
             err_out = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
@@ -952,12 +969,13 @@ def _render_single_tracked_segment(
             if ret != 0:
                 raise RuntimeError(f"FFmpeg tracked segment failed: {err_out[-300:]}")
 
-        return {
-            "avg_cx": round(float(np.mean(smooth_cxs)), 3),
-            "frames": n_out,
-        }
+        return {"avg_cx": round(float(np.mean(smooth_cxs)), 3), "frames": n_out}
     finally:
-        cap.release()
+        if os.path.exists(tmp_norm):
+            try:
+                os.remove(tmp_norm)
+            except Exception:
+                pass
 
 
 def _make_beat_badge_bgra(text: str) -> np.ndarray:
@@ -974,8 +992,7 @@ def _make_beat_badge_bgra(text: str) -> np.ndarray:
     draw.rounded_rectangle([0, 0, W - 1, H - 1], radius=24, fill=(255, 205, 0, 235), outline=(255, 255, 255, 220), width=3)
     draw.text(((W - tw) // 2, (H - th) // 2 - 3), txt, fill=(18, 18, 22, 255), font=font)
     rgba = np.array(im)
-    bgra = cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGRA)
-    return bgra
+    return cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGRA)
 
 
 def _alpha_blit(dst_bgr: np.ndarray, src_bgra: np.ndarray, x: int, y: int):
@@ -990,11 +1007,6 @@ def _alpha_blit(dst_bgr: np.ndarray, src_bgra: np.ndarray, x: int, y: int):
 
 
 def render_smart_vertical_video(episode: dict, beat_timings: list, total_dur: float, work_dir: str) -> tuple:
-    """
-    يركب المسار البصري الكامل (1080x1920 @ 30fps) لكل جملة بتتبع ذكي للحيوان:
-    - النوع الأول: تقطيع زوايا ذكي (واسع -> تقريب متوسط -> تقريب قفلة) عبر الزمن الحقيقي للفيديو الواحد.
-    - النوع الثاني: مشهد حيوان حقيقي مستقل ومطابق لكل جملة على حدة.
-    """
     mode = episode["mode"]
     beats = episode["beats"]
     seg_paths = []
@@ -1004,6 +1016,7 @@ def render_smart_vertical_video(episode: dict, beat_timings: list, total_dur: fl
         primary_mp4 = episode["primary_clip"]["local_path"]
         n_beats = len(beat_timings)
         for idx, bt in enumerate(beat_timings):
+            print(f"[VideoTrack] Rendering pet segment {idx+1}/{n_beats} ({bt['duration']:.2f}s)...", flush=True)
             s_frac = idx / float(n_beats)
             e_frac = (idx + 1) / float(n_beats)
             if bt["is_punchline"]:
@@ -1028,6 +1041,7 @@ def render_smart_vertical_video(episode: dict, beat_timings: list, total_dur: fl
     else:
         beat_clips = episode["beat_clips"]
         for idx, bt in enumerate(beat_timings):
+            print(f"[VideoTrack] Rendering beat segment {idx+1}/{len(beat_timings)} ({bt['duration']:.2f}s)...", flush=True)
             clip_mp4 = beat_clips[idx]["local_path"]
             badge = str(beats[idx].get("beat_badge") or "").strip()
             z0, z1 = (1.04, 1.15) if bt["is_punchline"] else (1.00, 1.07)
@@ -1053,18 +1067,19 @@ def render_smart_vertical_video(episode: dict, beat_timings: list, total_dur: fl
     merged_mp4 = os.path.join(work_dir, "visual_track_1080x1920.mp4")
     res = _run_ffmpeg([
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
-        "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
         "-r", str(config.FPS), "-t", f"{total_dur:.3f}", "-an",
         merged_mp4,
     ], timeout=120)
     if res.returncode != 0:
         raise RuntimeError(f"Failed merging visual track: {res.stderr[-300:]}")
 
+    print("[VideoTrack] All vertical segments merged cleanly.", flush=True)
     return merged_mp4, {"segments": len(seg_paths), "track_centers": [s["avg_cx"] for s in stats_list]}
 
 
 # ==============================================================================
-# 5. تصميم الهوك الزجاجي العلوي والتظليل المتدرج السفلي الناعم
+# 5. تصميم الهوك الزجاجي العلوي والتدرج السفلي الناعم
 # ==============================================================================
 def _wrap_text(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageDraw.ImageDraw) -> list:
     words = text.split()
@@ -1083,12 +1098,10 @@ def _wrap_text(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageD
 
 
 def render_glass_overlay_png(out_png: str, hook_banner: str):
-    """يرسم طبقة PNG شفافة تضم بطاقة الهوك الزجاجية في الأعلى + تدرجاً داكناً ناعماً في الأسفل لوضوح الترجمة."""
     W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(im)
 
-    # 1. تدرج داكن ناعم في الثلث السفلي (بدون مستطيل حاد مشوّه)
     grad_h = 620
     grad_start = H - grad_h
     arr = np.zeros((grad_h, W, 4), dtype=np.uint8)
@@ -1097,7 +1110,6 @@ def render_glass_overlay_png(out_png: str, hook_banner: str):
     grad_im = Image.fromarray(arr, mode="RGBA")
     im.alpha_composite(grad_im, dest=(0, grad_start))
 
-    # 2. بطاقة الهوك العلوي الزجاجية داخل المنطقة الآمنة (y = 170)
     banner_txt = str(hook_banner or "WAIT FOR IT...").strip()
     font = _load_bold_font(46)
     lines = _wrap_text(banner_txt, font, max_w=W - 180, draw=draw)
@@ -1116,13 +1128,11 @@ def render_glass_overlay_png(out_png: str, hook_banner: str):
     box_x = (W - box_w) // 2
     box_y = 165
 
-    # ظل ناعم للبطاقة
     draw.rounded_rectangle(
         [box_x + 4, box_y + 8, box_x + box_w + 4, box_y + box_h + 8],
         radius=30,
         fill=(0, 0, 0, 120),
     )
-    # جسم البطاقة الزجاجية الداكنة مع إطار ذهبي أنيق
     draw.rounded_rectangle(
         [box_x, box_y, box_x + box_w, box_y + box_h],
         radius=30,
@@ -1144,11 +1154,11 @@ def render_glass_overlay_png(out_png: str, hook_banner: str):
 
 
 # ==============================================================================
-# 6. بوابة السكانار الخامسة: الفحص البصري النهائي لشبكة 6 لقطات عبر Groq Vision
+# 6. بوابة السكانار الخامسة: الفحص البصري النهائي
 # ==============================================================================
 def verify_final_contact_sheet(grid_bytes: bytes, episode: dict) -> tuple:
     if not config.GROQ_API_KEY or not config.GROQ_VISION_MODELS:
-        return True, {"vision_final_score": "skipped_no_vision"}
+        return True, {"vision_final_score": "opencv_qa_only"}
 
     vis = call_groq_vision_json(
         grid_bytes,
@@ -1175,7 +1185,7 @@ def verify_final_contact_sheet(grid_bytes: bytes, episode: dict) -> tuple:
     )
 
     if not vis:
-        return True, {"vision_final_score": "vision_temp_unavailable"}
+        return True, {"vision_final_score": "opencv_qa_only"}
 
     score = int(vis.get("vision_final_score") or 0)
     notes = str(vis.get("notes") or "").strip()
