@@ -3,7 +3,7 @@ name: Stage 2 - Auto Publish & Promote via Buffer
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 16 * * *' # 16:00 UTC يومياً (11:00 صباحاً بتوقيت شرق أمريكا EST)
+    - cron: '0 20 * * *' # 20:00 UTC يومياً (ذروة أمريكا 3:00 عصراً EST / بريطانيا 8:00 مساءً)
 
 permissions:
   contents: write
