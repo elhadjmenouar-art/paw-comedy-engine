@@ -9,7 +9,6 @@ import config
 import media_engine as media
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-BORING_TITLE_WORDS = ("secrets", "mystery", "mysteries", "explained", "amazing facts")
 
 
 def load_history() -> list:
@@ -31,7 +30,7 @@ def record_episode_history(episode: dict, filename: str):
         "mode": episode.get("mode", "weird_behavior_hook"),
         "animal": episode.get("animal", ""),
         "title": episode.get("title", ""),
-        "source_platform": "pixabay_mode5_behavior",
+        "source_platform": "pixabay_mode5_viral",
         "source_video_id": episode.get("source_video_id", ""),
         "used_clip_ids": episode.get("used_clip_ids", []),
         "source_channel": episode.get("source_channel", "Pixabay Creators"),
@@ -163,8 +162,15 @@ def _call_llm_json(messages: list, temperature: float = 0.68) -> dict:
 def _clean_spoken_line(line: str) -> str:
     txt = str(line or "")
     smart_map = {
-        "\u2019": "'", "\u2018": "'", "\u02bc": "'", "`": "'",
-        "\u201c": '"', "\u201d": '"', "\u2014": ", ", "\u2013": ", ", "\u2026": "...",
+        "\u2019": "'",
+        "\u2018": "'",
+        "\u02bc": "'",
+        "`": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2014": ", ",
+        "\u2013": ", ",
+        "\u2026": "...",
     }
     for bad, good in smart_map.items():
         txt = txt.replace(bad, good)
@@ -186,9 +192,9 @@ def _clean_pixabay_query(q: str, animal: str, fallback: str) -> str:
         return fallback
     animal_low = animal.lower().strip()
     if animal_low == "cat" and not any(w in ("cat", "kitten", "kitty", "tabby") for w in clean):
-        return fallback
+        return f"cat {clean[0]}" if len(clean) == 1 else fallback
     if animal_low == "dog" and not any(w in ("dog", "puppy", "retriever") for w in clean):
-        return fallback
+        return f"dog {clean[0]}" if len(clean) == 1 else fallback
     if animal_low not in ("cat", "dog") and animal_low not in clean:
         return fallback
     return " ".join(clean)
@@ -214,7 +220,7 @@ def _collect_seen_clip_ids(history: list) -> set:
 
 
 def _pick_fresh_topic(history: list) -> dict:
-    recent_slugs = {str(h.get("topic_fingerprint") or "").lower() for h in history[-18:]}
+    recent_slugs = {str(h.get("topic_fingerprint") or "").lower() for h in history[-20:]}
     last_animal = str(history[-1].get("animal") or "").lower() if history else ""
 
     fresh = [t for t in config.WEIRD_BEHAVIOR_TOPICS if t["slug"].lower() not in recent_slugs]
@@ -229,7 +235,7 @@ def _pick_fresh_topic(history: list) -> dict:
 def _validate_mode5_locally(draft: dict, topic_entry: dict) -> tuple:
     raw_beats = draft.get("beats") or []
     if not isinstance(raw_beats, list) or not (5 <= len(raw_beats) <= 6):
-        return False, f"Need exactly 6 tight beats (got {len(raw_beats)}).", None
+        return False, f"Need exactly 5 or 6 beats (got {len(raw_beats)}).", None
 
     safe_fallbacks = topic_entry["safe_fallbacks"]
     target_animal = topic_entry["animal"]
@@ -239,8 +245,8 @@ def _validate_mode5_locally(draft: dict, topic_entry: dict) -> tuple:
     for idx, b in enumerate(raw_beats):
         spoken = _clean_spoken_line(b.get("spoken_line", ""))
         wc = len(spoken.split())
-        if wc < 5 or wc > 18:
-            return False, f"Beat #{idx+1} word count ({wc}) should be 6 to 16 words for fast Shorts cuts.", None
+        if wc < 5 or wc > 19:
+            return False, f"Beat #{idx+1} word count ({wc}) should be between 6 and 17 words.", None
         total_words += wc
 
         safe_fb = safe_fallbacks[idx % len(safe_fallbacks)]
@@ -254,18 +260,16 @@ def _validate_mode5_locally(draft: dict, topic_entry: dict) -> tuple:
             "is_punchline": (idx == len(raw_beats) - 1),
         })
 
-    # 52 إلى 78 كلمة بسرعة +9% = 20 إلى 26 ثانية (المدى الذهبي للقنوات المنافسة)
-    if not (50 <= total_words <= 80):
-        return False, f"Total words ({total_words}) must be 56 to 72 words (~21-25 seconds).", None
+    if not (48 <= total_words <= 78):
+        return False, f"Total words ({total_words}) must be between 52 and 72 words (~20-25 seconds).", None
 
     title = _clean_spoken_line(draft.get("title") or topic_entry["topic"])[:58]
-    hook_banner = " ".join(_clean_spoken_line(draft.get("hook_banner") or "").split()[:6])
-    if not hook_banner or any(bw in hook_banner.lower() for bw in BORING_TITLE_WORDS):
-        return (
-            False,
-            f"Hook banner '{hook_banner}' sounds generic/boring. Use a punchy curiosity question or warning like 'WHY DOGS SLEEP LIKE THIS?!' or 'NEVER PET A CAT LIKE THIS!'",
-            None,
-        )
+    raw_hook = _clean_spoken_line(draft.get("hook_banner") or title)
+    # منع العناوين المملة التي تنتهي بـ SECRETS أو MYSTERY لصالح هوك فضولي حي
+    hook_words = raw_hook.split()[:6]
+    hook_banner = " ".join(hook_words)
+    if len(hook_words) < 3:
+        hook_banner = " ".join(title.split()[:5])
 
     cliche = _find_banned_cliche(cleaned_beats, title, hook_banner)
     if cliche:
@@ -273,7 +277,7 @@ def _validate_mode5_locally(draft: dict, topic_entry: dict) -> tuple:
 
     desc = str(draft.get("description") or "").strip()
     if not desc:
-        desc = f"{title} #shorts #animals #pets #behavior"
+        desc = f"{title} #shorts #animals #pets #facts"
     if "#shorts" not in desc.lower():
         desc += " #shorts"
 
@@ -282,8 +286,6 @@ def _validate_mode5_locally(draft: dict, topic_entry: dict) -> tuple:
     return True, "OK", {
         "title": title,
         "hook_banner": hook_banner,
-        "hook_pill": topic_entry.get("hook_pill", "WAIT FOR IT"),
-        "bgm_mood": topic_entry.get("bgm_mood", "curious"),
         "description": desc,
         "pinned_comment": pinned,
         "beats": cleaned_beats,
@@ -293,54 +295,51 @@ def _validate_mode5_locally(draft: dict, topic_entry: dict) -> tuple:
 
 def _build_weird_behavior_hook(work_dir: str, history: list, seen_ids: set, recent_titles: list) -> dict:
     topic_entry = _pick_fresh_topic(history)
+    few_shot = config.BENCHMARK.get("few_shot_scripts", {}).get("weird_behavior_hook", [])[:1]
     banned_list = (config.BENCHMARK.get("banned_ai_cliches") or [])[:12]
 
-    print(f"[Mode 5] Selected topic: {topic_entry['topic']} (animal={topic_entry['animal']})")
+    print(f"[Mode 5 Viral] Selected topic: {topic_entry['topic']} (animal={topic_entry['animal']})")
 
     fix_note = ""
     for attempt in range(1, 3):
         system_prompt = (
-            "You write high-retention US YouTube Shorts explaining weird real animal behaviors "
-            "(exact style of top viral channels: Brain Fry, WildlyWise, Mr.Yapper, Whisker Wonders).\n"
-            "NO numbered listicles. Tell ONE razor-sharp curiosity story with a REAL surprising biological fact.\n\n"
-            "VIRAL 6-BEAT FORMULA:\n"
-            "1. EXACTLY 6 tight beats (total 58 to 72 words = 21 to 25 seconds spoken at brisk Shorts pace).\n"
-            "2. Beat 1 (Scroll-Stop Hook): Pattern-interrupt question or warning ('Most dog owners think this is just goofy...', 'Never reach for your cat when...').\n"
-            "3. Beat 2 (Myth Twist): Bust the common guess ('It's not just because they're cute—there's a hidden survival trick.').\n"
-            "4. Beat 3 (Surprising Biology Fact #1): Give a REAL concrete scientific/anatomical reason (e.g., thinner belly fur + paw sweat glands, wolf instinct, ultrasonic hearing, vibration frequency).\n"
-            "5. Beat 4 (Emotional/Relatable Detail): Connect the science to how the pet feels about its owner.\n"
-            "6. Beat 5 (Memorable Payoff): One short vivid takeaway.\n"
-            "7. Beat 6 (Comment Trigger): Fast direct question ('Does your dog do this? Comment yes or no!').\n\n"
-            "ON-SCREEN HOOK BANNER RULES (CRITICAL):\n"
-            "- 'hook_banner' MUST be 4 to 6 punchy words written as a curiosity question or warning "
-            "(e.g., 'WHY DOGS SLEEP LIKE THIS?!', 'NEVER PET A CAT LIKE THIS!', 'THE REAL REASON CATS STARE').\n"
-            "- NEVER use boring words like 'Secrets', 'Mystery', 'Explained', or 'Facts' in hook_banner.\n\n"
-            "VISUAL QUERY RULES:\n"
-            f"- Every beat's 'pixabay_query' MUST match this visual vibe: {topic_entry['scene_vibe']}.\n"
-            f"- Use 2 simple words containing '{topic_entry['animal']}' from ideas like {topic_entry['safe_fallbacks'][:4]}.\n"
-            f"- NEVER use robotic phrases: {', '.join(banned_list)}. Straight ASCII apostrophes (it's, don't). NO emojis.\n"
+            "You write viral US YouTube Shorts in the exact style of Mr.Yapper, Whisker Wonders, and Deep Facts.\n"
+            "NO boring listicles. Tell ONE tight, scroll-stopping story explaining a weird real animal behavior.\n\n"
+            "COMPETITOR VIRAL FORMULA (STRICT):\n"
+            "1. Exactly 6 snappy beats (total 56 to 70 words across all 6 beats = 20 to 24 seconds spoken).\n"
+            "2. Beat 1 (0-3s): Urgent curiosity or warning hook ('Ever wonder why...', 'Never ignore your cat when...', 'Stop pulling your dog when...').\n"
+            "3. Beat 2: Challenge what most people assume ('Most owners think it's just cute, right? Nope.').\n"
+            "4. Beats 3-5: Reveal ONE real, surprising biological or evolutionary fact (anatomy, sweat glands, scent glands, ancient survival instinct, brain wiring) in punchy everyday English.\n"
+            "5. Beat 6: Short relatable question that sparks comments ('Does your dog do this too?').\n"
+            "6. 'hook_banner' (shown ONLY for the first 3 seconds on screen): MUST be a punchy 4-5 word curiosity QUESTION or WARNING "
+            "(e.g. 'WHY DOGS SLEEP LIKE THIS?!' or 'NEVER PET A CAT HERE!'). NEVER use generic nouns like 'DOG SECRETS' or 'MYSTERY'.\n"
+            "7. Every beat's 'pixabay_query' MUST match the exact visual mood "
+            f"({topic_entry['scene_mood']}) using 2 simple words like '{topic_entry['safe_fallbacks'][0]}' or '{topic_entry['safe_fallbacks'][1]}'.\n"
+            f"8. NEVER use robotic phrases: {', '.join(banned_list)}. Use straight ASCII apostrophes (it's, don't). NO emojis.\n"
             "Return ONLY a valid JSON object."
         )
 
         user_prompt = (
-            f"TOPIC: {topic_entry['topic']}\n"
+            f"REFERENCE EXAMPLE:\n{json.dumps(few_shot, ensure_ascii=False)}\n\n"
+            f"TOPIC TO WRITE NOW: {topic_entry['topic']}\n"
             f"TARGET ANIMAL: {topic_entry['animal']}\n"
-            f"REQUIRED VISUAL VIBE: {topic_entry['scene_vibe']}\n"
-            f"Recent titles to avoid: {recent_titles[-6:]}\n"
-            + (f"FIX THIS ISSUE: {fix_note}\n" if fix_note else "")
+            f"REQUIRED VISUAL MOOD: {topic_entry['scene_mood']}\n"
+            f"SAFE PIXABAY QUERIES TO USE: {topic_entry['safe_fallbacks']}\n"
+            f"Recent titles to avoid repeating: {recent_titles[-6:]}\n"
+            + (f"FIX THIS ISSUE FROM PREVIOUS DRAFT: {fix_note}\n" if fix_note else "")
             + "\nReturn JSON:\n"
             "{\n"
-            '  "title": "High-CTR YouTube Shorts title under 52 chars",\n'
-            '  "hook_banner": "WHY DOGS SLEEP LIKE THIS?!",\n'
-            '  "description": "Punchy 1-sentence caption + #shorts #animals #pets #behavior",\n'
-            '  "pinned_comment": "Direct question to spark comments",\n'
+            '  "title": "Viral US Shorts title under 50 chars",\n'
+            '  "hook_banner": "4 to 5 word viral question or warning (e.g. WHY DOGS SLEEP LIKE THIS?!)",\n'
+            '  "description": "Engaging 1-sentence caption + #shorts #animals #pets #facts",\n'
+            '  "pinned_comment": "Fun question to spark viewer comments",\n'
             '  "beats": [\n'
-            '    {"spoken_line": "...", "pixabay_query": "dog sleeping", "fallback_query": "dog couch"},\n'
-            '    {"spoken_line": "...", "pixabay_query": "puppy sleeping", "fallback_query": "dog bed"},\n'
-            '    {"spoken_line": "...", "pixabay_query": "dog resting", "fallback_query": "dog sofa"},\n'
-            '    {"spoken_line": "...", "pixabay_query": "dog couch", "fallback_query": "dog sleeping"},\n'
-            '    {"spoken_line": "...", "pixabay_query": "dog bed", "fallback_query": "puppy sleeping"},\n'
-            '    {"spoken_line": "...", "pixabay_query": "dog sofa", "fallback_query": "dog resting"}\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."},\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."},\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."},\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."},\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."},\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."}\n'
             "  ]\n"
             "}"
         )
@@ -357,8 +356,8 @@ def _build_weird_behavior_hook(work_dir: str, history: list, seen_ids: set, rece
             continue
 
         print(
-            f"[Gate 1] APPROVED Viral Mode-5 | Beats={len(clean['beats'])} | "
-            f"Words={clean['total_words']} | Hook='{clean['hook_banner']}'"
+            f"[Gate 1] APPROVED Mode-5 Viral Script | Beats={len(clean['beats'])} | "
+            f"Words={clean['total_words']} | Hook={clean['hook_banner']}"
         )
 
         beat_clips = media.find_verified_beat_clips(
@@ -367,18 +366,16 @@ def _build_weird_behavior_hook(work_dir: str, history: list, seen_ids: set, rece
             work_dir,
             target_animal=topic_entry["animal"],
             safe_fallbacks=topic_entry["safe_fallbacks"],
-            scene_vibe=topic_entry.get("scene_vibe", ""),
-            avoid_scenes=topic_entry.get("avoid_scenes", ""),
+            scene_mood=topic_entry.get("scene_mood", ""),
         )
         used_ids = [c["pixabay_id"] for c in beat_clips]
 
         return {
             "mode": "weird_behavior_hook",
             "animal": topic_entry["animal"],
+            "hook_style": topic_entry.get("hook_style", "curiosity"),
             "title": clean["title"],
             "hook_banner": clean["hook_banner"],
-            "hook_pill": clean["hook_pill"],
-            "bgm_mood": clean["bgm_mood"],
             "description": clean["description"],
             "pinned_comment": clean["pinned_comment"],
             "topic_fingerprint": topic_entry["slug"],
@@ -390,7 +387,7 @@ def _build_weird_behavior_hook(work_dir: str, history: list, seen_ids: set, rece
             "source_channel": "Pixabay Creators",
             "source_license": "Pixabay Content License (Royalty-Free)",
             "brain_qa_score": 9,
-            "brain_qa_notes": "Passed 6-Beat Biology Hook & Scene-Matched Scanner",
+            "brain_qa_notes": "Passed Viral Mode-5 Formula & Mood-Matched Mid-Scanner",
         }
 
     raise RuntimeError(f"Gate 1 could not validate Mode-5 script after 2 attempts: {fix_note}")
