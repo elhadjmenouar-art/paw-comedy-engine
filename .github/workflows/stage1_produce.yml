@@ -54,13 +54,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
 
-      - name: Install Ultra-Lean Python Dependencies
+      - name: Install Dependencies (Cobalt Relay, InnerTube, Whisper & OpenCV)
         if: steps.early_check.outputs.should_run == 'true'
         run: |
           pip install --upgrade pip
-          pip install -U requests yt-dlp faster-whisper opencv-python-headless numpy pillow
+          pip install -U requests "yt-dlp[default]" yt-dlp-ejs faster-whisper opencv-python-headless numpy pillow
+          pip install -U pybalt || true
 
-      - name: Run Multi-Source Real Comedy Production & 6-Layer QA Scanner
+      - name: Run Cobalt-Relayed Real Comedy Production & 6-Layer QA Scanner
         if: steps.early_check.outputs.should_run == 'true'
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
