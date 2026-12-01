@@ -15,7 +15,7 @@ concurrency:
 jobs:
   produce-and-qa:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -54,12 +54,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng curl
 
-      - name: Cache Kokoro-82M Neural Voice Models
+      - name: Cache Kokoro-82M & Whisper Models
         if: steps.early_check.outputs.should_run == 'true'
         uses: actions/cache@v4
         with:
-          path: kokoro_models
-          key: kokoro-82m-v1.0
+          path: |
+            kokoro_models
+            ~/.cache/huggingface
+          key: ai-models-kokoro-whisper-v1
 
       - name: Ensure Kokoro-82M Model Files
         if: steps.early_check.outputs.should_run == 'true'
@@ -91,6 +93,7 @@ jobs:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python -u video_and_qa.py
 
       - name: Commit QA-Approved Video & History to Queue
