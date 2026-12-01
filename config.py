@@ -1,5 +1,4 @@
 import os
-import random
 import requests
 
 
@@ -10,9 +9,10 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
-# --- مفاتيح الـ API (من GitHub Secrets) ---
-YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
+# --- مفاتيح الـ API (مربوطة مسبقاً في GitHub Secrets) ---
+PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
 BUFFER_API_KEY = os.getenv("BUFFER_API_KEY", "").strip()
 
 HTTP_USER_AGENT = (
@@ -20,7 +20,7 @@ HTTP_USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
-# --- قائمة احتياطية لنماذج Groq ---
+# --- نماذج Groq الافتراضية + الاكتشاف التلقائي للنماذج النشطة ---
 _DEFAULT_GROQ_TEXT_MODELS = [
     "llama-3.3-70b-versatile",
     "meta-llama/llama-4-scout-17b-16e-instruct",
@@ -68,17 +68,17 @@ def _score_text_model(model_id: str) -> int:
 
 
 def _discover_groq_models(api_key: str) -> tuple:
-    """يكتشف تلقائياً نماذج النصوص والرؤية النشطة والمتاحة فعلياً في حسابك على Groq."""
     if not api_key:
-        return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS)
+        return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS), []
 
-    excluded = (
+    excluded_text = (
         "whisper", "tts", "playai", "orpheus", "guard", "safeguard",
         "embed", "rerank", "moderation", "audio", "speech", "compound",
     )
     vision_hints = (
         "vision", "llama-4-scout", "llama-4-maverick", "llava", "pixtral", "-vl", "vl-", "multimodal",
     )
+    tts_hints = ("playai-tts", "orpheus")
 
     try:
         resp = requests.get(
@@ -88,7 +88,7 @@ def _discover_groq_models(api_key: str) -> tuple:
         )
         if resp.status_code != 200:
             print(f"[Config] Groq discovery HTTP {resp.status_code}: {resp.text[:160]}")
-            return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS)
+            return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS), []
 
         raw_models = resp.json().get("data") or []
         active_ids = [
@@ -97,111 +97,76 @@ def _discover_groq_models(api_key: str) -> tuple:
             if m.get("id") and m.get("active", True) is not False
         ]
         if not active_ids:
-            return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS)
+            return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS), []
 
-        text_candidates = [
+        text_cands = [mid for mid in active_ids if not any(b in mid.lower() for b in excluded_text)]
+        text_cands.sort(key=_score_text_model, reverse=True)
+        selected_text = text_cands[:6] if text_cands else list(_DEFAULT_GROQ_TEXT_MODELS)
+
+        vision_cands = [mid for mid in text_cands if any(h in mid.lower() for h in vision_hints)]
+        vision_cands.sort(key=_score_text_model, reverse=True)
+        selected_vision = vision_cands[:4] or list(_DEFAULT_GROQ_VISION_MODELS)
+
+        tts_cands = [
             mid for mid in active_ids
-            if not any(bad in mid.lower() for bad in excluded)
+            if any(h in mid.lower() for h in tts_hints) and "arabic" not in mid.lower()
         ]
-        if not text_candidates:
-            strict_non_text = ("whisper", "tts", "playai", "orpheus", "guard", "embed", "audio", "speech")
-            text_candidates = [
-                mid for mid in active_ids
-                if not any(bad in mid.lower() for bad in strict_non_text)
-            ]
-
-        text_candidates.sort(key=_score_text_model, reverse=True)
-        selected_text = text_candidates[:6] if text_candidates else list(_DEFAULT_GROQ_TEXT_MODELS)
-
-        vision_candidates = [
-            mid for mid in text_candidates
-            if any(h in mid.lower() for h in vision_hints)
-        ]
-        vision_candidates.sort(key=_score_text_model, reverse=True)
-        selected_vision = vision_candidates[:4]
 
         print(f"[Config] Auto-discovered {len(active_ids)} active Groq model(s).")
-        print(f"[Config] Text models: {selected_text}")
-        print(f"[Config] Vision models: {selected_vision or 'None (OpenCV QA active)'}")
-        return selected_text, selected_vision
+        print(f"[Config] Text: {selected_text[:3]} | Vision: {selected_vision[:2]} | TTS: {tts_cands or 'Local Kokoro'}")
+        return selected_text, selected_vision, tts_cands
     except Exception as e:
         print(f"[Config] Groq discovery skipped ({str(e)[:120]}); using defaults.")
-        return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS)
+        return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS), []
 
 
-GROQ_TEXT_MODELS, GROQ_VISION_MODELS = _discover_groq_models(GROQ_API_KEY)
+GROQ_TEXT_MODELS, GROQ_VISION_MODELS, GROQ_TTS_MODELS = _discover_groq_models(GROQ_API_KEY)
 
-# --- خوادم Cobalt الوسيطة وواجهات Piped / Invidious الاحتياطية ---
-_DEFAULT_COBALT_INSTANCES = [
-    "https://cobalt-api.meowing.de",
-    "https://cobalt-backend.canine.tools",
-    "https://capi.3kh0.net",
-    "https://cobalt.kwiatekmiki.com",
-    "https://api.cobalt.tools",
+# --- إعدادات الصوت الاحترافي (Kokoro-82M محلي -> Groq TTS -> Edge-TTS) ---
+KOKORO_MODEL_PATH = os.path.join("kokoro_models", "kokoro-v1.0.onnx")
+KOKORO_VOICES_PATH = os.path.join("kokoro_models", "voices-v1.0.bin")
+
+KOKORO_VOICES_BY_MODE = {
+    "pet_inner_thoughts": ["am_michael", "af_heart", "am_fenrir", "af_bella"],
+    "funny_animal_facts": ["am_adam", "af_bella", "am_michael", "af_sarah"],
+}
+
+EDGE_TTS_VOICES_BY_MODE = {
+    "pet_inner_thoughts": ["en-US-AndrewMultilingualNeural", "en-US-EmmaMultilingualNeural"],
+    "funny_animal_facts": ["en-US-BrianMultilingualNeural", "en-US-AndrewMultilingualNeural"],
+}
+
+# --- موضوعات النوع الأول (دبلجة أفكار الحيوانات - شاهد أولاً ثم اكتب) ---
+PET_INNER_THOUGHTS_ANIMALS = [
+    {"animal": "cat", "queries": ["funny cat", "cat playing", "kitten playful", "cat curious"]},
+    {"animal": "dog", "queries": ["funny dog", "puppy playing", "golden retriever", "dog running"]},
+    {"animal": "raccoon", "queries": ["raccoon", "raccoon eating", "cute raccoon"]},
+    {"animal": "squirrel", "queries": ["squirrel eating", "funny squirrel", "squirrel park"]},
+    {"animal": "duck", "queries": ["duck walking", "ducklings funny", "ducks swimming"]},
+    {"animal": "parrot", "queries": ["parrot talking", "funny bird", "cockatoo parrot"]},
+    {"animal": "hamster", "queries": ["hamster eating", "cute hamster", "guinea pig"]},
+    {"animal": "monkey", "queries": ["funny monkey", "monkey playing", "baboon monkey"]},
+    {"animal": "goat", "queries": ["funny goat", "baby goat jumping", "goat playing"]},
+    {"animal": "penguin", "queries": ["penguin walking", "penguins funny", "penguin snow"]},
 ]
 
-PIPED_INSTANCES = [
-    "https://pipedapi.kavin.rocks",
-    "https://pipedapi.adminforge.de",
-    "https://api.piped.private.coffee",
-    "https://pipedapi.drgns.space",
-    "https://pipedapi.smnz.de",
+# --- موضوعات النوع الثاني (حقائق ومقارنات طريفة بتقطيع سريع) ---
+ANIMAL_FACTS_THEMES = [
+    "Cat reflexes vs turtle reflexes and why cats treat gravity like a game",
+    "3 animals that have zero survival instincts yet somehow still exist",
+    "Why dogs tilt their heads and judge every human decision secretly",
+    "How raccoons act like tiny masked burglars with PhD-level mischief",
+    "Why penguins propose with pebbles and still steal rocks from neighbors",
+    "Cat logic vs dog logic when the owner walks through the front door",
+    "3 hilariously dramatic animals that fake fainting or freeze under pressure",
+    "Why owls look like wise professors while having legs like runway models",
+    "Why crows remember human faces and hold petty grudges for years",
+    "Why goats climb vertical walls just to stare at humans with attitude",
+    "Why hamsters stuff half their body weight into their cheeks like tiny hoarders",
+    "Why ducks walk in synchronized squads like they own the entire sidewalk",
 ]
 
-INVIDIOUS_INSTANCES = [
-    "https://inv.nadeko.net",
-    "https://invidious.nerdvpn.de",
-    "https://iv.datura.network",
-    "https://invidious.jing.rocks",
-    "https://invidious.privacyredirect.com",
-]
-
-
-def discover_cobalt_instances() -> list:
-    """يكتشف خوادم Cobalt النشطة تلقائياً مع دمج القائمة الاحتياطية وتدويرها."""
-    urls = list(_DEFAULT_COBALT_INSTANCES)
-    try:
-        resp = requests.get(
-            "https://instances.cobalt.best/api/instances.json",
-            headers={"User-Agent": HTTP_USER_AGENT},
-            timeout=6,
-        )
-        if resp.status_code == 200 and isinstance(resp.json(), list):
-            live = []
-            for item in resp.json():
-                if not isinstance(item, dict):
-                    continue
-                if item.get("online") and item.get("api") and not item.get("auth"):
-                    api_url = str(item["api"]).strip().rstrip("/")
-                    if not api_url.startswith("http"):
-                        api_url = "https://" + api_url
-                    if api_url not in live:
-                        live.append(api_url)
-            if live:
-                random.shuffle(live)
-                urls = live[:6] + [u for u in urls if u not in live]
-    except Exception:
-        random.shuffle(urls)
-    return urls
-
-
-COBALT_INSTANCES = discover_cobalt_instances()
-
-# --- استعلامات الكوميديا الواقعية الإنجليزية المرخّصة (Creative Commons) ---
-CC_COMEDY_QUERIES = [
-    "stand up comedy crowd work",
-    "funny stand up comedy club",
-    "comedy podcast funny moment",
-    "clean stand up comedy hilarious",
-    "dating relationships stand up comedy",
-    "improv comedy funny scene",
-    "funny street interview comedy",
-    "work boss stand up comedy",
-    "parenting family stand up comedy",
-    "comedy open mic best set",
-]
-
-# --- مسارات العمل والتحكم بالطابور ---
+# --- مسارات العمل والطابور ---
 PAUSE_PIPELINE = _env_bool("PAUSE_PIPELINE", False)
 QUEUE_DIR = "Ready_To_Publish"
 WORK_DIR = "work_tmp"
@@ -209,21 +174,18 @@ HISTORY_FILE = "history.json"
 MAX_QUEUE_SIZE = 3
 VIDEOS_PER_RUN = 1
 
-# --- مواصفات YouTube Shorts ومعايير القص الآلي ---
+# --- مواصفات YouTube Shorts المثالية ---
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
 FPS = 30
 MIN_DURATION = 18.0
-MAX_DURATION = 46.0
+MAX_DURATION = 38.0
 TARGET_LUFS = -14.0
 
-# --- حدود الفيديوهات المصدرية (75 ثانية إلى 35 دقيقة) ---
-MIN_SOURCE_DURATION = 75
-MAX_SOURCE_DURATION = 2100
-
-# --- ضوابط العقل المدبر وسكانار الجودة ---
-MIN_BRAIN_QA_SCORE = 7
+# --- معايير السكانار الخماسي الصارم ---
+MIN_BRAIN_QA_SCORE = 8
+MIN_VISION_QA_SCORE = 8
 MIN_VIDEO_LAPLACIAN = 24.0
-MIN_FINAL_MOTION = 0.65
-MAX_BLACK_RATIO = 0.04
+MIN_FINAL_MOTION = 0.70
+MAX_BLACK_RATIO = 0.03
 MAX_FREEZE_SEC = 1.60
