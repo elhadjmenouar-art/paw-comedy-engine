@@ -11,6 +11,8 @@ import config
 import media_engine as media
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+YT_API_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
+YT_API_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 _SESSION_SEEN_IDS = set()
 
 # قائمة سوداء للمحتوى غير الإنجليزي أو المنسوخ أو غير المناسب للإعلانات
@@ -43,7 +45,7 @@ def record_episode_history(episode: dict, filename: str):
         "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         "filename": filename,
         "title": episode.get("title", ""),
-        "source_platform": episode.get("source_platform", "youtube_cc"),
+        "source_platform": episode.get("source_platform", "youtube_api_cobalt"),
         "source_video_id": episode.get("source_video_id", ""),
         "source_channel": episode.get("source_channel", ""),
         "clip_start": episode.get("clip_start", 0),
@@ -95,185 +97,134 @@ def _call_groq_json(messages: list, temperature: float = 0.5) -> dict:
     raise RuntimeError(f"All Groq text models failed. Last error: {last_err}")
 
 
+def _parse_iso8601_duration(iso_dur: str) -> float:
+    m = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", str(iso_dur or "").strip())
+    if not m:
+        return 0.0
+    hours = int(m.group(1) or 0)
+    minutes = int(m.group(2) or 0)
+    seconds = int(m.group(3) or 0)
+    return float(hours * 3600 + minutes * 60 + seconds)
+
+
 # ==============================================================================
-# 1. البحث عبر واجهات Invidious & Piped المفتوحة (تجاوز حظر البحث على السحابة)
+# 1. البحث الرسمي السريع والتحقق من الرخصة عبر YouTube Data API v3
 # ==============================================================================
-def _search_invidious_cc(query: str) -> list:
-    """يبحث عبر Invidious API بفلتر Creative Commons الأصلي."""
-    instances = list(config.INVIDIOUS_INSTANCES)
-    random.shuffle(instances)
-    headers = {"User-Agent": config.HTTP_USER_AGENT}
-
-    for base in instances[:4]:
-        try:
-            resp = requests.get(
-                f"{base}/api/v1/search",
-                params={
-                    "q": query,
-                    "type": "video",
-                    "features": "creative_commons",
-                    "sort_by": "relevance",
-                },
-                headers=headers,
-                timeout=14,
-            )
-            if resp.status_code != 200:
-                continue
-            items = resp.json()
-            if not isinstance(items, list):
-                continue
-
-            out = []
-            for it in items:
-                vid_id = str(it.get("videoId") or "").strip()
-                title = str(it.get("title") or "").strip()
-                dur = float(it.get("lengthSeconds") or 0.0)
-                if not vid_id or len(vid_id) != 11:
-                    continue
-                if any(bad in title.lower() for bad in UNSAFE_OR_NON_EN_KEYWORDS):
-                    continue
-                if dur > 0 and not (config.MIN_SOURCE_DURATION <= dur <= config.MAX_SOURCE_DURATION):
-                    continue
-                out.append({
-                    "id": vid_id,
-                    "url": f"https://www.youtube.com/watch?v={vid_id}",
-                    "title": title,
-                    "author": str(it.get("author") or "").strip(),
-                    "duration": dur,
-                })
-            if out:
-                print(f"[Discovery] Invidious ({base}) returned {len(out)} CC candidates.")
-                return out
-        except Exception as e:
-            print(f"[Discovery] Invidious node {base} skipped: {str(e)[:90]}")
-    return []
-
-
-def _search_piped_cc(query: str) -> list:
-    """يبحث عبر Piped API كمسار بحث احتياطي مفتوح."""
-    instances = list(config.PIPED_INSTANCES)
-    random.shuffle(instances)
-    headers = {"User-Agent": config.HTTP_USER_AGENT}
-
-    for base in instances[:4]:
-        try:
-            resp = requests.get(
-                f"{base}/search",
-                params={"q": f"{query} creative commons", "filter": "videos"},
-                headers=headers,
-                timeout=14,
-            )
-            if resp.status_code != 200:
-                continue
-            items = (resp.json() or {}).get("items") or []
-            out = []
-            for it in items:
-                raw_u = str(it.get("url") or "")
-                m = re.search(r"v=([A-Za-z0-9_-]{11})", raw_u)
-                if not m:
-                    continue
-                vid_id = m.group(1)
-                title = str(it.get("title") or "").strip()
-                dur = float(it.get("duration") or 0.0)
-                if any(bad in title.lower() for bad in UNSAFE_OR_NON_EN_KEYWORDS):
-                    continue
-                if dur > 0 and not (config.MIN_SOURCE_DURATION <= dur <= config.MAX_SOURCE_DURATION):
-                    continue
-                out.append({
-                    "id": vid_id,
-                    "url": f"https://www.youtube.com/watch?v={vid_id}",
-                    "title": title,
-                    "author": str(it.get("uploaderName") or "").strip(),
-                    "duration": dur,
-                })
-            if out:
-                print(f"[Discovery] Piped ({base}) returned {len(out)} candidates.")
-                return out
-        except Exception as e:
-            print(f"[Discovery] Piped node {base} skipped: {str(e)[:90]}")
-    return []
-
-
-def _verify_cc_and_get_streams(video_id: str) -> tuple:
+def _search_and_verify_youtube_api(query: str, seen_ids: set) -> list:
     """
-    يتحقق من رخصة Creative Commons عبر Invidious ثم Piped،
-    ويستخرج روابط الصوت/الفيديو المباشرة إن توفرت لتسريع الفحص.
+    يستخدم واجهة YouTube Data API v3 الرسمية للبحث عن فيديوهات Creative Commons الإنجليزية
+    والتحقق الفوري من رخصتها ومدتها وحالة نشرها خلال أقل من ثانية دون حظر خوادم السحابة.
     """
-    headers = {"User-Agent": config.HTTP_USER_AGENT}
+    if not config.YOUTUBE_API_KEY:
+        return []
 
-    # 1. التحقق عبر Invidious
-    inv_nodes = list(config.INVIDIOUS_INSTANCES)
-    random.shuffle(inv_nodes)
-    for base in inv_nodes[:3]:
-        try:
-            r = requests.get(f"{base}/api/v1/videos/{video_id}", headers=headers, timeout=14)
-            if r.status_code != 200:
+    search_params = {
+        "key": config.YOUTUBE_API_KEY,
+        "part": "snippet",
+        "q": query,
+        "type": "video",
+        "videoLicense": "creativeCommon",
+        "videoEmbeddable": "true",
+        "relevanceLanguage": "en",
+        "safeSearch": "moderate",
+        "maxResults": 15,
+        "order": random.choice(["relevance", "viewCount"]),
+    }
+
+    try:
+        s_resp = requests.get(YT_API_SEARCH_URL, params=search_params, timeout=18)
+        if s_resp.status_code != 200:
+            print(f"[YouTubeAPI] Search HTTP {s_resp.status_code}: {s_resp.text[:160]}")
+            return []
+
+        raw_items = s_resp.json().get("items") or []
+        cand_ids = []
+        for it in raw_items:
+            vid_id = str(((it.get("id") or {}).get("videoId")) or "").strip()
+            title = str(((it.get("snippet") or {}).get("title")) or "").strip()
+            if not vid_id or len(vid_id) != 11 or vid_id in seen_ids:
                 continue
-            data = r.json()
-            lic = str(data.get("license") or "").strip()
-            if "creative commons" not in lic.lower():
-                return False, f"Not Creative Commons (license='{lic or 'Standard'}')", None
-            if data.get("liveNow"):
-                return False, "Skipped live stream.", None
+            if any(bad in title.lower() for bad in UNSAFE_OR_NON_EN_KEYWORDS):
+                continue
+            if vid_id not in cand_ids:
+                cand_ids.append(vid_id)
 
-            dur = float(data.get("lengthSeconds") or 0.0)
+        if not cand_ids:
+            return []
+
+        # فحص دفعة واحدة لجميع الفيديوهات المرشحة (1 وحدة حصة فقط)
+        v_resp = requests.get(
+            YT_API_VIDEOS_URL,
+            params={
+                "key": config.YOUTUBE_API_KEY,
+                "part": "snippet,contentDetails,status",
+                "id": ",".join(cand_ids),
+            },
+            timeout=18,
+        )
+        if v_resp.status_code != 200:
+            print(f"[YouTubeAPI] Videos check HTTP {v_resp.status_code}: {v_resp.text[:160]}")
+            return []
+
+        verified_list = []
+        for item in v_resp.json().get("items") or []:
+            vid_id = str(item.get("id") or "").strip()
+            snip = item.get("snippet") or {}
+            cdet = item.get("contentDetails") or {}
+            stat = item.get("status") or {}
+
+            if stat.get("license") != "creativeCommon":
+                continue
+            if stat.get("privacyStatus") != "public" or stat.get("embeddable") is False:
+                continue
+            if str(snip.get("liveBroadcastContent") or "none") != "none":
+                continue
+
+            lang = str(snip.get("defaultAudioLanguage") or snip.get("defaultLanguage") or "").lower()
+            if lang and not lang.startswith("en"):
+                continue
+
+            title = str(snip.get("title") or "").strip()
+            if any(bad in title.lower() for bad in UNSAFE_OR_NON_EN_KEYWORDS):
+                continue
+
+            dur = _parse_iso8601_duration(cdet.get("duration") or "")
             if not (config.MIN_SOURCE_DURATION <= dur <= config.MAX_SOURCE_DURATION):
-                return False, f"Duration {dur:.0f}s outside bounds.", None
+                continue
 
-            audio_urls = []
-            for af in data.get("adaptiveFormats") or []:
-                mtype = str(af.get("type") or "")
-                if mtype.startswith("audio/") and af.get("url"):
-                    audio_urls.append(af["url"])
-
-            return True, "Verified CC via Invidious", {
-                "video_id": video_id,
-                "url": f"https://www.youtube.com/watch?v={video_id}",
-                "title": str(data.get("title") or "").strip(),
-                "channel": str(data.get("author") or "Creator").strip(),
-                "license": lic,
+            verified_list.append({
+                "video_id": vid_id,
+                "url": f"https://www.youtube.com/watch?v={vid_id}",
+                "title": title,
+                "channel": str(snip.get("channelTitle") or "Creator").strip(),
+                "license": "Creative Commons Attribution (CC BY)",
                 "duration": dur,
-                "direct_audio_urls": audio_urls[:2],
-            }
+                "direct_audio_urls": [],
+            })
+
+        print(f"[YouTubeAPI] Verified {len(verified_list)} CC English comedy candidate(s) for '{query}'.")
+        return verified_list
+    except Exception as e:
+        print(f"[YouTubeAPI] Error: {str(e)[:140]}")
+        return []
+
+
+def _fallback_piped_audio_urls(video_id: str) -> list:
+    """يجلب روابط الصوت من Piped فقط عند الحاجة كمسار احتياطي."""
+    headers = {"User-Agent": config.HTTP_USER_AGENT}
+    nodes = list(config.PIPED_INSTANCES)
+    random.shuffle(nodes)
+    for base in nodes[:2]:
+        try:
+            r = requests.get(f"{base}/streams/{video_id}", headers=headers, timeout=10)
+            if r.status_code == 200:
+                streams = (r.json() or {}).get("audioStreams") or []
+                urls = [s["url"] for s in streams if isinstance(s, dict) and s.get("url")]
+                if urls:
+                    return urls[:2]
         except Exception:
             continue
-
-    # 2. التحقق عبر Piped
-    piped_nodes = list(config.PIPED_INSTANCES)
-    random.shuffle(piped_nodes)
-    for base in piped_nodes[:3]:
-        try:
-            r = requests.get(f"{base}/streams/{video_id}", headers=headers, timeout=14)
-            if r.status_code != 200:
-                continue
-            data = r.json()
-            lic = str(data.get("license") or "").strip()
-            if "creative commons" not in lic.lower():
-                return False, f"Not Creative Commons (license='{lic or 'Standard'}')", None
-            if data.get("livestream"):
-                return False, "Skipped live stream.", None
-
-            dur = float(data.get("duration") or 0.0)
-            if not (config.MIN_SOURCE_DURATION <= dur <= config.MAX_SOURCE_DURATION):
-                return False, f"Duration {dur:.0f}s outside bounds.", None
-
-            audio_urls = [
-                s["url"] for s in (data.get("audioStreams") or [])
-                if isinstance(s, dict) and s.get("url")
-            ]
-            return True, "Verified CC via Piped", {
-                "video_id": video_id,
-                "url": f"https://www.youtube.com/watch?v={video_id}",
-                "title": str(data.get("title") or "").strip(),
-                "channel": str(data.get("uploader") or "Creator").strip(),
-                "license": lic,
-                "duration": dur,
-                "direct_audio_urls": audio_urls[:2],
-            }
-        except Exception:
-            continue
-
-    return False, "Metadata/license nodes unreachable for this video.", None
+    return []
 
 
 # ==============================================================================
@@ -320,8 +271,8 @@ def _fetch_audio_and_transcribe(meta: dict, tmp_dir: str) -> tuple:
     """
     يجلب الصوت الخفيف عبر:
     1) خوادم Cobalt الوسيطة (وضع audio بدون كوكيز)
-    2) روابط الصوت المباشرة من Piped/Invidious
-    3) عملاء InnerTube (tv / visionos)
+    2) مسار Piped Audio الاحتياطي
+    3) عملاء InnerTube (tv / visionos / mweb)
     ثم يحوّله إلى 16kHz WAV ويفرغه بـ Faster-Whisper مع رصد ذروات ضحك الجمهور.
     """
     video_id = meta["video_id"]
@@ -338,9 +289,10 @@ def _fetch_audio_and_transcribe(meta: dict, tmp_dir: str) -> tuple:
     if cobalt_audio_url:
         audio_sources.append(("cobalt_audio", cobalt_audio_url))
 
-    # المسار 2: روابط الصوت المباشرة من Piped / Invidious
-    for u in meta.get("direct_audio_urls") or []:
-        audio_sources.append(("piped_invidious_audio", u))
+    # المسار 2: مسار Piped الاحتياطي فقط إذا لم يتوفر Cobalt
+    if not audio_sources:
+        for u in _fallback_piped_audio_urls(video_id):
+            audio_sources.append(("piped_audio", u))
 
     got_wav = False
     for src_name, stream_u in audio_sources:
@@ -364,7 +316,7 @@ def _fetch_audio_and_transcribe(meta: dict, tmp_dir: str) -> tuple:
         except Exception:
             pass
 
-    # المسار 3: احتياطي عبر yt-dlp InnerTube (tv / visionos)
+    # المسار 3: احتياطي عبر yt-dlp InnerTube (tv / visionos / mweb)
     if not got_wav:
         aud_tpl = os.path.join(tmp_dir, f"it_aud_{video_id}.%(ext)s")
         for client in ("tv", "visionos", "mweb"):
@@ -558,9 +510,12 @@ def _extract_segment_text(entries: list, start_s: float, end_s: float) -> str:
 
 def discover_and_select_comedy_clip(work_dir: str) -> dict:
     """
-    يبحث عبر Invidious & Piped عن فيديوهات كوميديا إنجليزية مرخّصة (Creative Commons)،
+    يبحث رسمياً عبر YouTube Data API v3 عن فيديوهات كوميديا إنجليزية مرخّصة (Creative Commons)،
     يجلب الصوت عبر Cobalt Relay، يرصد ذروات ضحك الجمهور، ويختار أضحك لقطة معتمدة للربح.
     """
+    if not config.YOUTUBE_API_KEY:
+        raise RuntimeError("YOUTUBE_API_KEY is missing in GitHub Secrets.")
+
     history = load_history()
     seen_ids = {h.get("source_video_id") for h in history[-60:] if h.get("source_video_id")}
     seen_ids.update(_SESSION_SEEN_IDS)
@@ -578,32 +533,23 @@ def discover_and_select_comedy_clip(work_dir: str) -> dict:
         if checked >= max_checks:
             break
 
-        print(f"[Research] Searching CC real comedy via open relays: '{q}'")
-        cands = _search_invidious_cc(q)
-        if not cands:
-            cands = _search_piped_cc(q)
+        print(f"[Research] Searching verified CC real comedy via YouTube API: '{q}'")
+        cands = _search_and_verify_youtube_api(q, seen_ids)
         random.shuffle(cands)
 
-        for cand in cands:
+        for meta in cands:
             if checked >= max_checks:
                 break
-            vid_id = cand["id"]
+            vid_id = meta["video_id"]
             if vid_id in seen_ids:
                 continue
             seen_ids.add(vid_id)
             _SESSION_SEEN_IDS.add(vid_id)
 
             checked += 1
-            print(f"[Research] Inspecting CC candidate #{checked}/{max_checks}: '{cand['title'][:55]}' ({vid_id})")
-
-            ok_meta, msg_meta, meta = _verify_cc_and_get_streams(vid_id)
-            if not ok_meta or not meta:
-                print(f"[Research] Skipped {vid_id}: {msg_meta}")
-                continue
-
             print(
-                f"[Research] VERIFIED CC VIDEO: '{meta['title'][:55]}' | "
-                f"Creator: {meta['channel']} | Duration: {meta['duration']:.0f}s"
+                f"[Research] Inspecting verified CC #{checked}/{max_checks}: '{meta['title'][:55]}' "
+                f"({vid_id}) | Creator: {meta['channel']} | Duration: {meta['duration']:.0f}s"
             )
 
             ok_aud, msg_aud, entries, laugh_peaks = _fetch_audio_and_transcribe(meta, scan_dir)
@@ -663,7 +609,7 @@ def discover_and_select_comedy_clip(work_dir: str) -> dict:
                 fp = str(proposal.get("topic_fingerprint") or f"cc_{vid_id}").strip()
 
                 episode = {
-                    "source_platform": "youtube_cc_cobalt",
+                    "source_platform": "youtube_api_cobalt",
                     "source_video_id": vid_id,
                     "source_url": meta["url"],
                     "media_url": meta["url"],
@@ -693,5 +639,5 @@ def discover_and_select_comedy_clip(work_dir: str) -> dict:
                 print(f"[Brain] Evaluation error on {vid_id}: {str(e)[:150]}")
 
     raise RuntimeError(
-        "Could not find a verified Creative Commons funny clip across open relay nodes."
+        "Could not find a verified English Creative Commons funny clip across YouTube API + Cobalt relays."
     )
