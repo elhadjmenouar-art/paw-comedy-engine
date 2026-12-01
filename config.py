@@ -14,24 +14,18 @@ PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
 BUFFER_API_KEY = os.getenv("BUFFER_API_KEY", "").strip()
+HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
 
 HTTP_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
-# --- نماذج Groq الافتراضية + الاكتشاف التلقائي للنماذج النشطة ---
 _DEFAULT_GROQ_TEXT_MODELS = [
     "llama-3.3-70b-versatile",
-    "meta-llama/llama-4-scout-17b-16e-instruct",
     "qwen/qwen3-32b",
     "openai/gpt-oss-120b",
     "llama-3.1-8b-instant",
-]
-
-_DEFAULT_GROQ_VISION_MODELS = [
-    "meta-llama/llama-4-scout-17b-16e-instruct",
-    "meta-llama/llama-4-maverick-17b-16e-instruct",
 ]
 
 
@@ -68,8 +62,9 @@ def _score_text_model(model_id: str) -> int:
 
 
 def _discover_groq_models(api_key: str) -> tuple:
+    """يكتشف فقط النماذج النشطة فعلياً في حسابك دون حقن نماذج افتراضية معطّلة (404)."""
     if not api_key:
-        return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS), []
+        return list(_DEFAULT_GROQ_TEXT_MODELS), [], []
 
     excluded_text = (
         "whisper", "tts", "playai", "orpheus", "guard", "safeguard",
@@ -88,7 +83,7 @@ def _discover_groq_models(api_key: str) -> tuple:
         )
         if resp.status_code != 200:
             print(f"[Config] Groq discovery HTTP {resp.status_code}: {resp.text[:160]}")
-            return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS), []
+            return list(_DEFAULT_GROQ_TEXT_MODELS), [], []
 
         raw_models = resp.json().get("data") or []
         active_ids = [
@@ -97,15 +92,16 @@ def _discover_groq_models(api_key: str) -> tuple:
             if m.get("id") and m.get("active", True) is not False
         ]
         if not active_ids:
-            return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS), []
+            return list(_DEFAULT_GROQ_TEXT_MODELS), [], []
 
         text_cands = [mid for mid in active_ids if not any(b in mid.lower() for b in excluded_text)]
         text_cands.sort(key=_score_text_model, reverse=True)
         selected_text = text_cands[:6] if text_cands else list(_DEFAULT_GROQ_TEXT_MODELS)
 
+        # لا نضيف نماذج رؤية افتراضية إلا إذا كانت فعلياً ضمن النماذج النشطة في الحساب
         vision_cands = [mid for mid in text_cands if any(h in mid.lower() for h in vision_hints)]
         vision_cands.sort(key=_score_text_model, reverse=True)
-        selected_vision = vision_cands[:4] or list(_DEFAULT_GROQ_VISION_MODELS)
+        selected_vision = vision_cands[:4]
 
         tts_cands = [
             mid for mid in active_ids
@@ -113,11 +109,11 @@ def _discover_groq_models(api_key: str) -> tuple:
         ]
 
         print(f"[Config] Auto-discovered {len(active_ids)} active Groq model(s).")
-        print(f"[Config] Text: {selected_text[:3]} | Vision: {selected_vision[:2]} | TTS: {tts_cands or 'Local Kokoro'}")
+        print(f"[Config] Text: {selected_text[:3]} | Vision: {selected_vision or 'None (OpenCV QA active)'} | TTS: {tts_cands or 'Local Kokoro'}")
         return selected_text, selected_vision, tts_cands
     except Exception as e:
         print(f"[Config] Groq discovery skipped ({str(e)[:120]}); using defaults.")
-        return list(_DEFAULT_GROQ_TEXT_MODELS), list(_DEFAULT_GROQ_VISION_MODELS), []
+        return list(_DEFAULT_GROQ_TEXT_MODELS), [], []
 
 
 GROQ_TEXT_MODELS, GROQ_VISION_MODELS, GROQ_TTS_MODELS = _discover_groq_models(GROQ_API_KEY)
@@ -136,7 +132,7 @@ EDGE_TTS_VOICES_BY_MODE = {
     "funny_animal_facts": ["en-US-BrianMultilingualNeural", "en-US-AndrewMultilingualNeural"],
 }
 
-# --- موضوعات النوع الأول (دبلجة أفكار الحيوانات - شاهد أولاً ثم اكتب) ---
+# --- موضوعات النوع الأول (دبلجة أفكار الحيوانات) ---
 PET_INNER_THOUGHTS_ANIMALS = [
     {"animal": "cat", "queries": ["funny cat", "cat playing", "kitten playful", "cat curious"]},
     {"animal": "dog", "queries": ["funny dog", "puppy playing", "golden retriever", "dog running"]},
