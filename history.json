@@ -56,5 +56,23 @@
     ],
     "source_channel": "Pixabay Creators",
     "topic_fingerprint": "cat_staring_blank_wall"
+  },
+  {
+    "date": "2026-12-01",
+    "filename": "comedy_20261201_232957_dog_sleeping_belly_up.mp4",
+    "mode": "weird_behavior_hook",
+    "animal": "dog",
+    "title": "Why Dogs Sleep Upside Down",
+    "source_platform": "pixabay_mode5_behavior",
+    "source_video_id": "px_234409",
+    "used_clip_ids": [
+      "px_234409",
+      "px_317860",
+      "px_131824",
+      "px_5631",
+      "px_139433"
+    ],
+    "source_channel": "Pixabay Creators",
+    "topic_fingerprint": "dog_sleeping_belly_up"
   }
 ]
