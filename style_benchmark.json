@@ -1,0 +1,94 @@
+{
+  "benchmark_version": "2.0",
+  "reference_styles": [
+    {
+      "id": "ref_1_single_dub",
+      "style": "active_single_dub",
+      "source_example": "Dusty Dubs - Go ahead, yeet me (24s)",
+      "core_rule": "ONLY use if Vision confirms strong changing animal action. Short sarcastic first-person lines grounded strictly in visible motion."
+    },
+    {
+      "id": "ref_2_mashup_dub",
+      "style": "mashup_pet_dubbing",
+      "source_example": "Dusty Dubs Animal Voiceover Mashup & OH My Funny Dog (17-20s)",
+      "core_rule": "3 to 4 rapid animal clips (4-6s each), distinct energetic voice per animal, instant 1-2 sentence joke per clip, zero dead air."
+    },
+    {
+      "id": "ref_5_behavior_hook",
+      "style": "weird_behavior_hook",
+      "source_example": "Whisker Wonders - Why You Should Never Pet a Cat With Huge Pupils (25s)",
+      "core_rule": "Scroll-stopping warning or curiosity hook in first 1.5s, rapid visual cuts every 2.5-4s explaining bizarre pet behavior, ends with a direct comment question."
+    }
+  ],
+  "pacing_targets": {
+    "min_duration_sec": 16.0,
+    "max_duration_sec": 29.0,
+    "ideal_words_per_sec_min": 2.3,
+    "ideal_words_per_sec_max": 3.8,
+    "mashup_clip_count": [3, 4],
+    "behavior_hook_beat_count": [5, 6]
+  },
+  "banned_ai_cliches": [
+    "mic drop",
+    "feathered",
+    "runway",
+    "dive in",
+    "buckle up",
+    "game changer",
+    "furry friend",
+    "furry friends",
+    "let's explore",
+    "in this video",
+    "hello guys",
+    "welcome back",
+    "did you know that",
+    "nature is amazing",
+    "believe it or not",
+    "prepare to be amazed",
+    "unleash",
+    "masterpiece",
+    "symphony",
+    "whimsical",
+    "embark on"
+  ],
+  "few_shot_scripts": {
+    "mashup_pet_dubbing": [
+      {
+        "title": "Animals Caught With Zero Regrets",
+        "hook_banner": "ANIMALS WITH ZERO REGRETS",
+        "beats": [
+          "Yeah, I stared straight at you while doing it. What are you gonna do, charge me rent?",
+          "Listen, I didn't steal the snack. It literally tripped and fell into my mouth.",
+          "Relax bro, I'm just inspecting this spot for safety violations.",
+          "Nobody saw that slip. Keep walking. We are still majestic."
+        ]
+      }
+    ],
+    "weird_behavior_hook": [
+      {
+        "title": "Why You Never Pet a Cat With Huge Eyes",
+        "hook_banner": "NEVER PET A CAT LIKE THIS",
+        "beats": [
+          "Never reach for your cat when their pupils suddenly turn completely black.",
+          "You think they're being cute, right? Nope, they just entered full hunter mode.",
+          "Their brain is flooding with adrenaline and every tiny movement looks like prey.",
+          "One slow pet right now and your hand becomes their favorite chew toy.",
+          "Give them ten seconds to calm down, or toss a toy to save your fingers.",
+          "Does your cat ever lock onto you with crazy eyes like this?"
+        ]
+      }
+    ],
+    "active_single_dub": [
+      {
+        "title": "He Really Thought Nobody Saw That",
+        "hook_banner": "BRO THOUGHT NOBODY SAW",
+        "beats": [
+          "Alright, coast is clear. Just act completely normal and nobody suspects a thing.",
+          "Wait, why are you holding that camera? You're ruining the whole operation.",
+          "Fine, judge me all you want. I pay zero bills in this house anyway.",
+          "I'm leaving now, and yes, I'm taking my dignity with me."
+        ]
+      }
+    ]
+  }
+}
