@@ -186,7 +186,6 @@ def _call_cloudflare_vision(image_bytes: bytes, system_prompt: str, user_prompt:
     }
     b64 = base64.b64encode(image_bytes).decode("ascii")
 
-    # 1) نقطة Cloudflare المتوافقة مع OpenAI (تدعم image_url رسمياً)
     oa_url = f"https://api.cloudflare.com/client/v4/accounts/{config.CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions"
     for model_id in ("@cf/meta/llama-3.2-11b-vision-instruct",):
         for _ in range(2):
@@ -229,7 +228,6 @@ def _call_cloudflare_vision(image_bytes: bytes, system_prompt: str, user_prompt:
                 print(f"[Mid-Scanner / CF-OA] note: {str(e)[:100]}")
                 break
 
-    # 2) نقطة Cloudflare Native لـ LLaVA (تقبل مصفوفة بايتات الصورة مباشرة)
     llava_url = f"https://api.cloudflare.com/client/v4/accounts/{config.CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/llava-hf/llava-1.5-7b-hf"
     try:
         resp = requests.post(
@@ -256,7 +254,6 @@ def _call_cloudflare_vision(image_bytes: bytes, system_prompt: str, user_prompt:
 
 
 def _call_hf_vision_json(image_bytes: bytes, system_prompt: str, user_prompt: str) -> dict:
-    """نماذج الرؤية مفتوحة المصدر على Hugging Face (Qwen2.5-VL) باستخدام HF_TOKEN المربوط مسبقاً."""
     if not config.HF_TOKEN:
         return {}
 
@@ -303,11 +300,6 @@ def _call_hf_vision_json(image_bytes: bytes, system_prompt: str, user_prompt: st
 
 
 def _verify_animal_with_hf_clip(image_bytes: bytes, target_animal: str) -> tuple:
-    """
-    فحص CLIP مفتوح المصدر (Zero-Shot) عبر HF_TOKEN:
-    يقارن الصورة رياضياً بين الحيوان المطلوب والحيوانات الدخيلة (نمر، ثعبان، سنجاب، صندوق كتابة).
-    يعيد: (is_verified_bool_or_None, reason_str)
-    """
     if not config.HF_TOKEN:
         return None, "no_hf_token"
     rule = ANIMAL_TAXONOMY_RULES.get(target_animal.lower())
@@ -344,7 +336,6 @@ def _verify_animal_with_hf_clip(image_bytes: bytes, target_animal: str) -> tuple
 
 
 def call_vision_json(image_bytes: bytes, system_prompt: str, user_prompt: str) -> dict:
-    # 1) Groq Vision (إن وُجد في الحساب)
     if config.GROQ_API_KEY and config.GROQ_VISION_MODELS:
         b64 = base64.b64encode(image_bytes).decode("ascii")
         headers = {"Authorization": f"Bearer {config.GROQ_API_KEY}", "Content-Type": "application/json"}
@@ -380,12 +371,10 @@ def call_vision_json(image_bytes: bytes, system_prompt: str, user_prompt: str) -
             if dm in config.GROQ_VISION_MODELS:
                 config.GROQ_VISION_MODELS.remove(dm)
 
-    # 2) Cloudflare Vision (بعد إصلاح صيغة الطلب)
     cf = _call_cloudflare_vision(image_bytes, system_prompt, user_prompt)
     if cf:
         return cf
 
-    # 3) Hugging Face Open-Source Vision (Qwen2.5-VL / Llama-Vision)
     return _call_hf_vision_json(image_bytes, system_prompt, user_prompt)
 
 
@@ -393,7 +382,6 @@ def call_vision_json(image_bytes: bytes, system_prompt: str, user_prompt: str) -
 # 2. فلتر وسوم Pixabay الصارم + السكانار الأوسط لجلب اللقطات وزاوية التصوير
 # ==============================================================================
 def _passes_taxonomy_filter(tags_str: str, target_animal: str) -> tuple:
-    """يرفض فوراً النمور والفهود والثعابين والسناجب والرسوم قبل تحميل المقطع أصلاً."""
     if not target_animal:
         return True, "no_target"
 
@@ -468,7 +456,6 @@ def search_pixabay_videos(query: str, per_page: int = 36, target_animal: str = "
         if not vid_id or not chosen or dur < 4.5:
             continue
 
-        # تفضيل الفيديوهات العمودية أو القريبة من المربع لأنها لا تقتطع رأس الحيوان عند القص لـ 9:16
         aspect = chosen["width"] / float(max(1, chosen["height"]))
         results.append({
             "pixabay_id": f"px_{vid_id}",
@@ -483,7 +470,6 @@ def search_pixabay_videos(query: str, per_page: int = 36, target_animal: str = "
             "is_vertical_friendly": aspect <= 1.25,
         })
 
-    # ترتيب: الفيديوهات العمودية/المناسبة أولاً مع تنويع بسيط
     verticals = [r for r in results if r["is_vertical_friendly"]]
     landscapes = [r for r in results if not r["is_vertical_friendly"]]
     random.shuffle(verticals[:12])
@@ -506,15 +492,10 @@ def download_pixabay_video(url: str, out_path: str) -> bool:
 
 
 def _detect_subject_anchor_2d(frame_bgr: np.ndarray, prev_gray: np.ndarray | None, target_animal: str = "") -> tuple:
-    """
-    يكشف مركز الحيوان ثنائي الأبعاد (X و Y) باستخدام كاشف وجوه القطط OpenCV + خريطة التباين والحركة
-    حتى لا يُقطع رأس الحيوان أو يخرج عن الإطار العمودي.
-    """
     small = cv2.resize(frame_bgr, (288, 162), interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     h, w = gray.shape
 
-    # 1) كاشف وجوه القطط المفتوح المصدر المدمج في OpenCV
     if target_animal.lower() == "cat":
         clf = _get_cat_cascade()
         if clf is not None:
@@ -525,23 +506,21 @@ def _detect_subject_anchor_2d(frame_bgr: np.ndarray, prev_gray: np.ndarray | Non
                 cy = (fy + fh * 0.48) / float(h)
                 return cx, cy, gray, True
 
-    # 2) خريطة التباين اللوني + الحواف + الحركة الفعلية (لتتبع جميع الحيوانات بدقة)
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
     edge_map = cv2.magnitude(gx, gy)
 
-    # تباين الخلفية عن المركز (Foreground Color Salience)
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
     border_mean = np.mean(np.concatenate([hsv[0, :, :], hsv[-1, :, :], hsv[:, 0, :], hsv[:, -1, :]], axis=0), axis=0)
     color_dist = np.linalg.norm(hsv - border_mean, axis=2)
 
-    if prev_gray is not None:
+    # حماية صارمة لتطابق أبعاد المصفوفة قبل حساب الفرق
+    if prev_gray is not None and prev_gray.shape == gray.shape:
         diff = cv2.absdiff(gray, prev_gray).astype(np.float32)
         energy = edge_map * 0.40 + color_dist * 0.35 + diff * 2.0
     else:
         energy = edge_map * 0.55 + color_dist * 0.45
 
-    # تجاهل الحواف القصوى جداً (حيث تظهر الشعارات عادة)
     mask = np.zeros_like(energy)
     mask[int(h * 0.06):int(h * 0.92), int(w * 0.06):int(w * 0.94)] = 1.0
     energy = energy * mask
@@ -555,20 +534,12 @@ def _detect_subject_anchor_2d(frame_bgr: np.ndarray, prev_gray: np.ndarray | Non
     cx = float(np.sum(np.sum(energy, axis=0) * xs) / total_e)
     cy = float(np.sum(np.sum(energy, axis=1) * ys) / total_e)
 
-    # جذب لطيف نحو المركز ومنطقة الرأس العليا (0.44) لمنع قص الرأس
     cx = 0.78 * cx + 0.22 * 0.5
     cy = 0.70 * cy + 0.30 * 0.44
     return cx, cy, gray, False
 
 
 def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: str) -> tuple:
-    """
-    السكانار الأوسط الشامل (قبل المونتاج):
-    1) فحص OpenCV: الوضوح، الحركة الفعلية، عدم الظلام، وتقييم زاوية وإطار الحيوان (Framing).
-    2) فحص الرؤية الحقيقية (Cloudflare Vision / HF Qwen-VL / HF CLIP):
-       يتأكد أن الحيوان مطابق 100% (قطة منزلية وليست نمراً أو ثعباناً)، الزاوية واضحة والرأس غير مقطوع،
-       ولا توجد كتابات أو علامات تجارية (مثل FELIX).
-    """
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         return False, "Cannot open clip", {}
@@ -582,7 +553,8 @@ def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: 
 
         laps, motions, cxs, cys = [], [], [], []
         face_hits = 0
-        prev_gray = None
+        prev_motion_gray = None
+        prev_anchor_gray = None
         mid_frame_bgr = None
 
         for frac in (0.12, 0.28, 0.46, 0.64, 0.82):
@@ -590,7 +562,7 @@ def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: 
             ok, frame = cap.read()
             if not ok or frame is None:
                 continue
-            if abs(frac - 0.46) < 0.05:
+            if mid_frame_bgr is None or abs(frac - 0.46) < 0.05:
                 mid_frame_bgr = frame.copy()
 
             small = cv2.resize(frame, (320, 180), interpolation=cv2.INTER_AREA)
@@ -599,14 +571,15 @@ def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: 
                 return False, "Dark/blank frame", {}
 
             laps.append(float(cv2.Laplacian(gray, cv2.CV_64F).var()))
-            if prev_gray is not None:
-                motions.append(float(np.mean(cv2.absdiff(gray, prev_gray))))
-            cx, cy, _, found_face = _detect_subject_anchor_2d(frame, prev_gray, target_animal)
+            if prev_motion_gray is not None and prev_motion_gray.shape == gray.shape:
+                motions.append(float(np.mean(cv2.absdiff(gray, prev_motion_gray))))
+            prev_motion_gray = gray
+
+            cx, cy, prev_anchor_gray, found_face = _detect_subject_anchor_2d(frame, prev_anchor_gray, target_animal)
             cxs.append(cx)
             cys.append(cy)
             if found_face:
                 face_hits += 1
-            prev_gray = gray
 
         if len(laps) < 4 or mid_frame_bgr is None:
             return False, "Unreadable frames", {}
@@ -620,11 +593,9 @@ def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: 
             return False, f"Blurry (Lap={avg_lap:.1f})", {}
         if avg_mot < 0.90:
             return False, f"Static/boring (Motion={avg_mot:.2f})", {}
-        # رفض اللقطات التي يكون فيها الحيوان ملتصقاً تماماً بالحد العلوي أو السفلي (تقطع رأسه)
         if avg_cy < 0.14 or avg_cy > 0.88:
             return False, f"Bad vertical framing (cy={avg_cy:.2f})", {}
 
-        # تجهيز صورة نظيفة للفحص البصري (Storyboard 2x2 أو الإطار الأوسط)
         rgb_mid = cv2.cvtColor(mid_frame_bgr, cv2.COLOR_BGR2RGB)
         im_mid = Image.fromarray(rgb_mid).resize((480, 270), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
@@ -635,7 +606,6 @@ def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: 
         rule = ANIMAL_TAXONOMY_RULES.get(target_animal.lower(), {})
         display_animal = rule.get("display", target_animal)
 
-        # أ) فحص Vision LLM (Cloudflare المُصلح -> HF Qwen2.5-VL -> Groq)
         vis = call_vision_json(
             mid_jpg,
             system_prompt=(
@@ -668,7 +638,6 @@ def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: 
                 return False, f"Vision detected text/logo: {vis.get('reason')}", {}
             vision_verdict = f"LLM_VERIFIED ({vis.get('detected_subject', target_animal)})"
         else:
-            # ب) فحص احتياطي رياضي فوري بـ Open-Source CLIP عبر HF_TOKEN
             clip_ok, clip_msg = _verify_animal_with_hf_clip(mid_jpg, target_animal)
             if clip_ok is False:
                 return False, clip_msg, {}
@@ -695,7 +664,6 @@ def find_verified_beat_clips(
     target_animal: str = "",
     safe_fallbacks: list = None,
 ) -> list:
-    """جلب وفحص لقطات كل جملة عبر السكانار الأوسط الصارم (نفس الحيوان + زاوية جيدة + بدون نصوص)."""
     clip_dir = os.path.join(work_dir, "beat_clips")
     os.makedirs(clip_dir, exist_ok=True)
     used_this_ep = set(seen_ids)
@@ -707,7 +675,6 @@ def find_verified_beat_clips(
         q_fb = str(beat.get("fallback_query") or fallbacks[b_idx % len(fallbacks)]).strip()
         spoken = str(beat.get("spoken_line") or "").strip()
 
-        # تجميع مرشحين نظيفين بعد اجتياز فلتر الوسوم الصارم
         query_chain = [q_primary, q_fb] + [f for f in fallbacks if f not in (q_primary, q_fb)]
         candidates = []
         seen_local = set()
@@ -756,7 +723,6 @@ def find_verified_beat_clips(
 
 # ==============================================================================
 # 3. محرك الصوت الاحترافي (Microsoft Edge-TTS العصبي أولاً -> Kokoro Heart/Bella)
-#    + حذف موسيقى الـ sin البدائية واستبدالها بخلفية دافئة ناعمة جداً (-29 dB)
 # ==============================================================================
 def _get_kokoro():
     global _KOKORO_INSTANCE, _KOKORO_TRIED
@@ -787,7 +753,6 @@ def _write_float_wav(samples: np.ndarray, sample_rate: int, out_wav: str):
 
 
 def _tts_edge(text: str, voice: str, out_wav: str) -> bool:
-    """أفضل أصوات السرد المجانية على GitHub (Microsoft Neural Voices) بنبرة حيوية دافئة."""
     try:
         import edge_tts
         tmp_mp3 = out_wav + ".mp3"
@@ -817,7 +782,6 @@ def _tts_kokoro(text: str, voice: str, out_wav: str, speed: float = 1.02) -> boo
         if samples is None or len(samples) < int(sr * 0.25):
             return False
         _write_float_wav(samples, sr, out_wav)
-        # إعادة التعيين إلى 44100Hz لضمان التوافق التام عند الدمج
         tmp44 = out_wav + ".44k.wav"
         res = _run_ffmpeg(["ffmpeg", "-y", "-i", out_wav, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", tmp44], timeout=25)
         if res.returncode == 0 and os.path.exists(tmp44):
@@ -829,7 +793,6 @@ def _tts_kokoro(text: str, voice: str, out_wav: str, speed: float = 1.02) -> boo
 
 
 def _trim_silence_gently(in_wav: str, out_wav: str) -> float:
-    """قص لطيف جداً للصمت الميت فقط دون لمس نهايات الحروف."""
     res = _run_ffmpeg([
         "ffmpeg", "-y", "-i", in_wav,
         "-af", (
@@ -849,15 +812,10 @@ def _trim_silence_gently(in_wav: str, out_wav: str) -> float:
 
 
 def _generate_warm_ambient_pad_wav(duration_sec: float, out_wav: str) -> bool:
-    """
-    خلفية موسيقية دافئة وناعمة جداً (Warm Lo-Fi Ambient Pad) مفلترة على 420Hz ومخلوطة تحت الصوت (-29 dB)
-    — بدون أي رنات أو نبضات sin مزعجة.
-    """
     sr = 44100
     n = max(sr, int(round(duration_sec * sr)))
     t = np.linspace(0.0, duration_sec, n, dtype=np.float32)
 
-    # أربع كوردات دافئة متدرجة بنعومة (C maj7 -> A min7 -> F maj7 -> G6)
     chords = [
         (130.81, 164.81, 196.00, 246.94),
         (110.00, 164.81, 196.00, 261.63),
@@ -872,18 +830,16 @@ def _generate_warm_ambient_pad_wav(duration_sec: float, out_wav: str) -> bool:
     for bi in range(n_bars):
         s = bi * bar_samples
         e = min(n, s + bar_samples)
-        if s >= n:
-            break
         ln = e - s
+        if ln <= 0:
+            break
         lt = t[s:e] - t[s]
-        # تنعيم الانتقال بين الكوردات (crossfade ناعم)
         env = np.minimum(1.0, lt / 0.65) * np.minimum(1.0, (lt[-1] - lt + 0.01) / 0.65)
         chord_sig = np.zeros(ln, dtype=np.float32)
         for freq in chords[bi % len(chords)]:
             chord_sig += np.sin(2.0 * np.pi * freq * lt)
         pad[s:e] += (chord_sig / 4.0) * env
 
-    # تنعيم البداية والنهاية
     fade = min(int(sr * 0.6), n // 4)
     if fade > 0:
         pad[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
@@ -904,14 +860,12 @@ def _generate_warm_ambient_pad_wav(duration_sec: float, out_wav: str) -> bool:
 
 def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
     sr = 44100
-    # أفضل أصوات السرد الطبيعي الحيوي لـ YouTube Shorts
     edge_voice = random.choice([
         "en-US-AndrewMultilingualNeural",
         "en-US-AvaMultilingualNeural",
         "en-US-BrianMultilingualNeural",
         "en-US-EmmaMultilingualNeural",
     ])
-    # أفضل صوتين فقط في Kokoro كاحتياطي (استبعاد am_adam الجاف)
     kokoro_voice = random.choice(["af_heart", "af_bella"])
 
     locked_engine_name = None
@@ -981,7 +935,6 @@ def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
     voice_clean_wav = os.path.join(work_dir, "voice_only_clean.wav")
     _write_float_wav(voice_only, sr, voice_clean_wav)
 
-    # نسخة نقية 16kHz لـ Whisper لضمان دقة توقيت الكلمات
     audio_whisper = os.path.join(work_dir, "audio_whisper_16k.wav")
     _run_ffmpeg([
         "ffmpeg", "-y", "-i", voice_clean_wav,
@@ -989,7 +942,6 @@ def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
         audio_whisper,
     ], timeout=40)
 
-    # معالجة استوديو للصوت البشري (وضوح ودفء) ثم دمجه مع الخلفية الهادئة جداً
     voice_studio_wav = os.path.join(work_dir, "voice_studio.wav")
     res_v = _run_ffmpeg([
         "ffmpeg", "-y", "-i", voice_clean_wav,
@@ -1027,7 +979,7 @@ def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
 
 
 # ==============================================================================
-# 4. الترجمة المتزامنة بلا أي تداخل سطور (إصلاح نهائي لمشكلة الثانية 00:10)
+# 4. الترجمة المتزامنة بلا أي تداخل سطور
 # ==============================================================================
 def _get_whisper_model():
     global _WHISPER_MODEL
@@ -1090,14 +1042,14 @@ def _align_script_words_to_whisper(whisper_words: list, script_text: str) -> lis
             for k, si in enumerate(range(j1, j2)):
                 aligned.append((script_tokens[si], prev_end + k * step, prev_end + (k + 1) * step))
 
-    # ضمان تسلسل زمني تصاعدي صارم لكل كلمة
     monotonic = []
-    last_t = 0.0
-    for txt, ws, we in (aligned if len(aligned) >= int(len(script_tokens) * 0.7) else whisper_words):
-        s_t = max(last_t, float(ws))
+    last_s = -1.0
+    src_list = aligned if len(aligned) >= int(len(script_tokens) * 0.7) else whisper_words
+    for txt, ws, we in src_list:
+        s_t = max(0.0, float(ws)) if last_s < 0 else max(last_s + 0.03, float(ws))
         e_t = max(s_t + 0.05, float(we))
         monotonic.append((txt, s_t, e_t))
-        last_t = s_t
+        last_s = s_t
     return monotonic
 
 
@@ -1132,7 +1084,6 @@ def generate_dynamic_ass(audio_whisper_wav: str, ass_path: str, script_text: str
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
 
-    # تقسيم نظيف يحترم نهاية الجمل (. ! ?) فلا يدمج نهاية جملة ببداية جملة جديدة
     chunks, cur = [], []
     for item in words:
         cur.append(item)
@@ -1160,11 +1111,11 @@ def generate_dynamic_ass(audio_whisper_wav: str, ass_path: str, script_text: str
                     styled_parts.append(up)
             events.append({"start": w_start, "end": end_t, "text": " ".join(styled_parts)})
 
-    # ضمان رياضي صارم: مستحيل أن يتداخل سطران في الزمن (end[i] <= start[i+1] - 0.01)
+    # منع تداخل أي سطرين في الزمن رياضياً 100%
     for i in range(len(events) - 1):
         next_start = events[i + 1]["start"]
-        if events[i]["end"] > next_start - 0.01:
-            events[i]["end"] = max(events[i]["start"] + 0.03, next_start - 0.01)
+        if events[i]["end"] >= next_start:
+            events[i]["end"] = next_start - 0.01
 
     lines = [header]
     for ev in events:
@@ -1257,7 +1208,6 @@ def _render_single_tracked_segment(
             raw_cxs.append(raw_cxs[-1])
             raw_cys.append(raw_cys[-1])
 
-        # تنعيم ثنائي الاتجاه لمسار الكاميرا (حركة سينمائية هادئة بدون اهتزاز)
         smooth_cxs, smooth_cys = list(raw_cxs), list(raw_cys)
         alpha = 0.07
         for i in range(1, n_out):
@@ -1392,7 +1342,6 @@ def render_smart_vertical_video(episode: dict, beat_timings: list, total_dur: fl
         print(f"[VideoTrack] Rendering 2D-tracked segment {idx+1}/{len(beat_timings)} ({bt['duration']:.2f}s)...", flush=True)
         clip_mp4 = beat_clips[idx]["local_path"]
         badge = str(beats[idx].get("beat_badge") or "").strip()
-        # زوم خفيف ومحسوب يمنع قطع رأس الحيوان
         z0, z1 = (1.02, 1.07) if bt["is_punchline"] else (1.00, 1.04)
         seg_out = os.path.join(work_dir, f"seg_{idx}.mp4")
         st = _render_single_tracked_segment(
@@ -1488,7 +1437,7 @@ def render_glass_overlay_png(out_png: str, hook_banner: str):
 
 
 # ==============================================================================
-# 7. الفحص البصري النهائي لشبكة 6 لقطات (تأكيد تطابق الحيوان وعدم وجود عيوب)
+# 7. الفحص البصري النهائي لشبكة 6 لقطات
 # ==============================================================================
 def verify_final_contact_sheet(grid_bytes: bytes, episode: dict) -> tuple:
     target_animal = str(episode.get("animal") or "pet")
