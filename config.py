@@ -1,4 +1,5 @@
 import os
+import random
 import requests
 
 
@@ -13,8 +14,10 @@ def _env_bool(name: str, default: bool = False) -> bool:
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 BUFFER_API_KEY = os.getenv("BUFFER_API_KEY", "").strip()
 
-# هوية طلبات قياسية محترمة لواجهات Internet Archive و Wikimedia Commons
-HTTP_USER_AGENT = "PawComedyEngine/4.0 (https://github.com/paw-comedy-engine; automated-cc-shorts)"
+HTTP_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 # --- قائمة احتياطية لنماذج Groq ---
 _DEFAULT_GROQ_TEXT_MODELS = [
@@ -127,29 +130,74 @@ def _discover_groq_models(api_key: str) -> tuple:
 
 GROQ_TEXT_MODELS, GROQ_VISION_MODELS = _discover_groq_models(GROQ_API_KEY)
 
-# --- استعلامات المصادر المفتوحة للكوميديا الواقعية ---
-ARCHIVE_COMEDY_QUERIES = [
-    '"stand up comedy"',
-    '"stand-up comedy"',
-    '"comedy show" funny',
-    '"improv comedy"',
-    '"comedy podcast"',
-    '"open mic" comedy',
-    'comedian monologue funny',
+# --- خوادم Cobalt الوسيطة وواجهات Piped / Invidious للعبور إلى يوتيوب بدون كوكيز ---
+_DEFAULT_COBALT_INSTANCES = [
+    "https://cobalt-api.meowing.de",
+    "https://cobalt-backend.canine.tools",
+    "https://capi.3kh0.net",
+    "https://cobalt.kwiatekmiki.com",
+    "https://api.cobalt.tools",
 ]
 
-WIKIMEDIA_COMEDY_QUERIES = [
-    "stand-up comedy",
-    "comedy show funny",
-    "comedian performance",
-    "improv comedy",
+PIPED_INSTANCES = [
+    "https://pipedapi.kavin.rocks",
+    "https://pipedapi.adminforge.de",
+    "https://api.piped.private.coffee",
+    "https://pipedapi.drgns.space",
+    "https://pipedapi.smnz.de",
 ]
 
-DAILYMOTION_COMEDY_QUERIES = [
+INVIDIOUS_INSTANCES = [
+    "https://inv.nadeko.net",
+    "https://invidious.nerdvpn.de",
+    "https://iv.datura.network",
+    "https://invidious.jing.rocks",
+    "https://invidious.privacyredirect.com",
+]
+
+
+def discover_cobalt_instances() -> list:
+    """يكتشف خوادم Cobalt النشطة تلقائياً مع دمج القائمة الاحتياطية وتدويرها."""
+    urls = list(_DEFAULT_COBALT_INSTANCES)
+    try:
+        resp = requests.get(
+            "https://instances.cobalt.best/api/instances.json",
+            headers={"User-Agent": HTTP_USER_AGENT},
+            timeout=6,
+        )
+        if resp.status_code == 200 and isinstance(resp.json(), list):
+            live = []
+            for item in resp.json():
+                if not isinstance(item, dict):
+                    continue
+                if item.get("online") and item.get("api") and not item.get("auth"):
+                    api_url = str(item["api"]).strip().rstrip("/")
+                    if not api_url.startswith("http"):
+                        api_url = "https://" + api_url
+                    if api_url not in live:
+                        live.append(api_url)
+            if live:
+                random.shuffle(live)
+                urls = live[:6] + [u for u in urls if u not in live]
+    except Exception:
+        random.shuffle(urls)
+    return urls
+
+
+COBALT_INSTANCES = discover_cobalt_instances()
+
+# --- استعلامات الكوميديا الواقعية الإنجليزية المرخّصة (Creative Commons) ---
+CC_COMEDY_QUERIES = [
     "stand up comedy crowd work",
-    "funny stand up comedian",
+    "funny stand up comedy club",
     "comedy podcast funny moment",
-    "funny street interview",
+    "clean stand up comedy hilarious",
+    "dating relationships stand up comedy",
+    "improv comedy funny scene",
+    "funny street interview comedy",
+    "work boss stand up comedy",
+    "parenting family stand up comedy",
+    "comedy open mic best set",
 ]
 
 # --- مسارات العمل والتحكم بالطابور ---
@@ -167,6 +215,10 @@ FPS = 30
 MIN_DURATION = 18.0
 MAX_DURATION = 46.0
 TARGET_LUFS = -14.0
+
+# --- حدود الفيديوهات المصدرية (75 ثانية إلى 35 دقيقة) ---
+MIN_SOURCE_DURATION = 75
+MAX_SOURCE_DURATION = 2100
 
 # --- ضوابط العقل المدبر وسكانار الجودة ---
 MIN_BRAIN_QA_SCORE = 7
