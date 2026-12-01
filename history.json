@@ -24,5 +24,19 @@
     "scenario_id": "friend_borrowing_food",
     "pov_banner": "POV: Friend Claims No Fries, Steals Half",
     "topic_fingerprint": "fries_friend_meme"
+  },
+  {
+    "date": "2026-12-01",
+    "filename": "comedy_20261201_153337_parrot_boss_vibes.mp4",
+    "mode": "pet_inner_thoughts",
+    "animal": "parrot",
+    "title": "Parrot Takes Over the Jungle Runway",
+    "source_platform": "pixabay_original_comedy",
+    "source_video_id": "px_360425",
+    "used_clip_ids": [
+      "px_360425"
+    ],
+    "source_channel": "Engin_Akyurt",
+    "topic_fingerprint": "parrot_boss_vibes"
   }
 ]
