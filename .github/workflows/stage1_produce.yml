@@ -48,25 +48,49 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install FFmpeg & Fonts
+      - name: Install FFmpeg, Fonts & eSpeak-NG
         if: steps.early_check.outputs.should_run == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng curl
 
-      - name: Install Dependencies (Cobalt Relay, InnerTube, Whisper & OpenCV)
+      - name: Cache Kokoro-82M Neural Voice Models
+        if: steps.early_check.outputs.should_run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: kokoro_models
+          key: kokoro-82m-v1.0
+
+      - name: Ensure Kokoro-82M Model Files
+        if: steps.early_check.outputs.should_run == 'true'
+        run: |
+          mkdir -p kokoro_models
+          if [ ! -s kokoro_models/kokoro-v1.0.onnx ]; then
+            curl -fL --retry 3 --connect-timeout 20 \
+              -o kokoro_models/kokoro-v1.0.onnx \
+              https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx || rm -f kokoro_models/kokoro-v1.0.onnx
+          fi
+          if [ ! -s kokoro_models/voices-v1.0.bin ]; then
+            curl -fL --retry 3 --connect-timeout 20 \
+              -o kokoro_models/voices-v1.0.bin \
+              https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin || rm -f kokoro_models/voices-v1.0.bin
+          fi
+          ls -lh kokoro_models/
+
+      - name: Install Dependencies (Kokoro, Whisper, OpenCV & Edge-TTS)
         if: steps.early_check.outputs.should_run == 'true'
         run: |
           pip install --upgrade pip
-          pip install -U requests "yt-dlp[default]" yt-dlp-ejs faster-whisper opencv-python-headless numpy pillow
-          pip install -U pybalt || true
+          pip install -U requests faster-whisper opencv-python-headless numpy pillow edge-tts
+          pip install -U kokoro-onnx || true
 
-      - name: Run YouTube API + Cobalt Real Comedy Production & 6-Layer QA Scanner
+      - name: Run Dual-Mode Pet Comedy Engine & 5-Gate QA Scanner
         if: steps.early_check.outputs.should_run == 'true'
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
-          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: python -u video_and_qa.py
 
       - name: Commit QA-Approved Video & History to Queue
@@ -77,7 +101,7 @@ jobs:
           [ -d Ready_To_Publish ] && git add Ready_To_Publish
           [ -f history.json ] && git add history.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(stage1): add QA-approved real comedy Short to queue"
+            git commit -m "chore(stage1): add QA-approved animal comedy Short to queue"
             git pull --rebase origin HEAD
             git push
           else
