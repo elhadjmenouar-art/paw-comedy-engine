@@ -74,5 +74,24 @@
     ],
     "source_channel": "Pixabay Creators",
     "topic_fingerprint": "dog_sleeping_belly_up"
+  },
+  {
+    "date": "2026-12-02",
+    "filename": "behavior_20261202_094527_cat_huge_pupils_never_pet.mp4",
+    "mode": "weird_behavior_hook",
+    "animal": "cat",
+    "title": "Never Pet a Cat With Black Pupils",
+    "source_platform": "pixabay_mode5_viral",
+    "source_video_id": "px_174344",
+    "used_clip_ids": [
+      "px_174344",
+      "px_205450",
+      "px_46230",
+      "px_132065",
+      "px_377859",
+      "px_125485"
+    ],
+    "source_channel": "Pixabay Creators",
+    "topic_fingerprint": "cat_huge_pupils_never_pet"
   }
 ]
