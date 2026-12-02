@@ -116,7 +116,7 @@ def _upload_0x0(video_path: str) -> str:
     with open(video_path, "rb") as f:
         resp = requests.post(
             "https://0x0.st",
-            headers={"User-Agent": "PawComedyPublisher/1.0"},
+            headers={"User-Agent": "CortexLabPublisher/1.0"},
             files={"file": (os.path.basename(video_path), f, "video/mp4")},
             timeout=90,
         )
@@ -170,7 +170,7 @@ class BufferGraphQLClient:
         self.headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "PawComedyPublisher/1.0",
+            "User-Agent": "CortexLabPublisher/1.0",
         }
         self._type_cache = {}
 
@@ -249,7 +249,6 @@ class BufferGraphQLClient:
 
     def discover_channels(self) -> list:
         """يكتشف جميع القنوات النشطة المربوطة بحسابك في Buffer تلقائياً."""
-        # المحاولة 1: مسار المنظمات القياسي (account -> organizations -> channels)
         org_q = """
         query {
           account {
@@ -281,7 +280,6 @@ class BufferGraphQLClient:
                 """
                 ch_res = self.execute(ch_q, {"orgId": org_id})
                 if ch_res.get("errors"):
-                    # بديل في حال كان نوع المتغير ID! بدلاً من OrganizationId!
                     ch_q_alt = """
                     query GetChannelsAlt($orgId: ID!) {
                       channels(input: { organizationId: $orgId }) {
@@ -301,7 +299,6 @@ class BufferGraphQLClient:
         except Exception as e:
             print(f"[Buffer] Primary channel discovery note: {e}")
 
-        # المحاولة 2 (الاحتياطية): جلب القنوات مباشرة بدون متغير منظمة
         if not channels:
             try:
                 direct_q = "{ channels { id name service displayName isDisconnected } }"
@@ -350,7 +347,6 @@ class BufferGraphQLClient:
             for f in (input_info.get("inputFields") or [])
         }
 
-        # بناء selection set ديناميكي يطابق أنواع الاستجابة الفعلية (Success + Errors)
         selections = ["__typename"]
         if return_info.get("kind") in ("UNION", "INTERFACE") and return_info.get("possibleTypes"):
             for pt in return_info["possibleTypes"]:
@@ -391,12 +387,12 @@ class BufferGraphQLClient:
         svc = service.lower()
         if "youtube" in svc and "youtube" in meta_fields:
             yt_info = self.inspect_type(meta_fields["youtube"])
-            yt_fields = {f["name"] for f in (yt_info.get("inputFields") or [])}
+            yt_fields = {f["name"]: self._unwrap_type_name(f.get("type")) for f in (yt_info.get("inputFields") or [])}
             yt_meta = {}
             if "title" in yt_fields:
                 yt_meta["title"] = title[:95]
             if "categoryId" in yt_fields:
-                yt_meta["categoryId"] = "23"  # فئة الكوميديا في يوتيوب
+                yt_meta["categoryId"] = "28"  # Science & Technology
             if "madeForKids" in yt_fields:
                 yt_meta["madeForKids"] = False
             if "privacy" in yt_fields:
@@ -405,7 +401,7 @@ class BufferGraphQLClient:
 
         if "pinterest" in svc and "pinterest" in meta_fields:
             pin_info = self.inspect_type(meta_fields["pinterest"])
-            pin_fields = {f["name"] for f in (pin_info.get("inputFields") or [])}
+            pin_fields = {f["name"]: self._unwrap_type_name(f.get("type")) for f in (pin_info.get("inputFields") or [])}
             pin_meta = {}
             if "title" in pin_fields:
                 pin_meta["title"] = title[:95]
@@ -426,7 +422,6 @@ class BufferGraphQLClient:
         in_fields = schema_info["input_fields"]
         svc = service.lower()
 
-        # تكييف طول النص حسب المنصة
         if svc in ("twitter", "x"):
             text_body = f"{title}\n\n{description}"[:265]
         elif "threads" in svc:
@@ -509,10 +504,9 @@ def _load_oldest_queued_item() -> tuple:
             metadata = json.load(f)
 
     title = (metadata.get("title") or os.path.splitext(os.path.basename(video_path))[0]).strip()
-    desc = (metadata.get("description") or f"{title} #shorts #funnyanimals").strip()
+    desc = (metadata.get("description") or f"{title} #shorts #satisfying #simulation #polyrhythm").strip()
     pinned = (metadata.get("pinned_comment") or "").strip()
 
-    # دمج سؤال التفاعل داخل الوصف إذا لم يكن مضمّناً لرفع التعليقات والـ Watch Time
     if pinned and pinned.lower() not in desc.lower():
         full_desc = f"{desc}\n\n💬 {pinned}"
     else:
@@ -545,12 +539,15 @@ def main():
         print("[Publisher] Ready_To_Publish queue is empty. Fast Early-Exit.")
         sys.exit(0)
 
-    print(f"[Publisher] Selected oldest queued video: {video_path} | Title: {meta['title']}")
+    opt_slot = meta.get("optimal_publish_utc") or "Buffer schedule queue"
+    print(
+        f"[Publisher] Selected oldest queued video: {video_path} | "
+        f"Title: {meta['title']} | Target Peak Slot: {opt_slot}"
+    )
 
     if not _check_local_mp4_ftyp(video_path):
         raise RuntimeError(f"Local video failed MP4 ftyp integrity check: {video_path}")
 
-    # 1. الاتصال بـ Buffer واكتشاف القنوات وبنية الـ Schema تلقائياً
     client = BufferGraphQLClient(config.BUFFER_API_KEY)
     channels = client.discover_channels()
     if not channels:
@@ -576,7 +573,6 @@ def main():
 
     schema_info = client.discover_create_post_schema()
 
-    # 2. رفع الفيديو عبر جسر الاستضافة المؤقتة بفحص ftyp والتبديل التلقائي عند رفض أي رابط
     yt_channel = yt_channels[0]
     published_yt = False
     verified_url = None
@@ -603,10 +599,9 @@ def main():
     if not published_yt:
         raise RuntimeError(f"Failed to schedule YouTube Short on Buffer. Last error: {last_yt_err}")
 
-    # 3. ترويج عضوي تلقائي على القنوات المجانية الإضافية المربوطة في Buffer (اختياري دون تعطيل النشر)
     for ch in promo_channels:
         svc = str(ch.get("service", "social"))
-        print(f"[Promo] Cross-posting to free Buffer channel: {svc} ({ch.get('displayName') or ch.get('name')})...")
+        print(f"[Promo] Cross-posting to linked Buffer channel: {svc} ({ch.get('displayName') or ch.get('name')})...")
         ok, info = client.schedule_video_post(
             schema_info=schema_info,
             channel_id=ch["id"],
@@ -620,7 +615,6 @@ def main():
         else:
             print(f"[Promo] Non-fatal skip on {svc}: {info}")
 
-    # 4. تنظيف المستودع تلقائياً بعد تأكيد الجدولة
     _cleanup_published_files(video_path, meta_path)
     print("[Publisher] Stage 2 completed cleanly.")
 
