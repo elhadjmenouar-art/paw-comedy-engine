@@ -1,0 +1,36 @@
+{
+  "filename": "illusion_20261202_194348_cylinder_lattice.mp4",
+  "created_at": "2026-12-02 19:43 UTC",
+  "mode": "kinetic_optical_illusion",
+  "illusion_id": "cylinder_lattice",
+  "palette_id": "emerald_ice",
+  "tts_engine": "edge_tts:en-US-ChristopherNeural",
+  "title": "Can You Flip This Spinning Cylinder in Seconds?",
+  "hook_banner": "SPIN THAT CYLINDER BACK",
+  "description": "Watch your mind twist the cylinder in seconds. #shorts #opticalillusion #braintricks #science",
+  "pinned_comment": "Did you see the front wall first or the background? Let us know!",
+  "source_platform": "procedural_3d_engine",
+  "source_license": "100% Original Procedural Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 17.26,
+  "topic_fingerprint": "cylinder_lattice_emerald_ice_597999",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "illusion_id": "cylinder_lattice",
+    "palette_id": "emerald_ice",
+    "fps": 60,
+    "frames": 1036,
+    "avg_roi_brightness": 18.56,
+    "avg_roi_motion": 10.93
+  },
+  "qa_report": {
+    "duration_sec": 17.26,
+    "mean_volume_db": -18.2,
+    "transcribed_words": 54,
+    "words_per_sec": 3.13,
+    "max_caption_px": 794,
+    "final_center_brightness": 23.51,
+    "final_center_motion": 13.08,
+    "final_header_brightness": 18.6
+  }
+}
