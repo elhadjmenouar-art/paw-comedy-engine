@@ -29,51 +29,31 @@ def count_queued_videos() -> int:
 
 def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", text.lower()).strip("_")
-    return slug[:36] or "optical_illusion"
+    return slug[:36] or "physics_sim"
 
 
-def _check_captions_start_early(ass_path: str) -> bool:
-    if not os.path.exists(ass_path):
-        return False
-    pattern = re.compile(r"^Dialogue:\s*1,(\d+):(\d+):(\d+)\.(\d+),")
-    with open(ass_path, "r", encoding="utf-8") as f:
-        for line in f:
-            m = pattern.match(line)
-            if m:
-                h, mn, sec, cs = map(int, m.groups())
-                if (h * 3600 + mn * 60 + sec + cs / 100.0) <= 2.2:
-                    return True
-    return False
-
-
-def _opencv_final_illusion_scan(video_path: str, duration: float) -> tuple:
-    """
-    بوابة الفحص البصري النهائي للفيديو المدمج:
-    تتحقق من أن الخدعة واضحة ومتوهجة في مركز الشاشة وأن الحركة مستمرة ولا توجد إطارات مكسورة.
-    """
+def _opencv_final_scan(video_path: str, duration: float) -> tuple:
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
-        return False, "OpenCV could not open rendered video."
+        return False, "OpenCV could not open final rendered video."
 
     try:
-        sample_count = 14
-        step = max(0.3, (duration - 0.6) / sample_count)
+        sample_count = 16
+        step = max(0.4, (duration - 1.0) / sample_count)
         center_means, center_motions, header_means = [], [], []
         prev_gray = None
 
         for i in range(sample_count):
-            t_sec = min(duration - 0.2, 0.3 + i * step)
+            t_sec = min(duration - 0.3, 0.4 + i * step)
             cap.set(cv2.CAP_PROP_POS_MSEC, t_sec * 1000.0)
             ok, frame = cap.read()
             if not ok or frame is None:
                 continue
 
-            # فحص منطقة العنوان العلوي
-            top_roi = cv2.cvtColor(frame[140:420, 120:960], cv2.COLOR_BGR2GRAY)
+            top_roi = cv2.cvtColor(frame[170:370, 80:1000], cv2.COLOR_BGR2GRAY)
             header_means.append(float(np.mean(top_roi)))
 
-            # فحص منطقة الخدعة المركزية
-            mid_roi = cv2.resize(frame[500:1340, 120:960], (210, 210), interpolation=cv2.INTER_AREA)
+            mid_roi = cv2.resize(frame[450:1430, 80:1000], (200, 220), interpolation=cv2.INTER_AREA)
             gray = cv2.cvtColor(mid_roi, cv2.COLOR_BGR2GRAY)
             center_means.append(float(np.mean(gray)))
 
@@ -81,40 +61,34 @@ def _opencv_final_illusion_scan(video_path: str, duration: float) -> tuple:
                 center_motions.append(float(np.mean(cv2.absdiff(gray, prev_gray))))
             prev_gray = gray
 
-        if len(center_means) < 8:
+        if len(center_means) < 10:
             return False, "Too few readable frames during final OpenCV scan."
 
+        avg_header = float(np.mean(header_means))
         avg_center_b = float(np.mean(center_means))
         avg_center_m = float(np.mean(center_motions)) if center_motions else 0.0
-        avg_header_b = float(np.mean(header_means)) if header_means else 0.0
 
-        if avg_header_b < 2.0:
-            return False, f"Top headline appears missing/blank (header_b={avg_header_b:.2f})."
+        if avg_header < 2.0:
+            return False, f"Top hook header missing/blank (header_b={avg_header:.2f})."
         if avg_center_b < config.MIN_ROI_BRIGHTNESS:
-            return False, f"Center illusion too dim/blank (brightness={avg_center_b:.2f})."
+            return False, f"Simulation area too dim/blank (brightness={avg_center_b:.2f})."
         if avg_center_m < config.MIN_ROI_MOTION:
-            return False, f"Center illusion appears static/frozen (motion={avg_center_m:.2f})."
+            return False, f"Simulation appears static/frozen (motion={avg_center_m:.2f})."
 
         return True, {
+            "final_header_brightness": round(avg_header, 2),
             "final_center_brightness": round(avg_center_b, 2),
             "final_center_motion": round(avg_center_m, 2),
-            "final_header_brightness": round(avg_header_b, 2),
         }
     finally:
         cap.release()
 
 
-def qa_scan_final_video(
-    video_path: str,
-    ass_path: str,
-    words: list,
-    max_line_px: int,
-    episode: dict,
-) -> tuple:
+def qa_scan_final_video(video_path: str, episode: dict, render_stats: dict) -> tuple:
     report = {}
 
-    if not os.path.exists(video_path) or os.path.getsize(video_path) < 300_000:
-        return False, "Final MP4 missing or unexpectedly small (<300 KB)."
+    if not os.path.exists(video_path) or os.path.getsize(video_path) < 400_000:
+        return False, "Final MP4 missing or unexpectedly small (<400 KB)."
 
     probe = run_cmd([
         "ffprobe", "-v", "error",
@@ -137,11 +111,11 @@ def qa_scan_final_video(
 
     v_dur = float(v_stream.get("duration") or duration)
     a_dur = float(a_stream.get("duration") or duration)
-    if abs(v_dur - a_dur) > 0.45:
+    if abs(v_dur - a_dur) > 0.35:
         return False, f"A/V sync mismatch (video={v_dur:.2f}s, audio={a_dur:.2f}s)."
     report["duration_sec"] = round(duration, 2)
 
-    # فحص مستوى الصوت
+    # فحص مستوى الصوت الموسيقي
     vol_res = run_cmd([
         "ffmpeg", "-v", "info", "-i", video_path,
         "-af", "volumedetect", "-vn", "-f", "null", "-",
@@ -152,11 +126,12 @@ def qa_scan_final_video(
         return False, "Silent or unreadable audio track."
     mean_db = float(mean_m.group(1))
     max_db = float(max_m.group(1))
-    if mean_db < -24.0 or max_db < -7.0:
+    if mean_db < -27.0 or max_db < -8.0:
         return False, f"Audio too quiet (mean={mean_db}dB, max={max_db}dB)."
     report["mean_volume_db"] = mean_db
+    report["max_volume_db"] = max_db
 
-    # فحص عدم تجمد الفيديو
+    # فحص عدم تجمد الصورة
     frz_res = run_cmd([
         "ffmpeg", "-v", "info", "-i", video_path,
         "-vf", f"freezedetect=n=0.001:d={config.MAX_FREEZE_SEC}",
@@ -166,116 +141,71 @@ def qa_scan_final_video(
     if freeze_durs and max(freeze_durs) > config.MAX_FREEZE_SEC:
         return False, f"Frozen video detected ({max(freeze_durs):.2f}s)."
 
-    # فحص الترجمة والتوقيت وعرض السطر بالبكسل
-    if max_line_px > config.MAX_CAPTION_WIDTH_PX:
-        return False, f"Caption line too wide ({max_line_px}px > {config.MAX_CAPTION_WIDTH_PX}px)."
-    if not _check_captions_start_early(ass_path):
-        return False, "No active captions found in first 2.2 seconds."
-    if not words:
-        return False, "Whisper produced 0 words."
-
-    wps = len(words) / max(1.0, duration)
-    if wps < 1.85:
-        return False, f"Narration pacing too slow ({wps:.2f} words/sec)."
-    if words[0][1] > 1.8:
-        return False, f"Narration starts too late ({words[0][1]:.2f}s)."
-    if duration - words[-1][2] > 2.2:
-        return False, f"Long silent tail at end ({duration - words[-1][2]:.2f}s)."
-
-    report["transcribed_words"] = len(words)
-    report["words_per_sec"] = round(wps, 2)
-    report["max_caption_px"] = max_line_px
+    if int(render_stats.get("audio_events", 0)) < 25:
+        return False, f"Too few synthesized musical events ({render_stats.get('audio_events')})."
 
     # بوابة الفحص البصري النهائي
-    cv_ok, cv_data = _opencv_final_illusion_scan(video_path, duration)
+    cv_ok, cv_data = _opencv_final_scan(video_path, duration)
     if not cv_ok:
         return False, str(cv_data)
     report.update(cv_data)
 
     print(
-        f"[QA SCANNER] PASSED ALL 4 GATES | Engine={episode['illusion_id']} | "
-        f"{duration:.1f}s @ {config.FPS}fps | WPS={report['words_per_sec']} | "
-        f"CaptionMax={max_line_px}px | Audio={mean_db}dB | Motion={report['final_center_motion']}"
+        f"[QA SCANNER] PASSED ALL 4 GATES | Engine={episode['engine_id']} | "
+        f"{duration:.1f}s @ {config.FPS}fps | Notes={render_stats['audio_events']} | "
+        f"Audio={mean_db}dB | Motion={report['final_center_motion']}"
     )
     return True, report
 
 
 def produce_and_queue_video(run_idx: int) -> bool:
-    work_dir = os.path.join(config.WORK_DIR, f"ep_{run_idx}")
+    work_dir = os.path.join(config.WORK_DIR, f"sim_{run_idx}")
     if os.path.exists(work_dir):
         shutil.rmtree(work_dir, ignore_errors=True)
     os.makedirs(work_dir, exist_ok=True)
 
     try:
-        print(f"\n=== Producing 60FPS Kinetic Illusion Short Candidate #{run_idx} ===")
+        print(f"\n=== Producing 60FPS Generative Physics & Music Short #{run_idx} ===")
 
-        # Gate 1: العقل الذكي + فحص السكربت وأمان تحقيق الدخل
+        # Gate 1: التخطيط الذكي وتنويع المحركات والألوان وأوقات الذروة
         episode = brain.create_audited_episode()
 
-        # توليد الصوت المتصل الواحد + الخلفية الإلكترونية المنوّمة
-        audio_master, audio_whisper, total_dur, tts_engine = media.build_continuous_studio_audio(
-            narration=episode["narration"],
-            work_dir=work_dir,
-            seed=episode["seed"],
-        )
-        print(f"[Audio] Continuous {total_dur:.2f}s mastered via '{tts_engine}' + hypnotic synth.")
-
-        if not (config.MIN_DURATION <= total_dur <= config.MAX_DURATION):
-            print(f"[Gate 2] Duration {total_dur:.2f}s outside target ({config.MIN_DURATION}-{config.MAX_DURATION}s).")
-            return False
-
-        # Gate 2: توليد الترجمة المقاسة بالبكسل الفعلي
-        ass_path = os.path.join(work_dir, "captions.ass")
-        words, max_line_px = media.generate_safe_kinetic_ass(
-            audio_whisper_wav=audio_whisper,
-            ass_path=ass_path,
-            script_text=episode["narration"],
-            accent_rgb=episode["palette"]["accent_rgb"],
-        )
-        if max_line_px > config.MAX_CAPTION_WIDTH_PX:
-            print(f"[Gate 2] Blocked: caption width {max_line_px}px exceeded safe bound.")
-            return False
-
-        # Gate 3: تصيير الخدعة الحركية ثلاثية الأبعاد بدقة 60 FPS + Bloom
-        visual_mp4 = os.path.join(work_dir, "visual_60fps.mp4")
-        render_stats = media.render_kinetic_illusion_video(
+        # Gates 2 & 3: تصيير المحاكاة الفيزيائية (60 FPS) + الصوت الموسيقي المتزامن
+        visual_mp4, audio_wav, total_dur, render_stats = media.build_simulation_video_and_audio(
             episode=episode,
-            total_dur=total_dur,
-            out_mp4=visual_mp4,
+            work_dir=work_dir,
         )
+
         if render_stats["avg_roi_brightness"] < config.MIN_ROI_BRIGHTNESS:
-            print(f"[Gate 3] Blocked: rendered illusion brightness too low ({render_stats['avg_roi_brightness']}).")
+            print(f"[Gate 3] Blocked: rendered brightness too low ({render_stats['avg_roi_brightness']}).")
             return False
         if render_stats["avg_roi_motion"] < config.MIN_ROI_MOTION:
-            print(f"[Gate 3] Blocked: rendered illusion motion too low ({render_stats['avg_roi_motion']}).")
+            print(f"[Gate 3] Blocked: rendered motion too low ({render_stats['avg_roi_motion']}).")
             return False
 
-        # دمج نهائي نظيف (حرق الترجمة + دمج الصوت في تمريرة واحدة سريعة)
+        # دمج سريع ونظيف بدون إعادة تشفير الصورة (تطابق 100% وسرعة فائقة)
         candidate_mp4 = os.path.join(work_dir, "candidate_final.mp4")
-        ass_escaped = ass_path.replace("\\", "/").replace(":", "\\:")
         run_cmd([
             "ffmpeg", "-y",
             "-i", visual_mp4,
-            "-i", audio_master,
-            "-vf", f"ass='{ass_escaped}',format=yuv420p,setsar=1",
+            "-i", audio_wav,
             "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
-            "-r", str(config.FPS),
+            "-c:v", "copy",
             "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
             "-movflags", "+faststart",
             "-shortest",
             candidate_mp4,
-        ], "mux_final_illusion_short")
+        ], "mux_final_simulation")
 
-        # Gate 4: الفحص النهائي الشامل قبل السماح بدخول الطابور
-        passed, qa_result = qa_scan_final_video(candidate_mp4, ass_path, words, max_line_px, episode)
+        # Gate 4: الفحص النهائي الشامل قبل الحفظ في طابور النشر
+        passed, qa_result = qa_scan_final_video(candidate_mp4, episode, render_stats)
         if not passed:
             print(f"[QA SCANNER] BLOCKED VIDEO: {qa_result}")
             return False
 
         os.makedirs(config.QUEUE_DIR, exist_ok=True)
         ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
-        base_name = f"illusion_{ts}_{_slugify(episode['illusion_id'])}"
+        base_name = f"sim_{ts}_{_slugify(episode['engine_id'])}"
         queued_mp4 = os.path.join(config.QUEUE_DIR, f"{base_name}.mp4")
         queued_meta = os.path.join(config.QUEUE_DIR, f"{base_name}.json")
 
@@ -285,19 +215,23 @@ def produce_and_queue_video(run_idx: int) -> bool:
             "filename": f"{base_name}.mp4",
             "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "mode": episode["mode"],
-            "illusion_id": episode["illusion_id"],
+            "engine_id": episode["engine_id"],
             "palette_id": episode["palette_id"],
-            "tts_engine": tts_engine,
+            "instrument": episode["instrument"],
+            "scale_id": episode["scale_id"],
+            "is_loop": episode["is_loop"],
             "title": episode["title"],
-            "hook_banner": episode["top_headline"],
+            "hook_banner": episode["top_hook"],
             "description": episode["description"],
             "pinned_comment": episode["pinned_comment"],
-            "source_platform": "procedural_3d_engine",
-            "source_license": "100% Original Procedural Visuals & Synthesized Audio",
+            "optimal_publish_utc": episode["optimal_publish_utc"],
+            "recommended_slots_utc": episode["recommended_slots_utc"],
+            "source_platform": "procedural_physics_audio_engine",
+            "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
             "clip_start": 0.0,
             "clip_end": total_dur,
             "topic_fingerprint": episode["topic_fingerprint"],
-            "brain_qa_score": episode.get("brain_qa_score"),
+            "brain_qa_score": episode["brain_qa_score"],
             "render_stats": render_stats,
             "qa_report": qa_result,
         }
@@ -305,7 +239,10 @@ def produce_and_queue_video(run_idx: int) -> bool:
             json.dump(metadata, f, indent=2, ensure_ascii=False)
 
         brain.record_episode_history(episode, f"{base_name}.mp4")
-        print(f"[Queue] SAVED 60FPS ILLUSION SHORT: {queued_mp4} | Title='{episode['title']}'")
+        print(
+            f"[Queue] SAVED 60FPS SIMULATION SHORT: {queued_mp4} | "
+            f"Engine='{episode['engine_id']}' | NextPeak='{episode['optimal_publish_utc']}'"
+        )
         return True
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -343,7 +280,7 @@ def main():
             print(f"[Pipeline] Could not produce a QA-approved video for slot #{i} after 2 attempts.")
 
     shutil.rmtree(config.WORK_DIR, ignore_errors=True)
-    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} 60FPS Kinetic Illusion Short(s) queued ===")
+    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} 60FPS Simulation Short(s) queued ===")
 
     if produced == 0:
         raise RuntimeError("Stage 1 failed to queue any QA-approved video.")
