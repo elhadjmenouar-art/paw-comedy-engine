@@ -1,0 +1,36 @@
+{
+  "filename": "illusion_20261202_211524_double_helix_dna.mp4",
+  "created_at": "2026-12-02 21:15 UTC",
+  "mode": "kinetic_optical_illusion",
+  "illusion_id": "double_helix_dna",
+  "palette_id": "cyber_cyan_magenta",
+  "tts_engine": "edge_tts:en-US-ChristopherNeural",
+  "title": "Neon Helix Flip: Spin or Rise?",
+  "hook_banner": "SPIN OR RISE? YOU DECIDE",
+  "description": "Your brain decides the motion in a flash. #shorts #opticalillusion #braintricks #science",
+  "pinned_comment": "LEFT or RIGHT?",
+  "source_platform": "procedural_3d_engine",
+  "source_license": "100% Original Procedural Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 17.045,
+  "topic_fingerprint": "double_helix_dna_cyber_cyan_magenta_751626",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "illusion_id": "double_helix_dna",
+    "palette_id": "cyber_cyan_magenta",
+    "fps": 60,
+    "frames": 1023,
+    "avg_roi_brightness": 17.47,
+    "avg_roi_motion": 20.08
+  },
+  "qa_report": {
+    "duration_sec": 17.05,
+    "mean_volume_db": -18.4,
+    "transcribed_words": 48,
+    "words_per_sec": 2.82,
+    "max_caption_px": 793,
+    "final_center_brightness": 21.7,
+    "final_center_motion": 19.59,
+    "final_header_brightness": 18.06
+  }
+}
