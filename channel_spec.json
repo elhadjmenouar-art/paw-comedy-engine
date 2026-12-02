@@ -1,23 +1,23 @@
 {
-  "channel_name": "MindShift Illusions",
+  "channel_name": "CortexLab",
   "niche": "bi_stable_kinetic_optical_illusions",
   "video_spec": {
     "width": 1080,
     "height": 1920,
     "fps": 60,
-    "min_duration_sec": 15.5,
+    "min_duration_sec": 15.0,
     "max_duration_sec": 24.5,
     "target_lufs": -14.0
   },
   "script_rules": {
-    "min_words": 40,
-    "max_words": 66,
-    "ideal_words_range": "46 to 58 words (~18 to 22 seconds spoken)",
+    "min_words": 45,
+    "max_words": 62,
+    "ideal_words_range": "48 to 58 words (~17 to 21 seconds spoken)",
     "structure": [
-      "Sentence 1 (0-3s): Immediate brain challenge hook ('Can your brain reverse this spin?').",
-      "Sentence 2: Direct action cue ('Focus on the center, blink once, and command it to flip.').",
+      "Sentence 1 (0-3s): Immediate brain challenge hook ('Can your mind reverse this spin?').",
+      "Sentence 2: Direct action cue ('Lock onto the red center dot, blink once, and command it to flip.').",
       "Sentence 3: One crisp, real neuroscience fact explaining WHY the illusion works (monetization & value shield).",
-      "Sentence 4: Fast comment-driving question ('Which way did it spin first? Comment left or right.')."
+      "Sentence 4: Instant ONE-WORD binary comment question ('Did it spin LEFT or RIGHT first? Comment below.')."
     ],
     "banned_cliches": [
       "in this video", "hello guys", "welcome back", "buckle up",
@@ -84,73 +84,73 @@
       "id": "bistable_particle_sphere",
       "name": "Bi-Stable Particle Sphere",
       "hook_tag": "BRAIN CHALLENGE",
-      "default_headline": "CAN YOU REVERSE THIS SPIN?",
-      "default_hint": "BLINK ONCE TO FLIP DIRECTION",
+      "default_headline": "REVERSE THIS SPIN WITH YOUR MIND",
+      "default_hint": "LOCK ON RED DOT & BLINK ONCE",
       "science_concept": "Kinetic Depth Effect (Orthographic Bi-Stable Sphere): Because every glowing dot stays the exact same size with zero perspective cues, your visual cortex cannot tell which side is in front and guesses the spin direction.",
-      "comment_cta_angle": "Ask whether it spun left or right first, and if they managed to flip it."
+      "comment_cta_angle": "End with a strict one-word binary question: 'Did it spin LEFT or RIGHT first?'"
     },
     {
       "id": "double_helix_dna",
       "name": "Bi-Stable Neon Double Helix",
       "hook_tag": "OPTICAL ILLUSION",
-      "default_headline": "SPINNING OR MOVING UP?",
-      "default_hint": "SHIFT YOUR FOCUS TO FLIP IT",
+      "default_headline": "SPINNING OR RISING? YOU DECIDE",
+      "default_hint": "FOCUS ON RED DOT TO FLIP IT",
       "science_concept": "Bi-Stable Motion Ambiguity: With flat depth cues, your brain can read the exact same twin spiral as rotating horizontally or endlessly rising vertically depending on where you fixate.",
-      "comment_cta_angle": "Ask if they saw it spinning sideways or climbing upward first."
+      "comment_cta_angle": "End with a strict one-word binary question: 'Did you see it SPINNING or RISING first?'"
     },
     {
       "id": "necker_hypercube",
       "name": "Rotating Double Necker Cube",
       "hook_tag": "PERCEPTION TEST",
-      "default_headline": "WHICH FACE IS IN FRONT?",
-      "default_hint": "STARE AT ONE CORNER TO INVERT",
+      "default_headline": "FLIP THIS 3D CUBE INSIDE OUT",
+      "default_hint": "STARE AT RED DOT TO INVERT",
       "science_concept": "Necker Cube Depth Inversion: Without shading or perspective, both front-facing and back-facing 3D interpretations are equally valid, forcing your brain to flip the entire cube inside-out.",
-      "comment_cta_angle": "Ask how many times the cube flipped inside-out while they watched."
+      "comment_cta_angle": "End with a strict one-word binary question: 'Did the cube flip for you — YES or NO?'"
     },
     {
       "id": "gyro_rings",
       "name": "Interlocking Gyroscope Rings",
       "hook_tag": "MIND CONTROL",
-      "default_headline": "CONTROL THE RING DIRECTION",
-      "default_hint": "FOCUS ON THE CENTER DOT",
+      "default_headline": "REVERSE THESE RINGS ON COMMAND",
+      "default_hint": "LOCK EYES ON THE RED DOT",
       "science_concept": "Multi-Stable Orbital Perception: Three orthographic particle rings cross without overlapping occlusion cues, letting your brain reverse individual rings just by imagining the opposite orbit.",
-      "comment_cta_angle": "Ask if they could make the rings spin in opposite directions on command."
+      "comment_cta_angle": "End with a strict one-word binary question: 'Could you flip the rings — YES or NO?'"
     },
     {
       "id": "torus_vortex",
       "name": "Orthographic 3D Torus Vortex",
       "hook_tag": "BRAIN HACK",
-      "default_headline": "FLIP THIS 3D RING WITH YOUR MIND",
-      "default_hint": "FOCUS ON THE INNER EDGE",
-      "science_concept": "Structure-from-Motion Reversal: Your brain constructs a 3D donut purely from moving 2D points, but because the front and back dots look identical, focusing on either edge reverses the whole rotation.",
-      "comment_cta_angle": "Ask if the ring started turning clockwise or counter-clockwise for them."
+      "default_headline": "LEFT OR RIGHT? FLIP THIS RING",
+      "default_hint": "STARE AT RED DOT & BLINK",
+      "science_concept": "Structure-from-Motion Reversal: Your brain constructs a 3D donut purely from moving 2D points, but because the front and back dots look identical, shifting attention reverses the whole rotation.",
+      "comment_cta_angle": "End with a strict one-word binary question: 'Did it spin LEFT or RIGHT first?'"
     },
     {
       "id": "lissajous_ribbon",
       "name": "3D Lissajous Kinetic Knot",
       "hook_tag": "VISUAL PARADOX",
-      "default_headline": "CAN YOUR EYES LOCK THIS SPIN?",
-      "default_hint": "LOOK AWAY THEN LOOK BACK",
+      "default_headline": "CAN YOUR BRAIN REVERSE THIS?",
+      "default_hint": "BLINK ONCE TO FLIP THE KNOT",
       "science_concept": "Perceptual Bistability in 3D Knots: A continuous orthographic curve has zero near-or-far markers, so your brain switches between two mirrored 3D trajectories whenever your gaze resets.",
-      "comment_cta_angle": "Ask whether the glowing knot flipped direction without them even trying."
+      "comment_cta_angle": "End with a strict one-word binary question: 'Did it flip direction on you — YES or NO?'"
     },
     {
       "id": "cylinder_lattice",
       "name": "Kinetic Depth Cylinder",
       "hook_tag": "EYE TRICK",
-      "default_headline": "MAKE THIS CYLINDER SPIN BACKWARDS",
-      "default_hint": "TRACK ONE MOVING ROW",
+      "default_headline": "LEFT OR RIGHT? YOU DECIDE",
+      "default_hint": "FOCUS ON RED DOT TO REVERSE",
       "science_concept": "Structure-from-Motion Cylinder Illusion: Two sheets of dots glide past each other in opposite directions; whichever layer your attention locks onto instantly becomes the front wall.",
-      "comment_cta_angle": "Ask how fast they could flip the cylinder backward using only focus."
+      "comment_cta_angle": "End with a strict one-word binary question: 'Did it spin LEFT or RIGHT first?'"
     },
     {
       "id": "hypnotic_spiral_drift",
       "name": "Motion Aftereffect Spiral",
       "hook_tag": "DO NOT BLINK",
-      "default_headline": "STARE AT THE RED DOT",
-      "default_hint": "KEEP EYES LOCKED ON CENTER",
+      "default_headline": "STARE AT THE RED DOT NOW",
+      "default_hint": "DO NOT LOOK AWAY FROM CENTER",
       "science_concept": "Motion Aftereffect (Waterfall Illusion): Staring at steady spiral motion fatigues direction-sensitive neurons in your visual cortex, so when it stops, opposing neurons fire and make still lines warp.",
-      "comment_cta_angle": "Ask if the screen warped or breathed when the spiral suddenly stopped."
+      "comment_cta_angle": "End with a strict one-word binary question: 'Did the lines warp when it stopped — YES or NO?'"
     }
   ]
 }
