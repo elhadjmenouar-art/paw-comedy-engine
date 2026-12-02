@@ -1,857 +1,1047 @@
-import asyncio
-import difflib
 import math
 import os
-import re
 import shutil
 import subprocess
-import time
 import wave
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import config
 
-_WHISPER_MODEL = None
-_KOKORO_INSTANCE = None
-_KOKORO_TRIED = False
 
-
-def _run_cmd(cmd: list, timeout: int = 120) -> subprocess.CompletedProcess:
+def _run_cmd(cmd: list, timeout: int = 180) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
-def _rgb_to_bgr(rgb: list) -> tuple:
-    return (int(rgb[2]), int(rgb[1]), int(rgb[0]))
-
-
-def _rgb_to_ass(rgb: list) -> str:
-    return f"&H00{int(rgb[2]):02X}{int(rgb[1]):02X}{int(rgb[0]):02X}&"
-
-
-def _load_bold_font(size: int) -> ImageFont.FreeTypeFont:
-    candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
-    ]
+def _load_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
+    candidates = (
+        [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        ]
+        if bold
+        else [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        ]
+    )
     for p in candidates:
         if os.path.exists(p):
             return ImageFont.truetype(p, size)
     return ImageFont.load_default()
 
 
-# ==============================================================================
-# 0. فحص الجاهزية المسبق (Preflight Self-Check قبل أي خطوة إنتاج)
-# ==============================================================================
 def preflight_check() -> dict:
-    checks = {}
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-        raise RuntimeError("Preflight FAILED: ffmpeg/ffprobe not installed.")
-    checks["ffmpeg"] = "ok"
-
-    font = _load_bold_font(58)
-    checks["font"] = getattr(font, "path", "default")
-
+        raise RuntimeError("Preflight FAILED: ffmpeg/ffprobe not found.")
     if config.VIDEO_WIDTH % 4 != 0 or config.VIDEO_HEIGHT % 4 != 0:
-        raise RuntimeError("Preflight FAILED: Video dimensions must be divisible by 4.")
-    checks["resolution"] = f"{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}@{config.FPS}fps"
-
-    has_edge = False
-    try:
-        import edge_tts  # noqa: F401
-        has_edge = True
-    except Exception:
-        pass
-    has_kokoro = os.path.exists(config.KOKORO_MODEL_PATH) and os.path.exists(config.KOKORO_VOICES_PATH)
-    if not (has_edge or has_kokoro):
-        raise RuntimeError("Preflight FAILED: Neither edge-tts nor Kokoro-82M is available.")
-    checks["tts"] = f"edge={has_edge}, kokoro={has_kokoro}"
-
-    try:
-        import faster_whisper  # noqa: F401
-    except Exception as e:
-        raise RuntimeError(f"Preflight FAILED: faster_whisper missing ({e}).")
-    checks["whisper"] = "ok"
-
-    print(f"[Preflight] ALL CHECKS PASSED: {checks}")
-    return checks
+        raise RuntimeError("Preflight FAILED: video dimensions must be divisible by 4.")
+    font = _load_font(48, bold=True)
+    info = {
+        "ffmpeg": "ok",
+        "font": getattr(font, "path", "default"),
+        "spec": f"{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}@{config.FPS}fps",
+        "mode": "100%_local_procedural_physics_and_audio",
+    }
+    print(f"[Preflight] ALL CHECKS PASSED: {info}")
+    return info
 
 
 # ==============================================================================
-# 1. محرك الصوت المتصل الواحد + خلفية إلكترونية منوّمة مولّدة محلياً (Zero Copyright)
+# 1. أدوات الألوان ثلاثية الأبعاد (Gradient + Shaded 3D Sphere Palette)
 # ==============================================================================
-def _get_kokoro():
-    global _KOKORO_INSTANCE, _KOKORO_TRIED
-    if _KOKORO_TRIED:
-        return _KOKORO_INSTANCE
-    _KOKORO_TRIED = True
-    if not (os.path.exists(config.KOKORO_MODEL_PATH) and os.path.exists(config.KOKORO_VOICES_PATH)):
-        return None
-    try:
-        from kokoro_onnx import Kokoro
-        _KOKORO_INSTANCE = Kokoro(config.KOKORO_MODEL_PATH, config.KOKORO_VOICES_PATH)
-        print("[TTS] Kokoro-82M local backup ready.")
-    except Exception as e:
-        print(f"[TTS] Kokoro init note: {str(e)[:100]}")
-        _KOKORO_INSTANCE = None
-    return _KOKORO_INSTANCE
+def _sample_palette_bgr(stops_rgb: list, u: float) -> tuple:
+    u = max(0.0, min(1.0, float(u)))
+    n = len(stops_rgb)
+    if n == 1:
+        r, g, b = stops_rgb[0]
+        return (int(b), int(g), int(r))
+    pos = u * (n - 1)
+    idx = min(n - 2, int(math.floor(pos)))
+    frac = pos - idx
+    c0, c1 = stops_rgb[idx], stops_rgb[idx + 1]
+    r = int(round(c0[0] + (c1[0] - c0[0]) * frac))
+    g = int(round(c0[1] + (c1[1] - c0[1]) * frac))
+    b = int(round(c0[2] + (c1[2] - c0[2]) * frac))
+    return (b, g, r)
 
 
-def _write_mono_wav(samples: np.ndarray, sr: int, out_wav: str):
-    arr = np.nan_to_num(np.asarray(samples, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
-    arr = np.clip(arr, -1.0, 1.0)
-    pcm = (arr * 32767.0).astype(np.int16)
-    with wave.open(out_wav, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(int(sr))
-        wf.writeframes(pcm.tobytes())
+def _sphere_tones(bgr: tuple) -> tuple:
+    b, g, r = bgr
+    dark = (int(b * 0.48), int(g * 0.48), int(r * 0.48))
+    mid = (int(b), int(g), int(r))
+    spec = (
+        min(255, int(b * 0.45 + 150)),
+        min(255, int(g * 0.45 + 150)),
+        min(255, int(r * 0.45 + 150)),
+    )
+    return dark, mid, spec
 
 
-def _tts_edge_continuous(text: str, voice: str, out_wav: str) -> bool:
-    try:
-        import edge_tts
-    except Exception:
-        return False
-
-    tmp_mp3 = out_wav + ".mp3"
-    for attempt in range(2):
-        try:
-            async def _gen():
-                comm = edge_tts.Communicate(
-                    text,
-                    voice=voice,
-                    rate=config.EDGE_RATE,
-                    pitch=config.EDGE_PITCH,
-                )
-                await comm.save(tmp_mp3)
-
-            asyncio.run(_gen())
-            if os.path.exists(tmp_mp3) and os.path.getsize(tmp_mp3) > 4000:
-                res = _run_cmd(
-                    ["ffmpeg", "-y", "-i", tmp_mp3, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", out_wav],
-                    timeout=35,
-                )
-                if os.path.exists(tmp_mp3):
-                    os.remove(tmp_mp3)
-                if res.returncode == 0 and os.path.exists(out_wav) and os.path.getsize(out_wav) > 16000:
-                    return True
-        except Exception as e:
-            print(f"[TTS] Edge attempt {attempt + 1} note ({voice}): {str(e)[:95]}")
-        if attempt == 0:
-            time.sleep(0.8)
-
-    if os.path.exists(tmp_mp3):
-        try:
-            os.remove(tmp_mp3)
-        except OSError:
-            pass
-    return False
+def _draw_3d_sphere(img: np.ndarray, px: int, py: int, rad: int, tones: tuple):
+    dark, mid, spec = tones
+    cv2.circle(img, (px, py), rad, dark, -1, cv2.LINE_AA)
+    cv2.circle(img, (px - max(1, rad // 7), py - max(1, rad // 7)), max(2, int(rad * 0.80)), mid, -1, cv2.LINE_AA)
+    cv2.circle(img, (px - max(1, rad // 3), py - max(1, rad // 3)), max(1, int(rad * 0.34)), spec, -1, cv2.LINE_AA)
 
 
-def _tts_kokoro_continuous(text: str, voice: str, out_wav: str, speed: float = 1.05) -> bool:
-    kokoro = _get_kokoro()
-    if kokoro is None:
-        return False
-    try:
-        samples, sr = kokoro.create(text, voice=voice, speed=speed, lang="en-us")
-        if samples is None or len(samples) < int(sr * 2.0):
-            return False
-        _write_mono_wav(samples, sr, out_wav)
-        tmp44 = out_wav + ".44k.wav"
-        res = _run_cmd(
-            ["ffmpeg", "-y", "-i", out_wav, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", tmp44],
-            timeout=30,
-        )
-        if res.returncode == 0 and os.path.exists(tmp44):
-            os.replace(tmp44, out_wav)
-        return os.path.exists(out_wav) and os.path.getsize(out_wav) > 16000
-    except Exception as e:
-        print(f"[TTS] Kokoro note ({voice}): {str(e)[:95]}")
-        return False
+# ==============================================================================
+# 2. محرك الصوت الموسيقي التوليدي (Marimba / Kalimba / Crystal Bell / Swish)
+# ==============================================================================
+_SCALES_MIDI = {
+    "c_major_pent": [48, 50, 52, 55, 57, 60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84, 86, 88, 91, 93, 96],
+    "d_major_pent": [50, 52, 54, 57, 59, 62, 64, 66, 69, 71, 74, 76, 78, 81, 83, 86, 88, 90, 93, 95, 98],
+    "f_lydian_pent": [53, 55, 57, 60, 62, 65, 67, 69, 72, 74, 77, 79, 81, 84, 86, 89, 91, 93, 96],
+    "a_minor_pent": [45, 48, 50, 52, 55, 57, 60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84, 86, 88, 91],
+}
 
 
-def _synthesize_hypnotic_bgm_wav(duration_sec: float, out_wav: str, seed: int) -> bool:
+def _midi_to_hz(midi_note: float) -> float:
+    return 440.0 * (2.0 ** ((float(midi_note) - 69.0) / 12.0))
+
+
+def _scale_freq(scale_id: str, degree: int) -> float:
+    notes = _SCALES_MIDI.get(scale_id, _SCALES_MIDI["c_major_pent"])
+    idx = max(0, min(len(notes) - 1, int(degree)))
+    return _midi_to_hz(notes[idx])
+
+
+def _make_note_wave(sr: int, freq: float, instrument: str, rng: np.random.Generator) -> np.ndarray:
+    if instrument == "woodblock":
+        dur = 0.085
+        n = int(sr * dur)
+        t = np.linspace(0.0, dur, n, dtype=np.float32)
+        env = np.minimum(1.0, t / 0.0025) * np.exp(-t / 0.018)
+        f_sweep = freq * (1.0 + 0.22 * np.exp(-t / 0.010))
+        phase = 2.0 * np.pi * np.cumsum(f_sweep) / float(sr)
+        sig = (0.78 * np.sin(phase) + 0.22 * np.sin(phase * 2.48)) * env
+        return sig.astype(np.float32)
+
+    if instrument == "swish_chime":
+        dur = 0.42
+        n = int(sr * dur)
+        t = np.linspace(0.0, dur, n, dtype=np.float32)
+        # Soft airy basketball net swish
+        noise = rng.standard_normal(n).astype(np.float32)
+        swish_env = np.sin(np.pi * np.clip(t / 0.095, 0.0, 1.0)) ** 2
+        swish = np.convolve(noise * swish_env, np.ones(7, dtype=np.float32) / 7.0, mode="same") * 0.24
+        # Crisp bright chime on score
+        bell_env = np.minimum(1.0, t / 0.003) * np.exp(-t / 0.14)
+        chime = (
+            0.72 * np.sin(2.0 * np.pi * freq * t)
+            + 0.28 * np.sin(2.0 * np.pi * (freq * 2.0) * t) * np.exp(-t / 0.07)
+        ) * bell_env
+        return (swish + chime * 0.72).astype(np.float32)
+
+    if instrument == "crystal_bell":
+        dur = 0.72
+        n = int(sr * dur)
+        t = np.linspace(0.0, dur, n, dtype=np.float32)
+        atk = np.minimum(1.0, t / 0.003)
+        sig = (
+            0.66 * np.sin(2.0 * np.pi * freq * t) * np.exp(-t / 0.24)
+            + 0.22 * np.sin(2.0 * np.pi * (freq * 2.0) * t) * np.exp(-t / 0.14)
+            + 0.11 * np.sin(2.0 * np.pi * (freq * 2.756) * t) * np.exp(-t / 0.08)
+            + 0.05 * np.sin(2.0 * np.pi * (freq * 4.0) * t) * np.exp(-t / 0.04)
+        ) * atk
+        return sig.astype(np.float32)
+
+    if instrument == "kalimba":
+        dur = 0.65
+        n = int(sr * dur)
+        t = np.linspace(0.0, dur, n, dtype=np.float32)
+        atk = np.minimum(1.0, t / 0.0025)
+        pluck = 0.12 * np.sin(2.0 * np.pi * (freq * 6.2) * t) * np.exp(-t / 0.009)
+        sig = (
+            0.76 * np.sin(2.0 * np.pi * freq * t) * np.exp(-t / 0.22)
+            + 0.18 * np.sin(2.0 * np.pi * (freq * 2.95) * t) * np.exp(-t / 0.055)
+            + pluck
+        ) * atk
+        return sig.astype(np.float32)
+
+    # Default: warm wooden marimba (ball.overflow signature sound)
+    dur = 0.58
+    n = int(sr * dur)
+    t = np.linspace(0.0, dur, n, dtype=np.float32)
+    atk = np.minimum(1.0, t / 0.003)
+    mallet = 0.09 * np.sin(2.0 * np.pi * (freq * 2.72) * t) * np.exp(-t / 0.008)
+    sig = (
+        0.78 * np.sin(2.0 * np.pi * freq * t) * np.exp(-t / 0.17)
+        + 0.18 * np.sin(2.0 * np.pi * (freq * 4.0) * t) * np.exp(-t / 0.045)
+        + 0.06 * np.sin(2.0 * np.pi * (freq * 2.0) * t) * np.exp(-t / 0.09)
+        + mallet
+    ) * atk
+    return sig.astype(np.float32)
+
+
+def synthesize_event_audio_wav(
+    events: list,
+    total_dur: float,
+    out_wav: str,
+    seed: int,
+    is_loop: bool = False,
+) -> dict:
     """
-    يولّد خلفية صوتية إلكترونية منوّمة احترافية بـ NumPy (Sub-bass دافئ + Minor-9th Pad
-    + نبض إيقاعي خفيف 116 BPM) بانتقال سلس يلائم إعادة التشغيل الفوري (Loop).
+    يجمع كل الأحداث الصوتية [(t_sec, freq_hz, amp, pan, instrument), ...] في ملف ستيريو نقي
+    متزامن بالميلّي ثانية مع الحركة، ثم يمرره عبر Reverb دافئ ومعايرة -14 LUFS.
     """
     sr = 44100
-    n = max(sr, int(round(duration_sec * sr)))
-    t = np.linspace(0.0, duration_sec, n, dtype=np.float32)
+    n_total = max(sr, int(round(total_dur * sr)))
+    stereo = np.zeros((n_total, 2), dtype=np.float32)
+    rng = np.random.default_rng(int(seed))
+    cache = {}
 
-    roots = [55.00, 65.41, 73.42, 61.74]
-    root = roots[int(seed) % len(roots)]
+    for ev in events:
+        t_sec, freq, amp, pan, inst = ev
+        if t_sec < 0.0 or t_sec >= total_dur:
+            continue
+        key = (round(float(freq), 1), str(inst))
+        if key not in cache or inst == "swish_chime":
+            wave_mono = _make_note_wave(sr, float(freq), str(inst), rng)
+            if inst != "swish_chime":
+                cache[key] = wave_mono
+        else:
+            wave_mono = cache[key]
 
-    sub = (
-        0.52 * np.sin(2.0 * np.pi * root * t)
-        + 0.24 * np.sin(2.0 * np.pi * (root * 2.0) * t)
-        + 0.14 * np.sin(2.0 * np.pi * (root * 2.005) * t + 0.7)
-    )
+        idx0 = int(round(float(t_sec) * sr))
+        pan_c = max(-0.75, min(0.75, float(pan)))
+        g_l = float(amp) * math.sqrt(0.5 * (1.0 - pan_c))
+        g_r = float(amp) * math.sqrt(0.5 * (1.0 + pan_c))
 
-    lfo = 0.65 + 0.35 * np.sin(2.0 * np.pi * 0.22 * t)
-    chord_ratios = (3.0, 3.56, 4.49, 5.99)
-    pad = np.zeros(n, dtype=np.float32)
-    for idx, ratio in enumerate(chord_ratios):
-        freq = root * ratio
-        detune = 1.0 + (idx - 1.5) * 0.0022
-        pad += np.sin(2.0 * np.pi * (freq * detune) * t + idx * 1.1)
-    pad = (pad / float(len(chord_ratios))) * lfo * 0.36
+        wlen = len(wave_mono)
+        end_idx = idx0 + wlen
+        if end_idx <= n_total:
+            stereo[idx0:end_idx, 0] += wave_mono * g_l
+            stereo[idx0:end_idx, 1] += wave_mono * g_r
+        else:
+            first_part = n_total - idx0
+            if first_part > 0:
+                stereo[idx0:n_total, 0] += wave_mono[:first_part] * g_l
+                stereo[idx0:n_total, 1] += wave_mono[:first_part] * g_r
+            if is_loop:
+                rem = wlen - first_part
+                rem = min(rem, n_total)
+                if rem > 0:
+                    stereo[0:rem, 0] += wave_mono[first_part:first_part + rem] * g_l
+                    stereo[0:rem, 1] += wave_mono[first_part:first_part + rem] * g_r
 
-    beat_hz = 116.0 / 60.0
-    beat_phase = (t * beat_hz) % 1.0
-    pulse_env = np.where(beat_phase < 0.22, np.sin(np.pi * beat_phase / 0.22) ** 2, 0.0).astype(np.float32)
-    pulse = pulse_env * np.sin(2.0 * np.pi * (root * 1.5) * t) * 0.20
+    # Soft studio saturation لمنع أي clipping حتى عند تزامن 16 نغمة في لحظة الاصطفاف
+    peak = float(np.max(np.abs(stereo))) if stereo.size else 0.0
+    if peak < 1e-5:
+        raise RuntimeError("Audio synthesis produced silence (0 audible events).")
 
-    mix = (sub * 0.55 + pad + pulse).astype(np.float32)
-    fade_in = min(int(sr * 0.20), n // 8)
-    fade_out = min(int(sr * 0.28), n // 8)
-    if fade_in > 0:
-        mix[:fade_in] *= np.linspace(0.0, 1.0, fade_in, dtype=np.float32)
-    if fade_out > 0:
-        mix[-fade_out:] *= np.linspace(1.0, 0.0, fade_out, dtype=np.float32)
+    stereo = np.tanh(stereo / max(1.0, peak * 0.42)) * 0.85
 
-    raw_bgm = out_wav + ".raw.wav"
-    _write_mono_wav(mix * 0.42, sr, raw_bgm)
+    # Micro-fade لطيف 12ms عند الحافتين لمنع أي نقرة كهربائية عند إعادة الحلقة
+    fade_n = min(int(sr * 0.012), n_total // 20)
+    if fade_n > 1:
+        ramp = np.linspace(0.0, 1.0, fade_n, dtype=np.float32)[:, None]
+        stereo[:fade_n] *= ramp
+        stereo[-fade_n:] *= ramp[::-1]
+
+    raw_wav = out_wav + ".raw.wav"
+    pcm = (np.clip(stereo, -1.0, 1.0) * 32767.0).astype(np.int16)
+    with wave.open(raw_wav, "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
     res = _run_cmd([
-        "ffmpeg", "-y", "-i", raw_bgm,
-        "-af", "highpass=f=45,lowpass=f=1550,aecho=0.8:0.75:75:0.22,volume=-16.5dB",
-        "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
-        out_wav,
-    ], timeout=40)
-    if os.path.exists(raw_bgm):
-        os.remove(raw_bgm)
-    return res.returncode == 0 and os.path.exists(out_wav) and os.path.getsize(out_wav) > 30000
-
-
-def build_continuous_studio_audio(narration: str, work_dir: str, seed: int) -> tuple:
-    """
-    يولّد السرد بالكامل كملف صوتي واحد متصل مع تقليص صمت النهاية إلى 0.22s لتقوية الإعادة (Loop).
-    """
-    clean_text = re.sub(r"\s+", " ", str(narration or "")).strip()
-    if not clean_text:
-        raise RuntimeError("Empty narration passed to TTS engine.")
-
-    raw_wav = os.path.join(work_dir, "voice_raw.wav")
-    locked_label = None
-
-    for ev in [config.PRIMARY_EDGE_VOICE] + list(config.BACKUP_EDGE_VOICES):
-        if _tts_edge_continuous(clean_text, ev, raw_wav):
-            locked_label = f"edge_tts:{ev}"
-            break
-
-    if locked_label is None:
-        for kv in [config.PRIMARY_KOKORO_VOICE] + list(config.BACKUP_KOKORO_VOICES):
-            if _tts_kokoro_continuous(clean_text, kv, raw_wav, speed=1.05):
-                locked_label = f"kokoro:{kv}"
-                break
-
-    if locked_label is None:
-        raise RuntimeError("All TTS voice engines failed to generate continuous narration.")
-    print(f"[TTS] Continuous studio narration ready via '{locked_label}'.")
-
-    # قص صمت البداية والنهاية مع إبقاء 0.12s قبل البداية و 0.22s فقط في النهاية لـ Loop فوري
-    voice_clean = os.path.join(work_dir, "voice_clean.wav")
-    res_trim = _run_cmd([
         "ffmpeg", "-y", "-i", raw_wav,
         "-af", (
-            "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-48dB,"
-            "areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-50dB,areverse,"
-            "adelay=120|120,apad=pad_dur=0.22"
+            "highpass=f=38,lowpass=f=12000,"
+            "aecho=0.82:0.86:48|82:0.22|0.14,"
+            f"loudnorm=I={config.TARGET_LUFS}:TP=-1.5:LRA=10"
         ),
-        "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le",
-        voice_clean,
-    ], timeout=35)
-    if res_trim.returncode != 0 or not os.path.exists(voice_clean) or os.path.getsize(voice_clean) < 16000:
-        shutil.copyfile(raw_wav, voice_clean)
+        "-ar", str(sr), "-ac", "2", "-c:a", "pcm_s16le",
+        out_wav,
+    ], timeout=60)
+    if os.path.exists(raw_wav):
+        os.remove(raw_wav)
+    if res.returncode != 0 or not os.path.exists(out_wav):
+        raise RuntimeError(f"Audio mastering failed: {res.stderr[-250:]}")
 
-    with wave.open(voice_clean, "rb") as wf:
-        total_dur = round(wf.getnframes() / float(wf.getframerate()), 3)
-
-    audio_whisper = os.path.join(work_dir, "audio_whisper_16k.wav")
-    _run_cmd([
-        "ffmpeg", "-y", "-i", voice_clean,
-        "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
-        audio_whisper,
-    ], timeout=30)
-
-    voice_studio = os.path.join(work_dir, "voice_studio.wav")
-    res_master = _run_cmd([
-        "ffmpeg", "-y", "-i", voice_clean,
-        "-af", (
-            "highpass=f=75,"
-            "equalizer=f=180:t=q:w=1.2:g=2.4,"
-            "equalizer=f=3400:t=q:w=1.4:g=2.2,"
-            "acompressor=threshold=-16dB:ratio=2.3:attack=10:release=140,"
-            f"loudnorm=I={config.TARGET_LUFS}:TP=-1.5:LRA=8"
-        ),
-        "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
-        voice_studio,
-    ], timeout=45)
-    if res_master.returncode != 0:
-        raise RuntimeError(f"Voice mastering failed: {res_master.stderr[-250:]}")
-
-    audio_master = os.path.join(work_dir, "audio_master.wav")
-    bgm_wav = os.path.join(work_dir, "hypnotic_bgm.wav")
-    if _synthesize_hypnotic_bgm_wav(total_dur, bgm_wav, seed):
-        res_mix = _run_cmd([
-            "ffmpeg", "-y",
-            "-i", voice_studio,
-            "-i", bgm_wav,
-            "-filter_complex", (
-                "[0:a]asplit=2[v_main][v_sc];"
-                "[1:a][v_sc]sidechaincompress=threshold=0.035:ratio=4.5:attack=15:release=240[bgm_ducked];"
-                "[v_main][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]"
-            ),
-            "-map", "[aout]",
-            "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
-            audio_master,
-        ], timeout=45)
-        if res_mix.returncode != 0:
-            res_mix2 = _run_cmd([
-                "ffmpeg", "-y", "-i", voice_studio, "-i", bgm_wav,
-                "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]",
-                "-map", "[aout]", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
-                audio_master,
-            ], timeout=45)
-            if res_mix2.returncode != 0:
-                shutil.copyfile(voice_studio, audio_master)
-    else:
-        shutil.copyfile(voice_studio, audio_master)
-
-    return audio_master, audio_whisper, total_dur, locked_label
+    return {"audio_events": len(events), "duration_sec": round(total_dur, 2)}
 
 
 # ==============================================================================
-# 2. الترجمة الحركية المقاسة رياضياً بالبكسل (استحالة قص أي حرف على الإطلاق)
+# 3. القاعدة البصرية النظيفة (خلفية سوداء نقية + عنوان أبيض أنيق + علامة مائية خفيفة)
 # ==============================================================================
-def _get_whisper_model():
-    global _WHISPER_MODEL
-    if _WHISPER_MODEL is None:
-        from faster_whisper import WhisperModel
-        print("[Whisper] Loading base.en model...", flush=True)
-        _WHISPER_MODEL = WhisperModel("base.en", device="cpu", compute_type="int8")
-        print("[Whisper] Model ready.", flush=True)
-    return _WHISPER_MODEL
+def _build_minimal_canvas(top_hook: str, subtitle_badge: str = "") -> np.ndarray:
+    W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
+    # خلفية داكنة نقية جداً (#05050B) بأسلوب ball.overflow و Mellometry
+    base = np.zeros((H, W, 3), dtype=np.uint8)
+    base[:, :, 0] = 11  # B
+    base[:, :, 1] = 6   # G
+    base[:, :, 2] = 6   # R
 
+    im = Image.fromarray(cv2.cvtColor(base, cv2.COLOR_BGR2RGB)).convert("RGBA")
+    draw = ImageDraw.Draw(im)
 
-def _fmt_ass_time(sec: float) -> str:
-    sec = max(0.0, float(sec))
-    h = int(sec // 3600)
-    m = int((sec % 3600) // 60)
-    s = int(sec % 60)
-    cs = min(99, int(round((sec - math.floor(sec)) * 100)))
-    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
-
-
-def _clean_ass_word(w: str) -> str:
-    return re.sub(r"[{}\\\r\n]", "", str(w or "")).strip()
-
-
-def _norm_tok(w: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", w.lower())
-
-
-def _align_script_words_to_whisper(whisper_words: list, script_text: str) -> list:
-    script_tokens = [_clean_ass_word(w) for w in str(script_text or "").split() if _clean_ass_word(w)]
-    if not script_tokens or len(whisper_words) < 5:
-        return whisper_words
-
-    w_norm = [_norm_tok(w[0]) for w in whisper_words]
-    s_norm = [_norm_tok(w) for w in script_tokens]
-
-    sm = difflib.SequenceMatcher(None, w_norm, s_norm, autojunk=False)
-    aligned = []
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
-        if tag == "equal":
-            for wi, si in zip(range(i1, i2), range(j1, j2)):
-                aligned.append((script_tokens[si], whisper_words[wi][1], whisper_words[wi][2]))
-        elif tag == "replace":
-            t_start = whisper_words[i1][1]
-            t_end = whisper_words[i2 - 1][2]
-            span = max(0.12, t_end - t_start)
-            step = span / max(1, j2 - j1)
-            for k, si in enumerate(range(j1, j2)):
-                aligned.append((script_tokens[si], t_start + k * step, t_start + (k + 1) * step))
-        elif tag == "insert":
-            prev_end = aligned[-1][2] if aligned else (whisper_words[0][1] if whisper_words else 0.12)
-            next_start = whisper_words[i1][1] if i1 < len(whisper_words) else (prev_end + 0.22)
-            span = max(0.10, next_start - prev_end)
-            step = span / max(1, j2 - j1)
-            for k, si in enumerate(range(j1, j2)):
-                aligned.append((script_tokens[si], prev_end + k * step, prev_end + (k + 1) * step))
-
-    src = aligned if len(aligned) >= int(len(script_tokens) * 0.7) else whisper_words
-    monotonic = []
-    last_s = -1.0
-    for txt, ws, we in src:
-        s_t = max(0.0, float(ws)) if last_s < 0 else max(last_s + 0.03, float(ws))
-        e_t = max(s_t + 0.05, float(we))
-        monotonic.append((txt, s_t, e_t))
-        last_s = s_t
-    return monotonic
-
-
-def generate_safe_kinetic_ass(
-    audio_whisper_wav: str,
-    ass_path: str,
-    script_text: str,
-    accent_rgb: list,
-) -> tuple:
-    model = _get_whisper_model()
-    segments, _ = model.transcribe(audio_whisper_wav, beam_size=2, word_timestamps=True, vad_filter=False)
-
-    raw_words = []
-    for seg in segments:
-        for w in (seg.words or []):
-            clean = _clean_ass_word(w.word)
-            if clean:
-                raw_words.append((clean, float(w.start), float(w.end)))
-
-    words = _align_script_words_to_whisper(raw_words, script_text)
-
-    font_size = 58
-    measure_font = _load_bold_font(int(font_size * 1.10))
-    dummy_draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-
-    def _px_width(text_str: str) -> int:
-        bb = dummy_draw.textbbox((0, 0), text_str.upper(), font=measure_font, stroke_width=6)
-        return int(bb[2] - bb[0])
-
-    safe_px = config.MAX_CAPTION_WIDTH_PX - 30
-    chunks, cur = [], []
-    for item in words:
-        candidate_txt = " ".join([x[0] for x in cur] + [item[0]])
-        if cur and (_px_width(candidate_txt) > safe_px or len(cur) >= 3):
-            chunks.append(cur)
-            cur = [item]
-        else:
-            cur.append(item)
-        if item[0].endswith((".", "!", "?")) or (len(cur) >= 2 and item[0].endswith((",", ";", ":"))):
-            chunks.append(cur)
-            cur = []
-    if cur:
-        chunks.append(cur)
-
-    max_measured_px = 0
-    for ch in chunks:
-        max_measured_px = max(max_measured_px, _px_width(" ".join(x[0] for x in ch)))
-
-    accent_ass = _rgb_to_ass(accent_rgb)
-    header = (
-        "[Script Info]\n"
-        "ScriptType: v4.00+\n"
-        f"PlayResX: {config.VIDEO_WIDTH}\n"
-        f"PlayResY: {config.VIDEO_HEIGHT}\n"
-        "WrapStyle: 0\n"
-        "ScaledBorderAndShadow: yes\n\n"
-        "[V4+ Styles]\n"
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
-        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
-        "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Kinetic,DejaVu Sans,{font_size},&H00FFFFFF,{accent_ass},&H00000000,&H90000000,"
-        "-1,0,0,0,100,100,0,0,1,6,2,2,115,135,340,1\n\n"
-        "[Events]\n"
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    )
-
-    events = []
-    for chunk in chunks:
-        for active_i, (_, w_start, w_end) in enumerate(chunk):
-            end_t = chunk[active_i + 1][1] if active_i + 1 < len(chunk) else (w_end + 0.06)
-            if end_t <= w_start + 0.04:
-                end_t = w_start + 0.06
-            parts = []
-            for j, (txt, _, _) in enumerate(chunk):
-                up = txt.upper()
-                if j == active_i:
-                    parts.append(r"{\c" + accent_ass + r"\fscx108\fscy108}" + up + r"{\c&H00FFFFFF&\fscx100\fscy100}")
-                else:
-                    parts.append(up)
-            events.append({"start": w_start, "end": end_t, "text": " ".join(parts)})
-
-    for i in range(len(events) - 1):
-        nxt = events[i + 1]["start"]
-        if events[i]["end"] >= nxt:
-            events[i]["end"] = nxt - 0.01
-
-    lines = [header]
-    for ev in events:
-        if ev["end"] > ev["start"] + 0.01:
-            lines.append(
-                f"Dialogue: 1,{_fmt_ass_time(ev['start'])},{_fmt_ass_time(ev['end'])},Kinetic,,0,0,0,,{ev['text']}\n"
-            )
-
-    with open(ass_path, "w", encoding="utf-8") as f:
-        f.writelines(lines)
-
-    print(
-        f"[Whisper] Aligned {len(words)} words into {len(chunks)} chunks | "
-        f"Max line width={max_measured_px}px (safe limit={config.MAX_CAPTION_WIDTH_PX}px)."
-    )
-    return words, max_measured_px
-
-
-# ==============================================================================
-# 3. استوديو الرسوم الرياضية ثلاثية الأبعاد (8 محركات حركية بدقة 60 FPS + Bloom)
-# ==============================================================================
-def _wrap_pil_lines(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageDraw.ImageDraw) -> list:
-    words = text.split()
+    # عنوان علوي أبيض ناصع بسيط جداً (سطر واحد أو سطران كحد أقصى)
+    h_font = _load_font(54, bold=True)
+    words = str(top_hook or "Wait for them to line up again").split()
     lines, cur = [], []
     for w in words:
         test = " ".join(cur + [w])
-        bb = draw.textbbox((0, 0), test, font=font)
-        if (bb[2] - bb[0]) <= max_w or not cur:
+        bb = draw.textbbox((0, 0), test, font=h_font)
+        if (bb[2] - bb[0]) <= W - 130 or not cur:
             cur.append(w)
         else:
             lines.append(" ".join(cur))
             cur = [w]
     if cur:
         lines.append(" ".join(cur))
-    return lines[:2]
+    lines = lines[:2]
 
-
-def _build_base_studio_canvas(episode: dict) -> np.ndarray:
-    W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
-    palette = episode["palette"]
-    p_rgb = tuple(int(c) for c in palette["primary_rgb"])
-    s_rgb = tuple(int(c) for c in palette["secondary_rgb"])
-    a_rgb = tuple(int(c) for c in palette["accent_rgb"])
-
-    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-    dist2 = ((xx - W * 0.5) / 480.0) ** 2 + ((yy - 920.0) / 480.0) ** 2
-    halo = np.exp(-dist2 * 1.45)
-    base_rgb = np.zeros((H, W, 3), dtype=np.uint8)
-    for ch in range(3):
-        tint = 0.5 * p_rgb[ch] + 0.5 * s_rgb[ch]
-        base_rgb[:, :, ch] = np.clip(halo * tint * 0.085, 0, 28).astype(np.uint8)
-
-    im = Image.fromarray(base_rgb, mode="RGB").convert("RGBA")
-    draw = ImageDraw.Draw(im)
-
-    tag_txt = str(episode.get("hook_tag") or "BRAIN CHALLENGE").upper()
-    tag_font = _load_bold_font(26)
-    tbb = draw.textbbox((0, 0), tag_txt, font=tag_font)
-    tw, th = tbb[2] - tbb[0], tbb[3] - tbb[1]
-    px1 = (W - (tw + 46)) // 2
-    py1 = 152
-    draw.rounded_rectangle(
-        [px1, py1, px1 + tw + 46, py1 + th + 20],
-        radius=22,
-        fill=(18, 20, 28, 220),
-        outline=(p_rgb[0], p_rgb[1], p_rgb[2], 210),
-        width=3,
-    )
-    draw.text((px1 + 23, py1 + 8), tag_txt, fill=(p_rgb[0], p_rgb[1], p_rgb[2], 255), font=tag_font)
-
-    headline = str(episode.get("top_headline") or "REVERSE THIS SPIN WITH YOUR MIND").upper()
-    h_font = _load_bold_font(54)
-    lines = _wrap_pil_lines(headline, h_font, max_w=W - 140, draw=draw)
-    cur_y = py1 + th + 42
-    for idx, ln in enumerate(lines):
+    cur_y = 225 if len(lines) == 1 else 195
+    for ln in lines:
         bb = draw.textbbox((0, 0), ln, font=h_font)
         lw, lh = bb[2] - bb[0], bb[3] - bb[1]
-        tx = (W - lw) // 2
-        fill_col = (255, 255, 255, 255) if (idx == 0 and len(lines) > 1) else (a_rgb[0], a_rgb[1], a_rgb[2], 255)
-        draw.text((tx, cur_y), ln, fill=fill_col, font=h_font)
+        draw.text(((W - lw) // 2, cur_y), ln, fill=(246, 248, 255, 255), font=h_font)
         cur_y += lh + 16
 
-    line_y = cur_y + 12
-    draw.line([(W // 2 - 120, line_y), (W // 2 + 120, line_y)], fill=(p_rgb[0], p_rgb[1], p_rgb[2], 140), width=3)
-
-    hint = str(episode.get("focus_hint") or "LOCK ON RED DOT & BLINK").upper()
-    hint_font = _load_bold_font(26)
-    hbb = draw.textbbox((0, 0), hint, font=hint_font)
-    hw = hbb[2] - hbb[0]
-    draw.text(((W - hw) // 2, 1368), hint, fill=(195, 205, 220, 215), font=hint_font)
+    if subtitle_badge:
+        s_font = _load_font(28, bold=False)
+        bb = draw.textbbox((0, 0), subtitle_badge, font=s_font)
+        sw = bb[2] - bb[0]
+        draw.text(((W - sw) // 2, cur_y + 10), subtitle_badge, fill=(145, 155, 180, 210), font=s_font)
 
     return cv2.cvtColor(np.array(im.convert("RGB")), cv2.COLOR_RGB2BGR)
 
 
-def _lerp_bgr(c1: tuple, c2: tuple, u: float) -> tuple:
-    u = max(0.0, min(1.0, float(u)))
-    return (
-        int(c1[0] + (c2[0] - c1[0]) * u),
-        int(c1[1] + (c2[1] - c1[1]) * u),
-        int(c1[2] + (c2[2] - c1[2]) * u),
+def _overlay_centered_text(frame: np.ndarray, text: str, y: int, scale: float = 0.95, color: tuple = (210, 220, 235), thickness: int = 2):
+    font = cv2.FONT_HERSHEY_DUPLEX
+    (tw, _), _ = cv2.getTextSize(text, font, scale, thickness)
+    x = max(20, (frame.shape[1] - tw) // 2)
+    cv2.putText(frame, text, (x, y), font, scale, (0, 0, 0), thickness + 3, cv2.LINE_AA)
+    cv2.putText(frame, text, (x, y), font, scale, color, thickness, cv2.LINE_AA)
+
+
+# ==============================================================================
+# 4. المحركات الفيزيائية والرياضية الخمسة (60 FPS حقيقية + صوت متزامن بالميلّي ثانية)
+# ==============================================================================
+
+# --- المحرك 1: قرص 721 كرة ثلاثية الأبعاد بالإيقاعات المتعددة (نمط ball.overflow) ---
+def _prepare_polyrhythm_platter(episode: dict) -> tuple:
+    T = float(episode["duration_sec"])
+    stops = episode["palette"]["stops_rgb"]
+    scale_id = episode["scale_id"]
+    inst = episode["instrument"]
+
+    n_rings = 16  # k = 0..15 -> 1 + 6*(1+...+15) = 721 spheres
+    base_bounces = 14
+    cx, cy_platter = 540, 1140
+    rx_max, ry_max = 408.0, 178.0
+    max_jump_px = 385.0
+
+    # بناء إحداثيات 721 كرة وفرزها مرة واحدة من الخلف للأمام (Z-sort)
+    balls_x, balls_y, balls_ring = [], [], []
+    for k in range(n_rings):
+        if k == 0:
+            balls_x.append(0.0)
+            balls_y.append(0.0)
+            balls_ring.append(0)
+        else:
+            count_k = 6 * k
+            r_frac = k / float(n_rings - 1)
+            for j in range(count_k):
+                ang = (2.0 * math.pi * j / float(count_k)) + (k * 0.17)
+                balls_x.append(r_frac * math.cos(ang))
+                balls_y.append(r_frac * math.sin(ang))
+                balls_ring.append(k)
+
+    bx = np.array(balls_x, dtype=np.float32)
+    by = np.array(balls_y, dtype=np.float32)
+    br = np.array(balls_ring, dtype=np.int32)
+
+    order = np.argsort(by)  # الخلف أولاً (by صغير) ثم الأمام (by كبير)
+    bx, by, br = bx[order], by[order], br[order]
+    base_px = np.rint(cx + bx * rx_max).astype(np.int32)
+    base_py = np.rint(cy_platter + by * ry_max).astype(np.int32)
+
+    ring_tones = [_sphere_tones(_sample_palette_bgr(stops, k / float(n_rings - 1))) for k in range(n_rings)]
+    ring_bgr = [_sample_palette_bgr(stops, k / float(n_rings - 1)) for k in range(n_rings)]
+    ring_bounces = np.array([base_bounces + k for k in range(n_rings)], dtype=np.float64)
+    ring_periods = T / ring_bounces
+    n_balls = len(bx)
+
+    # توليد النغمات الموسيقية بالثانية الدقيقة لكل ارتطام لكل حلقة
+    events = []
+    for k in range(n_rings):
+        n_b = int(ring_bounces[k])
+        period = T / float(n_b)
+        freq = _scale_freq(scale_id, (n_rings - 1 - k) + 2)  # المركز أعلى نغمة، الأطراف أدفأ
+        pan = ((k / float(n_rings - 1)) - 0.5) * 0.7
+        for m in range(n_b):
+            t_hit = m * period
+            amp = 0.24 if m > 0 else 0.16  # ضبط حجم الصوت عند الاصطفاف الجماعي في t=0
+            events.append((t_hit, freq, amp, pan, inst))
+
+    # بناء الخلفية مع القرص الدائري ثلاثي الأبعاد والحافة الفضية والعلامة المائية المحفورة
+    canvas_base = _build_minimal_canvas(episode["top_hook"])
+    # ظل أسفل القرص
+    cv2.ellipse(canvas_base, (cx, cy_platter + 34), (int(rx_max + 26), int(ry_max + 20)), 0, 0, 360, (4, 4, 8), -1, cv2.LINE_AA)
+    # السماكة الجانبية ثلاثية الأبعاد للقرص
+    for dy_rim in range(22, 0, -1):
+        shade = int(26 + (22 - dy_rim) * 1.4)
+        cv2.ellipse(canvas_base, (cx, cy_platter + dy_rim), (int(rx_max + 22), int(ry_max + 15)), 0, 0, 360, (shade + 8, shade + 2, shade), -1, cv2.LINE_AA)
+    # السطح العلوي الداكن للقرص
+    cv2.ellipse(canvas_base, (cx, cy_platter), (int(rx_max + 20), int(ry_max + 13)), 0, 0, 360, (24, 21, 20), -1, cv2.LINE_AA)
+    # الحلقات المحفورة الخفيفة على القرص
+    for k in range(2, n_rings, 2):
+        rf = k / float(n_rings - 1)
+        cv2.ellipse(canvas_base, (cx, cy_platter), (int(rx_max * rf), int(ry_max * rf)), 0, 0, 360, (36, 33, 32), 1, cv2.LINE_AA)
+    # إطار فضي لامع للقرص
+    cv2.ellipse(canvas_base, (cx, cy_platter), (int(rx_max + 20), int(ry_max + 13)), 0, 0, 360, (125, 130, 145), 3, cv2.LINE_AA)
+    # حفر معرّف القناة بأناقة أسفل الحافة الأمامية للقرص
+    cv2.putText(
+        canvas_base,
+        config.CHANNEL_HANDLE,
+        (cx - 102, cy_platter + int(ry_max) + 56),
+        cv2.FONT_HERSHEY_DUPLEX,
+        0.72,
+        (110, 118, 135),
+        1,
+        cv2.LINE_AA,
     )
 
+    end_prompt = episode["end_prompt"]
+    bar_bgr = ring_bgr[0]
 
-def _ortho_rotate(pts: np.ndarray, ay: float, ax: float) -> tuple:
-    """إسقاط متعامد ثلاثي الأبعاد نقي (بدون منظور) لتوليد خدعة ثنائية الاتجاه حقيقية."""
-    cy_a, sy_a = math.cos(ay), math.sin(ay)
-    cx_a, sx_a = math.cos(ax), math.sin(ax)
+    def render_frame(t: float, fi: int, n_frames: int) -> np.ndarray:
+        frame = canvas_base.copy()
+        # حساب ارتفاع كل حلقة بفيزياء الجاذبية القطعية المتكافئة h(u) = 4*u*(1-u)
+        u_rings = (t % ring_periods) / ring_periods
+        h_rings = max_jump_px * 4.0 * u_rings * (1.0 - u_rings)
 
-    x0, y0, z0 = pts[:, 0], pts[:, 1], pts[:, 2]
-    x1 = x0 * cy_a + z0 * sy_a
-    z1 = -x0 * sy_a + z0 * cy_a
-    y2 = y0 * cx_a - z1 * sx_a
-    return x1, y2
+        # وميض ضوئي ناعم على القرص لحظة هبوط أي حلقة
+        for k in range(1, n_rings):
+            if u_rings[k] < 0.08 or u_rings[k] > 0.96:
+                rf = k / float(n_rings - 1)
+                col = ring_bgr[k]
+                flash_col = (int(col[0] * 0.45), int(col[1] * 0.45), int(col[2] * 0.45))
+                cv2.ellipse(frame, (cx, cy_platter), (int(rx_max * rf), int(ry_max * rf)), 0, 0, 360, flash_col, 2, cv2.LINE_AA)
 
+        py_all = base_py - np.rint(h_rings[br]).astype(np.int32)
+        for i in range(n_balls):
+            _draw_3d_sphere(frame, int(base_px[i]), int(py_all[i]), 9, ring_tones[br[i]])
 
-def _draw_crisp_fixation_dot(roi_img: np.ndarray, center: int, t: float, accent_bgr: tuple, is_stopped: bool = False):
-    """
-    يرسم نقطة تركيز مركزية حادة وبارزة فوق التوهّج مباشرة:
-    حلقة سوداء عازلة + إطار أبيض رفيع + نواة حمراء ساطعة + مركز أبيض دقيق لتثبيت عين المشاهد.
-    """
-    r_core = int(round(10.5 + 1.2 * math.sin(t * 4.5)))
-    core_col = accent_bgr if is_stopped else (50, 50, 255)  # BGR crimson red
-    cv2.circle(roi_img, (center, center), r_core + 5, (0, 0, 0), -1, cv2.LINE_AA)
-    cv2.circle(roi_img, (center, center), r_core + 2, (240, 240, 245), 2, cv2.LINE_AA)
-    cv2.circle(roi_img, (center, center), r_core, core_col, -1, cv2.LINE_AA)
-    cv2.circle(roi_img, (center, center), 3, (255, 255, 255), -1, cv2.LINE_AA)
+        # رسالة تفاعل هادئة في آخر 3.2 ثوانٍ عند لحظة الاصطفاف
+        if t >= T - 3.2:
+            _overlay_centered_text(frame, end_prompt, 1575, scale=0.88, color=(235, 240, 250), thickness=2)
 
+        prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        return frame
 
-def _make_illusion_renderer(episode: dict, roi_size: int, total_dur: float):
-    ill_id = episode["illusion_id"]
-    pal = episode["palette"]
-    c1 = _rgb_to_bgr(pal["primary_rgb"])
-    c2 = _rgb_to_bgr(pal["secondary_rgb"])
-    ca = _rgb_to_bgr(pal["accent_rgb"])
-
-    omega = float(episode.get("spin_speed", 1.3))
-    tilt_rad = math.radians(float(episode.get("tilt_deg", 16.0)))
-    center = roi_size // 2
-    R = int(roi_size * 0.40)
-
-    def _to_px(x_arr: np.ndarray, y_arr: np.ndarray) -> tuple:
-        px = np.clip(np.rint(center + x_arr * R).astype(np.int32), 6, roi_size - 7)
-        py = np.clip(np.rint(center - y_arr * R).astype(np.int32), 6, roi_size - 7)
-        return px, py
-
-    # --- 1) Bi-Stable Particle Sphere ---
-    if ill_id == "bistable_particle_sphere":
-        n_pts = 560
-        idx = np.arange(n_pts, dtype=np.float32)
-        y0 = 1.0 - 2.0 * (idx + 0.5) / float(n_pts)
-        rad = np.sqrt(np.maximum(0.0, 1.0 - y0 * y0))
-        theta = idx * math.pi * (3.0 - math.sqrt(5.0))
-        pts = np.stack([np.cos(theta) * rad, y0, np.sin(theta) * rad], axis=1)
-        cols = [_lerp_bgr(c1, c2, (float(y) + 1.0) * 0.5) for y in y0]
-
-        def render(t: float) -> np.ndarray:
-            canvas = np.zeros((roi_size, roi_size, 3), dtype=np.uint8)
-            x2d, y2d = _ortho_rotate(pts, omega * t, tilt_rad)
-            px, py = _to_px(x2d, y2d)
-            for i in range(n_pts):
-                cv2.circle(canvas, (int(px[i]), int(py[i])), 5, cols[i], -1, cv2.LINE_AA)
-            return canvas
-
-        return render
-
-    # --- 2) Bi-Stable Neon Double Helix ---
-    if ill_id == "double_helix_dna":
-        n_s = 120
-        u = np.linspace(-1.02, 1.02, n_s, dtype=np.float32)
-        ang = u * 2.5 * math.pi
-        rad_h = 0.56
-        s1 = np.stack([rad_h * np.cos(ang), u, rad_h * np.sin(ang)], axis=1)
-        s2 = np.stack([rad_h * np.cos(ang + math.pi), u, rad_h * np.sin(ang + math.pi)], axis=1)
-        rung_idx = np.linspace(4, n_s - 5, 22, dtype=np.int32)
-        col_rung = _lerp_bgr(c1, c2, 0.5)
-
-        def render(t: float) -> np.ndarray:
-            canvas = np.zeros((roi_size, roi_size, 3), dtype=np.uint8)
-            x1, y1 = _ortho_rotate(s1, omega * 1.15 * t, math.radians(10.0))
-            x2, y2 = _ortho_rotate(s2, omega * 1.15 * t, math.radians(10.0))
-            px1, py1 = _to_px(x1, y1)
-            px2, py2 = _to_px(x2, y2)
-
-            for ri in rung_idx:
-                cv2.line(canvas, (int(px1[ri]), int(py1[ri])), (int(px2[ri]), int(py2[ri])), col_rung, 3, cv2.LINE_AA)
-            for i in range(n_s):
-                cv2.circle(canvas, (int(px1[i]), int(py1[i])), 5, c1, -1, cv2.LINE_AA)
-                cv2.circle(canvas, (int(px2[i]), int(py2[i])), 5, c2, -1, cv2.LINE_AA)
-            return canvas
-
-        return render
-
-    # --- 3) Rotating Double Necker Cube ---
-    if ill_id == "necker_hypercube":
-        def _cube_verts(s: float) -> np.ndarray:
-            return np.array([
-                [-s, -s, -s], [s, -s, -s], [s, s, -s], [-s, s, -s],
-                [-s, -s, s], [s, -s, s], [s, s, s], [-s, s, s],
-            ], dtype=np.float32)
-
-        outer = _cube_verts(0.72)
-        inner = _cube_verts(0.36)
-        pts = np.vstack([outer, inner])
-        edges_box = [
-            (0, 1), (1, 2), (2, 3), (3, 0),
-            (4, 5), (5, 6), (6, 7), (7, 4),
-            (0, 4), (1, 5), (2, 6), (3, 7),
-        ]
-        col_strut = _lerp_bgr(c1, c2, 0.5)
-
-        def render(t: float) -> np.ndarray:
-            canvas = np.zeros((roi_size, roi_size, 3), dtype=np.uint8)
-            ax = tilt_rad + math.radians(7.0 * math.sin(0.55 * t))
-            x2d, y2d = _ortho_rotate(pts, omega * 0.85 * t, ax)
-            px, py = _to_px(x2d, y2d)
-
-            for i in range(8):
-                cv2.line(canvas, (int(px[i]), int(py[i])), (int(px[i + 8]), int(py[i + 8])), col_strut, 3, cv2.LINE_AA)
-            for a, b in edges_box:
-                cv2.line(canvas, (int(px[a]), int(py[a])), (int(px[b]), int(py[b])), c1, 5, cv2.LINE_AA)
-                cv2.line(canvas, (int(px[a + 8]), int(py[a + 8])), (int(px[b + 8]), int(py[b + 8])), c2, 4, cv2.LINE_AA)
-            for i in range(16):
-                col = c1 if i < 8 else c2
-                cv2.circle(canvas, (int(px[i]), int(py[i])), 9 if i < 8 else 7, col, -1, cv2.LINE_AA)
-                cv2.circle(canvas, (int(px[i]), int(py[i])), 4, (255, 255, 255), -1, cv2.LINE_AA)
-            return canvas
-
-        return render
-
-    # --- 4) Interlocking 3D Gyroscope Rings ---
-    if ill_id == "gyro_rings":
-        n_ring = 96
-        th = np.linspace(0.0, 2.0 * math.pi, n_ring, endpoint=False, dtype=np.float32)
-
-        def _make_tilted_ring(rad_r: float, tilt_z: float) -> np.ndarray:
-            x = rad_r * np.cos(th)
-            y = rad_r * np.sin(th) * math.sin(tilt_z)
-            z = rad_r * np.sin(th) * math.cos(tilt_z)
-            return np.stack([x, y, z], axis=1)
-
-        r1 = _make_tilted_ring(0.95, math.radians(28.0))
-        r2 = _make_tilted_ring(0.76, math.radians(-32.0))
-        r3 = _make_tilted_ring(0.56, math.radians(65.0))
-
-        def render(t: float) -> np.ndarray:
-            canvas = np.zeros((roi_size, roi_size, 3), dtype=np.uint8)
-            for pts_r, spd, col in ((r1, 1.0, c1), (r2, -1.25, c2), (r3, 1.5, ca)):
-                x2d, y2d = _ortho_rotate(pts_r, omega * spd * t, tilt_rad)
-                px, py = _to_px(x2d, y2d)
-                poly = np.stack([px, py], axis=1).reshape((-1, 1, 2))
-                cv2.polylines(canvas, [poly], True, col, 3, cv2.LINE_AA)
-                for i in range(0, n_ring, 4):
-                    cv2.circle(canvas, (int(px[i]), int(py[i])), 6, col, -1, cv2.LINE_AA)
-            return canvas
-
-        return render
-
-    # --- 5) Orthographic 3D Torus Vortex ---
-    if ill_id == "torus_vortex":
-        n_u, n_v = 30, 16
-        uu = np.linspace(0.0, 2.0 * math.pi, n_u, endpoint=False, dtype=np.float32)
-        vv = np.linspace(0.0, 2.0 * math.pi, n_v, endpoint=False, dtype=np.float32)
-        U, V = np.meshgrid(uu, vv)
-        U, V = U.ravel(), V.ravel()
-        r_maj, r_min = 0.68, 0.29
-        x0 = (r_maj + r_min * np.cos(V)) * np.cos(U)
-        y0 = r_min * np.sin(V)
-        z0 = (r_maj + r_min * np.cos(V)) * np.sin(U)
-        pts = np.stack([x0, y0, z0], axis=1)
-        cols = [_lerp_bgr(c1, c2, 0.5 + 0.5 * math.sin(float(v))) for v in V]
-        n_tot = len(pts)
-
-        def render(t: float) -> np.ndarray:
-            canvas = np.zeros((roi_size, roi_size, 3), dtype=np.uint8)
-            x2d, y2d = _ortho_rotate(pts, omega * t, math.radians(34.0))
-            px, py = _to_px(x2d, y2d)
-            for i in range(n_tot):
-                cv2.circle(canvas, (int(px[i]), int(py[i])), 5, cols[i], -1, cv2.LINE_AA)
-            return canvas
-
-        return render
-
-    # --- 6) 3D Lissajous Kinetic Knot ---
-    if ill_id == "lissajous_ribbon":
-        n_k = 280
-        u = np.linspace(0.0, 2.0 * math.pi, n_k, endpoint=False, dtype=np.float32)
-        pts = np.stack([
-            0.88 * np.sin(2.0 * u),
-            0.88 * np.sin(3.0 * u),
-            0.88 * np.cos(2.0 * u + 0.65),
-        ], axis=1)
-        cols = [_lerp_bgr(c1, c2, 0.5 + 0.5 * math.sin(float(val))) for val in u]
-
-        def render(t: float) -> np.ndarray:
-            canvas = np.zeros((roi_size, roi_size, 3), dtype=np.uint8)
-            x2d, y2d = _ortho_rotate(pts, omega * 0.95 * t, tilt_rad)
-            px, py = _to_px(x2d, y2d)
-            for i in range(n_k):
-                j = (i + 1) % n_k
-                cv2.line(canvas, (int(px[i]), int(py[i])), (int(px[j]), int(py[j])), cols[i], 5, cv2.LINE_AA)
-            shift = int((t * 36.0) % n_k)
-            for k in range(0, n_k, 14):
-                idx_b = (k + shift) % n_k
-                cv2.circle(canvas, (int(px[idx_b]), int(py[idx_b])), 8, ca, -1, cv2.LINE_AA)
-            return canvas
-
-        return render
-
-    # --- 7) Kinetic Depth Cylinder ---
-    if ill_id == "cylinder_lattice":
-        n_rows, n_cols = 18, 28
-        ys = np.linspace(-0.90, 0.90, n_rows, dtype=np.float32)
-        pts_list, cols_list = [], []
-        for r_i, yv in enumerate(ys):
-            row_offset = (r_i * 0.22)
-            for c_i in range(n_cols):
-                a = 2.0 * math.pi * c_i / float(n_cols) + row_offset
-                pts_list.append([0.68 * math.cos(a), float(yv), 0.68 * math.sin(a)])
-                cols_list.append(_lerp_bgr(c1, c2, r_i / float(max(1, n_rows - 1))))
-        pts = np.array(pts_list, dtype=np.float32)
-        n_tot = len(pts)
-
-        def render(t: float) -> np.ndarray:
-            canvas = np.zeros((roi_size, roi_size, 3), dtype=np.uint8)
-            x2d, y2d = _ortho_rotate(pts, omega * t, math.radians(16.0))
-            px, py = _to_px(x2d, y2d)
-            for i in range(n_tot):
-                cv2.circle(canvas, (int(px[i]), int(py[i])), 5, cols_list[i], -1, cv2.LINE_AA)
-            return canvas
-
-        return render
-
-    # --- 8) Motion Aftereffect Spiral ---
-    yy, xx = np.mgrid[0:roi_size, 0:roi_size].astype(np.float32)
-    dx = (xx - center) / float(R)
-    dy = (yy - center) / float(R)
-    r_grid = np.sqrt(dx * dx + dy * dy)
-    theta_grid = np.arctan2(dy, dx)
-    mask = np.clip((1.06 - r_grid) * 9.0, 0.0, 1.0).astype(np.float32)[:, :, None]
-    log_r = np.log(r_grid + 0.07)
-    stop_t = max(8.0, total_dur * 0.72)
-
-    c1_arr = np.array(c1, dtype=np.float32).reshape(1, 1, 3)
-    c2_arr = np.array(c2, dtype=np.float32).reshape(1, 1, 3)
-
-    def render_spiral(t: float) -> np.ndarray:
-        if t < stop_t:
-            wave_val = 0.5 + 0.5 * np.sin(8.0 * theta_grid + 20.0 * log_r - 6.8 * t)
-            wave_sharp = np.power(wave_val, 1.6)[:, :, None]
-            img = (wave_sharp * c1_arr + (1.0 - wave_sharp) * c2_arr * 0.28) * mask
-            return np.clip(img, 0, 255).astype(np.uint8)
-        ring_pattern = 0.5 + 0.5 * np.cos(18.0 * r_grid) * np.cos(10.0 * theta_grid)
-        pulse = 0.85 + 0.15 * math.sin((t - stop_t) * 4.5)
-        img = (ring_pattern[:, :, None] * c1_arr * 0.55 * pulse) * mask
-        return np.clip(img, 0, 255).astype(np.uint8)
-
-    return render_spiral
+    return render_frame, events, T
 
 
-def render_kinetic_illusion_video(episode: dict, total_dur: float, out_mp4: str) -> dict:
+# --- المحرك 2: النجوم المتداخلة مع التكبير اللانهائي والانسحاب (نمط Mellometry) ---
+def _prepare_nested_stars_zoom(episode: dict) -> tuple:
+    stops = episode["palette"]["stops_rgb"]
+    scale_id = episode["scale_id"]
+    inst = episode["instrument"]
+
+    # 10 أزواج أولية نسبياً (gcd(p, q) == 1) لرسم 10 نجوم متصلة ومتداخلة بدقة هندسية
+    star_specs = [
+        (5, 2, 2.0),
+        (7, 3, 2.1),
+        (8, 3, 2.2),
+        (11, 4, 2.3),
+        (13, 5, 2.4),
+        (17, 7, 2.5),
+        (23, 9, 2.6),
+        (31, 12, 2.7),
+        (43, 17, 2.8),
+        (61, 24, 3.0),
+    ]
+    n_levels = len(star_specs)
+    zoom_step_dur = 0.52
+    flyout_dur = 5.4
+    hold_end_dur = 1.4
+
+    levels = []
+    events = []
+    cur_t = 0.25
+    cur_R = 1.0
+
+    for idx, (p, q, draw_dur) in enumerate(star_specs):
+        inner_ratio = math.cos(math.pi * q / float(p))
+        next_R = cur_R * inner_ratio * 0.95
+        angles = [-math.pi / 2.0 + 2.0 * math.pi * ((k * q) % p) / float(p) for k in range(p + 1)]
+        verts = [(cur_R * math.cos(a), cur_R * math.sin(a)) for a in angles]
+        col_bgr = _sample_palette_bgr(stops, idx / float(max(1, n_levels - 1)))
+
+        t_start = cur_t
+        t_draw_end = cur_t + draw_dur
+        dt_edge = draw_dur / float(p)
+
+        # نغمة موسيقية متصاعدة عند كل ضلع/ارتداد على الدائرة
+        for k in range(p):
+            t_hit = t_start + (k + 1) * dt_edge
+            deg = min(19, idx * 2 + (k % 5))
+            freq = _scale_freq(scale_id, deg)
+            vx_norm = math.cos(angles[k + 1])
+            amp = 0.30 if p <= 17 else 0.20
+            events.append((t_hit, freq, amp, vx_norm * 0.65, inst))
+
+        cur_t = t_draw_end
+        t_zoom_end = cur_t + (zoom_step_dur if idx < n_levels - 1 else 0.35)
+        levels.append({
+            "idx": idx,
+            "p": p,
+            "q": q,
+            "R": cur_R,
+            "inner_R": next_R,
+            "verts": verts,
+            "col": col_bgr,
+            "tones": _sphere_tones(col_bgr),
+            "t_start": t_start,
+            "t_draw_end": t_draw_end,
+            "t_zoom_end": t_zoom_end,
+            "dt_edge": dt_edge,
+        })
+        cur_t = t_zoom_end
+        cur_R = next_R
+
+    t_flyout_start = cur_t
+    t_flyout_end = t_flyout_start + flyout_dur
+    T = round(t_flyout_end + hold_end_dur, 2)
+    max_zoom = 1.0 / levels[-1]["R"]
+
+    # موجة أوتار كريستالية متنازلة أثناء انسحاب الكاميرا للخلف في النهاية
+    for i in range(18):
+        u = i / 17.0
+        t_gliss = t_flyout_start + u * (flyout_dur * 0.92)
+        freq = _scale_freq(scale_id, 18 - i)
+        events.append((t_gliss, freq, 0.28, (u - 0.5) * 0.7, inst))
+    # وتر ختامي مريح عند استقرار الكاميرا
+    for deg in (2, 5, 7, 9):
+        events.append((t_flyout_end, _scale_freq(scale_id, deg), 0.25, 0.0, "marimba"))
+
+    canvas_base = _build_minimal_canvas(episode["top_hook"])
+    cx, cy = 540, 980
+    base_px_R = 400.0
+    end_prompt = episode["end_prompt"]
+    bar_bgr = levels[0]["col"]
+
+    def _smoothstep(u: float) -> float:
+        u = max(0.0, min(1.0, u))
+        return u * u * (3.0 - 2.0 * u)
+
+    def _camera_zoom_and_active(t: float) -> tuple:
+        if t < t_flyout_start:
+            for lv in levels:
+                if t <= lv["t_draw_end"]:
+                    return 1.0 / lv["R"], lv["idx"]
+                if t <= lv["t_zoom_end"]:
+                    u = _smoothstep((t - lv["t_draw_end"]) / max(1e-5, lv["t_zoom_end"] - lv["t_draw_end"]))
+                    z0 = math.log(1.0 / lv["R"])
+                    z1 = math.log(1.0 / lv["inner_R"]) if lv["idx"] < n_levels - 1 else z0
+                    return math.exp(z0 + (z1 - z0) * u), lv["idx"]
+            return max_zoom, n_levels - 1
+        if t < t_flyout_end:
+            u = _smoothstep((t - t_flyout_start) / flyout_dur)
+            z = math.exp(math.log(max_zoom) * (1.0 - u))
+            return z, n_levels - 1
+        return 1.0, n_levels - 1
+
+    def render_frame(t: float, fi: int, n_frames: int) -> np.ndarray:
+        frame = canvas_base.copy()
+        zoom, active_idx = _camera_zoom_and_active(t)
+        scale_px = zoom * base_px_R
+
+        ball_pos = None
+        ball_col = levels[0]["col"]
+
+        for lv in levels:
+            if t < lv["t_start"]:
+                break
+            r_scr = lv["R"] * scale_px
+            if r_scr < 2.2 or r_scr > 2600.0:
+                continue
+
+            col = lv["col"]
+            ring_col = (int(col[0] * 0.45), int(col[1] * 0.45), int(col[2] * 0.45))
+            if r_scr <= 1400.0:
+                cv2.circle(frame, (cx, cy), int(round(r_scr)), ring_col, 2, cv2.LINE_AA)
+
+            # تحديد كم ضلع اكتمل رسمه في هذا المستوى
+            if t >= lv["t_draw_end"]:
+                done_edges = lv["p"]
+                frac_edge = 0.0
+            else:
+                prog = (t - lv["t_start"]) / lv["dt_edge"]
+                done_edges = min(lv["p"], int(prog))
+                frac_edge = prog - done_edges
+
+            verts = lv["verts"]
+            line_thick = 3 if r_scr > 160 else (2 if r_scr > 40 else 1)
+
+            for k in range(done_edges):
+                x0, y0 = int(round(cx + verts[k][0] * scale_px)), int(round(cy + verts[k][1] * scale_px))
+                x1, y1 = int(round(cx + verts[k + 1][0] * scale_px)), int(round(cy + verts[k + 1][1] * scale_px))
+                cv2.line(frame, (x0, y0), (x1, y1), col, line_thick, cv2.LINE_AA)
+
+            if done_edges < lv["p"]:
+                vx0, vy0 = verts[done_edges]
+                vx1, vy1 = verts[done_edges + 1]
+                bx_w = vx0 + (vx1 - vx0) * frac_edge
+                by_w = vy0 + (vy1 - vy0) * frac_edge
+                x0, y0 = int(round(cx + vx0 * scale_px)), int(round(cy + vy0 * scale_px))
+                xb, yb = int(round(cx + bx_w * scale_px)), int(round(cy + by_w * scale_px))
+                cv2.line(frame, (x0, y0), (xb, yb), (255, 255, 255), max(2, line_thick), cv2.LINE_AA)
+                ball_pos = (xb, yb)
+                ball_col = col
+
+        if ball_pos is not None:
+            cv2.circle(frame, ball_pos, 18, (int(ball_col[0] * 0.5), int(ball_col[1] * 0.5), int(ball_col[2] * 0.5)), -1, cv2.LINE_AA)
+            cv2.circle(frame, ball_pos, 10, (255, 255, 255), -1, cv2.LINE_AA)
+
+        # عدّاد حيّ للأضلاع ومقدار التكبير + العلامة المائية
+        active_lv = levels[active_idx]
+        zoom_str = f"ZOOM x{zoom:,.0f}" if zoom >= 10 else f"ZOOM x{zoom:.1f}"
+        hud_txt = f"STAR {active_idx + 1}/{n_levels}   |   EDGES: {active_lv['p']}   |   {zoom_str}"
+        _overlay_centered_text(frame, hud_txt, 1495, scale=0.72, color=(205, 215, 235), thickness=2)
+
+        if t >= t_flyout_start + 1.5:
+            _overlay_centered_text(frame, end_prompt, 1585, scale=0.88, color=(255, 240, 140), thickness=2)
+
+        cv2.putText(frame, config.CHANNEL_HANDLE, (445, 1685), cv2.FONT_HERSHEY_DUPLEX, 0.7, (105, 115, 132), 1, cv2.LINE_AA)
+
+        prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        return frame
+
+    return render_frame, events, T
+
+
+# --- المحرك 3: سلة المعادلة التفاضلية المنحنية (نمط MathCa — 87 كرة، صفر إخفاق) ---
+def _prepare_curved_floor_basket(episode: dict) -> tuple:
+    stops = episode["palette"]["stops_rgb"]
+    scale_id = episode["scale_id"]
+
+    # ثوابت فيزيائية دقيقة (جاذبية حقيقية مبطّأة 1.4x لسلاسة الحركة)
+    H_drop = 3.00
+    y_hoop = 1.08
+    g = 9.81 * 0.54
+    x_min, x_max = 0.30, 1.66
+
+    # حل المعادلة التفاضلية dy/dx = tan(theta(x)) بطريقة RK4 لترتد كل كرة نحو السلة من الأعلى
+    def _slope_and_theta(x_val: float, y_val: float) -> tuple:
+        d_h = max(0.05, H_drop - y_val)
+        disc = max(0.0, 4.0 * d_h * (H_drop - y_hoop) - x_val * x_val)
+        u = (2.0 * d_h + math.sqrt(disc)) / max(1e-5, x_val)
+        theta = 0.5 * math.atan(1.0 / u)
+        return math.tan(theta), theta
+
+    n_grid = 900
+    xs_pos = np.linspace(x_min, x_max, n_grid)
+    ys_pos = np.zeros(n_grid, dtype=np.float64)
+    th_pos = np.zeros(n_grid, dtype=np.float64)
+    dx = xs_pos[1] - xs_pos[0]
+
+    for i in range(n_grid - 1):
+        x_i, y_i = xs_pos[i], ys_pos[i]
+        k1, th_pos[i] = _slope_and_theta(x_i, y_i)
+        k2, _ = _slope_and_theta(x_i + 0.5 * dx, y_i + 0.5 * dx * k1)
+        k3, _ = _slope_and_theta(x_i + 0.5 * dx, y_i + 0.5 * dx * k2)
+        k4, _ = _slope_and_theta(x_i + dx, y_i + dx * k3)
+        ys_pos[i + 1] = y_i + (dx / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+    _, th_pos[-1] = _slope_and_theta(xs_pos[-1], ys_pos[-1])
+
+    def _floor_at(x_val: float) -> tuple:
+        ax = min(x_max, max(x_min, abs(float(x_val))))
+        yf = float(np.interp(ax, xs_pos, ys_pos))
+        th = float(np.interp(ax, xs_pos, th_pos))
+        return yf, (th if x_val >= 0.0 else -th)
+
+    # موجات فيبوناتشي: 1 + 2 + 3 + 5 + 8 + 13 + 21 + 34 = 87 كرة
+    volleys = [1, 2, 3, 5, 8, 13, 21, 34]
+    total_balls = sum(volleys)
+    balls = []
+    events = []
+
+    t_cursor = 0.35
+    ball_idx = 0
+    for v_idx, count in enumerate(volleys):
+        if count == 1:
+            x_positions = [1.15]
+        else:
+            # توزيع متوازن يمين ويسار السلة مع تجنب فجوة العمود الأوسط
+            half_l = count // 2
+            half_r = count - half_l
+            left_xs = np.linspace(-1.58, -0.40, half_l) if half_l > 0 else np.array([])
+            right_xs = np.linspace(0.40, 1.58, half_r) if half_r > 0 else np.array([])
+            # تداخل متناوب لتفادي وصول كرتين في نفس اللحظة
+            interleaved = []
+            for k in range(max(len(left_xs), len(right_xs))):
+                if k < len(right_xs):
+                    interleaved.append(float(right_xs[k]))
+                if k < len(left_xs):
+                    interleaved.append(float(left_xs[len(left_xs) - 1 - k]))
+            x_positions = interleaved
+
+        stagger = 0.14 if count <= 5 else (0.11 if count <= 13 else 0.085)
+        for j, x0 in enumerate(x_positions):
+            t_rel = t_cursor + j * stagger
+            yf, th = _floor_at(x0)
+            t_fall = math.sqrt(2.0 * (H_drop - yf) / g)
+            v0 = g * t_fall
+            vx = -v0 * math.sin(2.0 * th)
+            vy = v0 * math.cos(2.0 * th)
+            t_fly = abs(x0) / max(1e-5, abs(vx))
+            t_bounce = t_rel + t_fall
+            t_score = t_bounce + t_fly
+            vy_hoop = vy - g * t_fly
+
+            col_bgr = _sample_palette_bgr(stops, ball_idx / float(max(1, total_balls - 1)))
+            balls.append({
+                "x0": x0,
+                "yf": yf,
+                "vx": vx,
+                "vy": vy,
+                "vy_hoop": vy_hoop,
+                "t_rel": t_rel,
+                "t_bounce": t_bounce,
+                "t_score": t_score,
+                "t_end": t_score + 0.36,
+                "col": col_bgr,
+                "tones": _sphere_tones(col_bgr),
+            })
+
+            # صوت نقرة الارتداد عند لمس الأرضية + صوت السلة عند التسجيل
+            pan_x = max(-0.7, min(0.7, x0 / 1.65))
+            bounce_freq = _scale_freq(scale_id, 2 + (ball_idx % 8)) * 0.75
+            score_freq = _scale_freq(scale_id, 7 + (ball_idx % 12))
+            events.append((t_bounce, bounce_freq, 0.24, pan_x, "woodblock"))
+            events.append((t_score, score_freq, 0.28, 0.0, "swish_chime"))
+            ball_idx += 1
+
+        # الانتظار بين الموجات يتسارع تدريجياً لزيادة الإثارة
+        gap = 2.65 if v_idx < 2 else (2.45 if v_idx < 5 else 2.25)
+        t_cursor += count * stagger + gap
+
+    last_score_t = max(b["t_score"] for b in balls)
+    score_times = np.sort(np.array([b["t_score"] for b in balls], dtype=np.float64))
+    T = round(last_score_t + 2.4, 2)
+
+    # وتر احتفالي عند دخول الكرة رقم 87
+    for deg in (5, 7, 9, 12):
+        events.append((last_score_t + 0.05, _scale_freq(scale_id, deg), 0.28, 0.0, "crystal_bell"))
+
+    # تحويل إحداثيات العالم إلى شاشة 1080×1920 بمقياس 1:1 متساوٍ
+    cx = 540
+    floor_base_py = 1365
+    px_per_m = 268.0
+
+    def _w2s(wx: float, wy: float) -> tuple:
+        return int(round(cx + wx * px_per_m)), int(round(floor_base_py - wy * px_per_m))
+
+    canvas_base = _build_minimal_canvas(episode["top_hook"], "87 balls  |  Differential Curve Physics")
+
+    # شبكة هندسية خفيفة جداً في الخلفية
+    for gx in range(100, 1000, 110):
+        cv2.line(canvas_base, (gx, 460), (gx, 1430), (22, 18, 18), 1)
+    for gy in range(520, 1430, 110):
+        cv2.line(canvas_base, (70, gy), (1010, gy), (22, 18, 18), 1)
+
+    # رسم خط الإطلاق العلوي
+    _, y_drop_px = _w2s(0.0, H_drop)
+    cv2.line(canvas_base, (95, y_drop_px), (985, y_drop_px), (50, 55, 72), 2, cv2.LINE_AA)
+
+    # رسم الأرضية المنحنية المتوهجة (يمين ويسار الفجوة الوسطى)
+    floor_col = _sample_palette_bgr(stops, 0.18)
+    floor_glow = (int(floor_col[0] * 0.45), int(floor_col[1] * 0.45), int(floor_col[2] * 0.45))
+    for sign in (-1.0, 1.0):
+        pts_curve = np.array([_w2s(sign * xs_pos[i], ys_pos[i]) for i in range(0, n_grid, 8)], dtype=np.int32).reshape((-1, 1, 2))
+        cv2.polylines(canvas_base, [pts_curve], False, floor_glow, 11, cv2.LINE_AA)
+        cv2.polylines(canvas_base, [pts_curve], False, floor_col, 4, cv2.LINE_AA)
+
+    # عمود السلة المركزي
+    hx, hy = _w2s(0.0, y_hoop)
+    cv2.line(canvas_base, (hx, hy + 48), (hx, floor_base_py + 28), (95, 105, 125), 5, cv2.LINE_AA)
+    cv2.line(canvas_base, (hx - 48, floor_base_py + 28), (hx + 48, floor_base_py + 28), (115, 125, 145), 5, cv2.LINE_AA)
+
+    cv2.putText(canvas_base, config.CHANNEL_HANDLE, (445, 1690), cv2.FONT_HERSHEY_DUPLEX, 0.7, (105, 115, 132), 1, cv2.LINE_AA)
+
+    end_prompt = episode["end_prompt"]
+    bar_bgr = _sample_palette_bgr(stops, 0.0)
+
+    def _ball_xy(b: dict, t_q: float) -> tuple:
+        if t_q <= b["t_bounce"]:
+            dt = t_q - b["t_rel"]
+            return b["x0"], H_drop - 0.5 * g * dt * dt
+        if t_q <= b["t_score"]:
+            dt = t_q - b["t_bounce"]
+            return b["x0"] + b["vx"] * dt, b["yf"] + b["vy"] * dt - 0.5 * g * dt * dt
+        dt = t_q - b["t_score"]
+        return 0.0, y_hoop + b["vy_hoop"] * dt - 0.5 * g * dt * dt
+
+    def render_frame(t: float, fi: int, n_frames: int) -> np.ndarray:
+        frame = canvas_base.copy()
+
+        # حساب عدد الأهداف المسجلة حتى اللحظة t
+        scored_now = int(np.searchsorted(score_times, t, side="right"))
+        just_scored = (scored_now > 0) and ((t - score_times[scored_now - 1]) < 0.14)
+
+        # رسم الشبكة وحلقة السلة مع نبضة عند تسجيل كل هدف
+        rim_half = 42
+        net_stretch = 6 if just_scored else 0
+        rim_col = (95, 245, 255) if just_scored else (60, 140, 255)
+        net_pts_l = (hx - rim_half + 6, hy)
+        net_pts_r = (hx + rim_half - 6, hy)
+        net_bot_l = (hx - 24, hy + 52 + net_stretch)
+        net_bot_r = (hx + 24, hy + 52 + net_stretch)
+        for k in range(5):
+            u = k / 4.0
+            tx = int(net_pts_l[0] + (net_pts_r[0] - net_pts_l[0]) * u)
+            bx_n = int(net_bot_l[0] + (net_bot_r[0] - net_bot_l[0]) * u)
+            cv2.line(frame, (tx, hy), (bx_n, net_bot_l[1]), (180, 190, 210), 2, cv2.LINE_AA)
+        cv2.line(frame, (hx - 32, hy + 26), (hx + 32, hy + 26), (165, 175, 195), 2, cv2.LINE_AA)
+
+        # رسم الكرات النشطة مع ذيولها المضيئة
+        for b in balls:
+            if t < b["t_rel"] or t > b["t_end"]:
+                continue
+            # ذيل نيون متدرج من 10 نقاط
+            prev_pt = None
+            for step in range(9, -1, -1):
+                tq = t - step * 0.022
+                if tq < b["t_rel"]:
+                    continue
+                pt = _w2s(*_ball_xy(b, tq))
+                if prev_pt is not None:
+                    fade = (10 - step) / 10.0
+                    tc = (int(b["col"][0] * fade * 0.75), int(b["col"][1] * fade * 0.75), int(b["col"][2] * fade * 0.75))
+                    cv2.line(frame, prev_pt, pt, tc, max(1, int(4 * fade)), cv2.LINE_AA)
+                prev_pt = pt
+
+            px, py = _w2s(*_ball_xy(b, t))
+            if t <= b["t_score"]:
+                _draw_3d_sphere(frame, px, py, 10, b["tones"])
+            else:
+                fade_out = max(0.0, 1.0 - (t - b["t_score"]) / 0.36)
+                r_f = max(3, int(round(10 * fade_out)))
+                _draw_3d_sphere(frame, px, py, r_f, b["tones"])
+
+            # وميض خفيف على الأرضية لحظة الاصطدام
+            if 0.0 <= (t - b["t_bounce"]) <= 0.12:
+                bpx, bpy = _w2s(b["x0"], b["yf"])
+                cv2.circle(frame, (bpx, bpy), 18, b["col"], 2, cv2.LINE_AA)
+
+        # حلقة السلة الأمامية فوق الكرات
+        cv2.line(frame, (hx - rim_half, hy), (hx + rim_half, hy), rim_col, 6, cv2.LINE_AA)
+
+        # عدّاد النقاط الحيّ
+        if scored_now >= total_balls:
+            pulse = 0.85 + 0.15 * math.sin((t - last_score_t) * 7.0)
+            col_win = (int(90 * pulse), int(255 * pulse), int(185 * pulse))
+            _overlay_centered_text(frame, f"ALL {total_balls} SCORED!", 1505, scale=1.18, color=col_win, thickness=3)
+            _overlay_centered_text(frame, end_prompt, 1595, scale=0.84, color=(235, 240, 250), thickness=2)
+        else:
+            _overlay_centered_text(frame, f"SCORE: {scored_now} / {total_balls}", 1510, scale=1.05, color=(240, 245, 255), thickness=2)
+
+        prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        return frame
+
+    return render_frame, events, T
+
+
+# --- المحرك 4: 26 مداراً موسيقياً متزامناً مع بوابة الليزر (نمط VoidRender) ---
+def _prepare_polyrhythm_orbits_gate(episode: dict) -> tuple:
+    T = float(episode["duration_sec"])
+    stops = episode["palette"]["stops_rgb"]
+    scale_id = episode["scale_id"]
+    inst = episode["instrument"]
+
+    n_orbits = 26
+    base_laps = 10
+    cx, cy = 540, 995
+    radii = np.linspace(68.0, 428.0, n_orbits)
+    laps = np.array([base_laps + (n_orbits - 1 - k) for k in range(n_orbits)], dtype=np.float64)
+    tones = [_sphere_tones(_sample_palette_bgr(stops, k / float(n_orbits - 1))) for k in range(n_orbits)]
+    cols = [_sample_palette_bgr(stops, k / float(n_orbits - 1)) for k in range(n_orbits)]
+
+    # نغمة كاليمبا في كل لحظة عبور لبوابة الليزر العلوية (angle = -pi/2)
+    events = []
+    for k in range(n_orbits):
+        n_l = int(laps[k])
+        period = T / float(n_l)
+        freq = _scale_freq(scale_id, (n_orbits - 1 - k) % 19)
+        pan = ((k / float(n_orbits - 1)) - 0.5) * 0.6
+        for m in range(n_l):
+            t_hit = m * period
+            amp = 0.22 if m > 0 else 0.13
+            events.append((t_hit, freq, amp, pan, inst))
+
+    canvas_base = _build_minimal_canvas(episode["top_hook"])
+    for k in range(n_orbits):
+        c = cols[k]
+        ring_c = (int(c[0] * 0.24), int(c[1] * 0.24), int(c[2] * 0.24))
+        cv2.circle(canvas_base, (cx, cy), int(round(radii[k])), ring_c, 1, cv2.LINE_AA)
+    # خط بوابة الرنين العلوي
+    cv2.line(canvas_base, (cx, cy - int(radii[-1]) - 18), (cx, cy - int(radii[0]) + 18), (110, 125, 150), 2, cv2.LINE_AA)
+    cv2.putText(canvas_base, config.CHANNEL_HANDLE, (445, 1685), cv2.FONT_HERSHEY_DUPLEX, 0.7, (105, 115, 132), 1, cv2.LINE_AA)
+
+    end_prompt = episode["end_prompt"]
+    bar_bgr = cols[0]
+
+    def render_frame(t: float, fi: int, n_frames: int) -> np.ndarray:
+        frame = canvas_base.copy()
+        gate_hot = False
+
+        for k in range(n_orbits):
+            phase = (t * laps[k] / T) % 1.0
+            ang = -math.pi / 2.0 + 2.0 * math.pi * phase
+            r_k = radii[k]
+            px = int(round(cx + r_k * math.cos(ang)))
+            py = int(round(cy + r_k * math.sin(ang)))
+
+            # ذيل قوسي متوهج خلف الكرة
+            col = cols[k]
+            for tr in range(1, 7):
+                a_tr = ang - tr * 0.045
+                tx = int(round(cx + r_k * math.cos(a_tr)))
+                ty = int(round(cy + r_k * math.sin(a_tr)))
+                fade = (7 - tr) / 7.0
+                tc = (int(col[0] * fade * 0.55), int(col[1] * fade * 0.55), int(col[2] * fade * 0.55))
+                cv2.circle(frame, (tx, ty), max(2, int(6 * fade)), tc, -1, cv2.LINE_AA)
+
+            # نبضة ضوئية لحظة عبور بوابة الليزر
+            if phase < 0.035 or phase > 0.975:
+                gate_hot = True
+                cv2.circle(frame, (cx, int(round(cy - r_k))), 16, col, 2, cv2.LINE_AA)
+
+            _draw_3d_sphere(frame, px, py, 9, tones[k])
+
+        if gate_hot:
+            cv2.line(frame, (cx, cy - int(radii[-1]) - 18), (cx, cy - int(radii[0]) + 18), (240, 250, 255), 3, cv2.LINE_AA)
+
+        sync_pct = int(round((1.0 - abs(2.0 * (t / T) - 1.0)) * 0 + (t / T) * 100.0))
+        _overlay_centered_text(frame, f"26 ORBITS  |  LOOP: {sync_pct:02d}%", 1505, scale=0.78, color=(205, 218, 235), thickness=2)
+        if t >= T - 3.2:
+            _overlay_centered_text(frame, end_prompt, 1585, scale=0.88, color=(255, 240, 140), thickness=2)
+
+        prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        return frame
+
+    return render_frame, events, T
+
+
+# --- المحرك 5: موجة البندول ثلاثية الأبعاد (28 بندولاً متزامناً) ---
+def _prepare_pendulum_wave_3d(episode: dict) -> tuple:
+    T = float(episode["duration_sec"])
+    stops = episode["palette"]["stops_rgb"]
+    scale_id = episode["scale_id"]
+    inst = episode["instrument"]
+
+    n_pend = 28
+    base_cycles = 10
+    cx = 540
+    # ترتيب عمودي ثلاثي الأبعاد (من الأعلى الأبعد إلى الأسفل الأقرب)
+    y_positions = np.linspace(465.0, 1395.0, n_pend)
+    amps_x = np.linspace(260.0, 415.0, n_pend)
+    rad_px = np.linspace(10.0, 16.0, n_pend)
+    cycles = np.array([base_cycles + k for k in range(n_pend)], dtype=np.float64)
+
+    cols = [_sample_palette_bgr(stops, k / float(n_pend - 1)) for k in range(n_pend)]
+    tones = [_sphere_tones(c) for c in cols]
+
+    # نغمة ماريمبا عند كل عبور للخط المركزي المضيء
+    events = []
+    for k in range(n_pend):
+        n_cross = int(cycles[k] * 2)
+        freq = _scale_freq(scale_id, (n_pend - 1 - k) % 19)
+        pan = ((k / float(n_pend - 1)) - 0.5) * 0.65
+        for m in range(n_cross):
+            # sin(2*pi*N*t/T) = 0 at t = m * T / (2*N)
+            t_hit = m * (T / float(n_cross))
+            amp = 0.21 if m > 0 else 0.12
+            events.append((t_hit, freq, amp, pan, inst))
+
+    canvas_base = _build_minimal_canvas(episode["top_hook"])
+    # خط رنين وسطي متوهج + خطوط أفقية خفيفة لمسار كل بندول
+    for k in range(n_pend):
+        y_k = int(round(y_positions[k]))
+        ax_k = int(round(amps_x[k]))
+        cv2.line(canvas_base, (cx - ax_k, y_k), (cx + ax_k, y_k), (26, 26, 36), 1, cv2.LINE_AA)
+    cv2.line(canvas_base, (cx, 440), (cx, 1420), (85, 98, 125), 2, cv2.LINE_AA)
+    cv2.putText(canvas_base, config.CHANNEL_HANDLE, (445, 1685), cv2.FONT_HERSHEY_DUPLEX, 0.7, (105, 115, 132), 1, cv2.LINE_AA)
+
+    end_prompt = episode["end_prompt"]
+    bar_bgr = cols[0]
+
+    def render_frame(t: float, fi: int, n_frames: int) -> np.ndarray:
+        frame = canvas_base.copy()
+        angles = 2.0 * math.pi * cycles * (t / T)
+        xs = cx + amps_x * np.sin(angles)
+
+        # رسم خيط موجة رفيع يربط البندولات لإبراز الأشكال الحلزونية والثعبانية
+        pts = np.stack([np.rint(xs).astype(np.int32), np.rint(y_positions).astype(np.int32)], axis=1).reshape((-1, 1, 2))
+        cv2.polylines(frame, [pts], False, (55, 65, 90), 2, cv2.LINE_AA)
+
+        beam_flash = False
+        for k in range(n_pend):
+            px = int(round(xs[k]))
+            py = int(round(y_positions[k]))
+            if abs(px - cx) <= 10:
+                beam_flash = True
+                cv2.circle(frame, (cx, py), int(rad_px[k]) + 8, cols[k], 2, cv2.LINE_AA)
+            _draw_3d_sphere(frame, px, py, int(round(rad_px[k])), tones[k])
+
+        if beam_flash:
+            cv2.line(frame, (cx, 440), (cx, 1420), (220, 235, 255), 3, cv2.LINE_AA)
+
+        if t >= T - 3.2:
+            _overlay_centered_text(frame, end_prompt, 1555, scale=0.88, color=(255, 240, 140), thickness=2)
+
+        prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        return frame
+
+    return render_frame, events, T
+
+
+# ==============================================================================
+# 5. المنسّق الرئيسي للتصيير (60 FPS + توهّج سريع + توليد الصوت المتزامن)
+# ==============================================================================
+def build_simulation_video_and_audio(episode: dict, work_dir: str) -> tuple:
+    engine_id = episode["engine_id"]
+    builders = {
+        "polyrhythm_platter_3d": _prepare_polyrhythm_platter,
+        "nested_stars_zoom": _prepare_nested_stars_zoom,
+        "curved_floor_basket": _prepare_curved_floor_basket,
+        "polyrhythm_orbits_gate": _prepare_polyrhythm_orbits_gate,
+        "pendulum_wave_3d": _prepare_pendulum_wave_3d,
+    }
+    if engine_id not in builders:
+        raise ValueError(f"Unknown simulation engine '{engine_id}'.")
+
+    render_frame, audio_events, total_dur = builders[engine_id](episode)
+
+    # 1) توليد الصوت الموسيقي المتزامن بالميلّي ثانية
+    audio_wav = os.path.join(work_dir, "sim_audio_master.wav")
+    audio_stats = synthesize_event_audio_wav(
+        events=audio_events,
+        total_dur=total_dur,
+        out_wav=audio_wav,
+        seed=episode["seed"],
+        is_loop=bool(episode.get("is_loop", False)),
+    )
+    print(f"[Audio] Synthesized {audio_stats['audio_events']} original musical events ({total_dur:.2f}s).", flush=True)
+
+    # 2) تصيير الفيديو بدقة 1080×1920 وسلاسة 60 FPS عبر أنبوب FFmpeg مباشر
+    visual_mp4 = os.path.join(work_dir, "sim_visual_60fps.mp4")
     W, H, fps = config.VIDEO_WIDTH, config.VIDEO_HEIGHT, config.FPS
-    n_frames = max(fps * 10, int(round(total_dur * fps)))
-
-    roi_size = 840
-    roi_center = roi_size // 2
-    x0 = (W - roi_size) // 2
-    y0 = 500
-    x1, y1 = x0 + roi_size, y0 + roi_size
-
-    base_canvas = _build_base_studio_canvas(episode)
-    roi_base = base_canvas[y0:y1, x0:x1].copy()
-    bar_bgr = _rgb_to_bgr(episode["palette"]["primary_rgb"])
-    accent_bgr = _rgb_to_bgr(episode["palette"]["accent_rgb"])
-    is_spiral = (episode["illusion_id"] == "hypnotic_spiral_drift")
-    spiral_stop_t = max(8.0, total_dur * 0.72)
-
-    render_roi = _make_illusion_renderer(episode, roi_size, total_dur)
+    n_frames = max(fps * 15, int(round(total_dur * fps)))
 
     ff_cmd = [
         "ffmpeg", "-y", "-loglevel", "error",
@@ -860,53 +1050,40 @@ def render_kinetic_illusion_video(episode: dict, total_dur: float, out_mp4: str)
         "-s", f"{W}x{H}",
         "-r", str(fps),
         "-i", "-",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
         "-pix_fmt", "yuv420p", "-an",
-        out_mp4,
+        visual_mp4,
     ]
     proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
-    sample_every = max(1, n_frames // 20)
+    sample_every = max(1, n_frames // 22)
     brightness_samples, motion_samples = [], []
-    prev_sample_gray = None
+    prev_gray = None
 
     print(
-        f"[Render] Generating {n_frames} frames @ {fps}fps ({total_dur:.2f}s) | "
-        f"Engine={episode['illusion_id']} | Palette={episode['palette_id']}...",
+        f"[Render] Rendering {n_frames} frames @ {fps}fps ({total_dur:.2f}s) | "
+        f"Engine={engine_id} | Palette={episode['palette_id']}...",
         flush=True,
     )
 
     try:
         for fi in range(n_frames):
             t = fi / float(fps)
-            roi_raw = render_roi(t)
+            frame = render_frame(t, fi, n_frames)
 
-            small = cv2.resize(roi_raw, (roi_size // 4, roi_size // 4), interpolation=cv2.INTER_AREA)
-            small_blur = cv2.GaussianBlur(small, (0, 0), sigmaX=6.5)
-            bloom = cv2.resize(small_blur, (roi_size, roi_size), interpolation=cv2.INTER_LINEAR)
-            roi_glow = cv2.addWeighted(roi_raw, 1.0, bloom, 0.85, 0)
+            # لمسة Bloom خفيفة جداً وسريعة على منطقة المحاكاة المركزية (y=420..1460)
+            roi = frame[420:1460, 60:1020]
+            small = cv2.resize(roi, (240, 260), interpolation=cv2.INTER_AREA)
+            blur = cv2.GaussianBlur(small, (0, 0), sigmaX=4.5)
+            bloom = cv2.resize(blur, (960, 1040), interpolation=cv2.INTER_LINEAR)
+            frame[420:1460, 60:1020] = cv2.addWeighted(roi, 1.0, bloom, 0.42, 0)
 
             if fi % sample_every == 0:
-                g = cv2.cvtColor(cv2.resize(roi_glow, (210, 210)), cv2.COLOR_BGR2GRAY)
+                g = cv2.cvtColor(cv2.resize(frame[460:1420, 100:980], (200, 220)), cv2.COLOR_BGR2GRAY)
                 brightness_samples.append(float(np.mean(g)))
-                if prev_sample_gray is not None:
-                    motion_samples.append(float(np.mean(cv2.absdiff(g, prev_sample_gray))))
-                prev_sample_gray = g
-
-            roi_final = cv2.add(roi_base, roi_glow)
-            _draw_crisp_fixation_dot(
-                roi_final,
-                roi_center,
-                t,
-                accent_bgr=accent_bgr,
-                is_stopped=(is_spiral and t >= spiral_stop_t),
-            )
-
-            frame = base_canvas.copy()
-            frame[y0:y1, x0:x1] = roi_final
-
-            prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * W)))
-            frame[H - 8:H, 0:prog_w] = bar_bgr
+                if prev_gray is not None:
+                    motion_samples.append(float(np.mean(cv2.absdiff(g, prev_gray))))
+                prev_gray = g
 
             proc.stdin.write(frame.tobytes())
     finally:
@@ -915,17 +1092,20 @@ def render_kinetic_illusion_video(episode: dict, total_dur: float, out_mp4: str)
         err_out = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
         ret = proc.wait()
         if ret != 0:
-            raise RuntimeError(f"FFmpeg illusion render failed: {err_out[-350:]}")
+            raise RuntimeError(f"FFmpeg render failed: {err_out[-350:]}")
 
     avg_b = round(float(np.mean(brightness_samples)) if brightness_samples else 0.0, 2)
     avg_m = round(float(np.mean(motion_samples)) if motion_samples else 0.0, 2)
     print(f"[Render] Completed cleanly | ROI Brightness={avg_b} | ROI Motion={avg_m}", flush=True)
 
-    return {
-        "illusion_id": episode["illusion_id"],
+    render_stats = {
+        "engine_id": engine_id,
         "palette_id": episode["palette_id"],
         "fps": fps,
         "frames": n_frames,
+        "duration_sec": total_dur,
         "avg_roi_brightness": avg_b,
         "avg_roi_motion": avg_m,
+        "audio_events": audio_stats["audio_events"],
     }
+    return visual_mp4, audio_wav, total_dur, render_stats
