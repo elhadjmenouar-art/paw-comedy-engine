@@ -1,3 +1,4 @@
+import datetime
 import glob
 import json
 import os
@@ -15,6 +16,41 @@ BROWSER_UA = (
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/131.0.0.0 Safari/537.36"
 )
+
+
+def _resolve_future_peak_utc(preferred_iso: str = "") -> str:
+    """
+    يتحقق أن وقت الذروة المختار لا يزال في المستقبل (+15 دقيقة على الأقل).
+    إذا فات الموعد أو كان فارغاً، يختار تلقائياً أقرب وقت ذروة قادم دون أي تدخل يدوي.
+    """
+    now = datetime.datetime.now(datetime.timezone.utc)
+    min_future = now + datetime.timedelta(minutes=15)
+
+    if preferred_iso:
+        try:
+            dt = datetime.datetime.strptime(preferred_iso.strip(), "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=datetime.timezone.utc
+            )
+            if dt >= min_future:
+                return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            pass
+
+    slots = list(getattr(config, "SCHEDULE_SLOTS_UTC", ["14:00", "18:00", "22:00"]))
+    for day_offset in range(0, 4):
+        day = (now + datetime.timedelta(days=day_offset)).date()
+        for slot in slots:
+            try:
+                hh, mm = [int(x) for x in slot.split(":")]
+            except Exception:
+                hh, mm = 18, 0
+            cand = datetime.datetime(
+                day.year, day.month, day.day, hh, mm, 0, tzinfo=datetime.timezone.utc
+            )
+            if cand >= min_future:
+                return cand.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    return (now + datetime.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _check_local_mp4_ftyp(video_path: str) -> bool:
@@ -162,7 +198,7 @@ def iter_verified_temp_urls(video_path: str):
 
 
 class BufferGraphQLClient:
-    """عميل Buffer GraphQL مع اكتشاف تلقائي لنقطة الاتصال والقنوات وبنية الـ Schema."""
+    """عميل Buffer GraphQL مع اكتشاف تلقائي للقنوات، الـ Enums، والجدولة التلقائية بالوقت."""
 
     def __init__(self, api_key: str):
         self.api_key = api_key
@@ -225,6 +261,7 @@ class BufferGraphQLClient:
                 }
               }
             }
+            enumValues { name }
             possibleTypes {
               name
               fields { name }
@@ -247,8 +284,20 @@ class BufferGraphQLClient:
             cur = cur.get("ofType")
         return ""
 
+    def _get_enum_values(self, type_name: str) -> list:
+        info = self.inspect_type(type_name)
+        return [str(v["name"]) for v in (info.get("enumValues") or []) if v.get("name")]
+
+    @staticmethod
+    def _pick_enum(values: list, keywords: tuple, exclude: tuple = ()) -> str:
+        for kw in keywords:
+            for v in values:
+                low = v.lower()
+                if kw in low and not any(ex in low for ex in exclude):
+                    return v
+        return ""
+
     def discover_channels(self) -> list:
-        """يكتشف جميع القنوات النشطة المربوطة بحسابك في Buffer تلقائياً."""
         org_q = """
         query {
           account {
@@ -312,7 +361,6 @@ class BufferGraphQLClient:
         return channels
 
     def discover_create_post_schema(self) -> dict:
-        """يفحص بنية mutation createPost الحية لضبط الحقول تلقائياً دون أخطاء Schema."""
         q = """
         {
           __schema {
@@ -347,6 +395,9 @@ class BufferGraphQLClient:
             for f in (input_info.get("inputFields") or [])
         }
 
+        mode_enums = self._get_enum_values(input_field_map.get("mode", ""))
+        sched_enums = self._get_enum_values(input_field_map.get("schedulingType", ""))
+
         selections = ["__typename"]
         if return_info.get("kind") in ("UNION", "INTERFACE") and return_info.get("possibleTypes"):
             for pt in return_info["possibleTypes"]:
@@ -371,6 +422,8 @@ class BufferGraphQLClient:
         return {
             "input_type_name": input_type_name,
             "input_fields": input_field_map,
+            "mode_enums": mode_enums,
+            "sched_enums": sched_enums,
             "selection_set": "\n    ".join(selections),
         }
 
@@ -417,9 +470,15 @@ class BufferGraphQLClient:
         video_url: str,
         title: str,
         description: str,
+        target_utc: str = "",
     ) -> tuple:
-        """يجدول الفيديو في طابور Buffer للوقت المثالي مع محاولة بديلة مبسطة عند رفض أي حقل metadata."""
+        """
+        ينشر الفيديو تلقائياً بالوقت المثالي المختار برمجياً (customScheduled + dueAt)
+        دون الحاجة لضبط أي جدول يدوي في Buffer، مع بدائل تلقائية (shareNow ثم addToQueue).
+        """
         in_fields = schema_info["input_fields"]
+        mode_enums = schema_info.get("mode_enums") or []
+        sched_enums = schema_info.get("sched_enums") or []
         svc = service.lower()
 
         if svc in ("twitter", "x"):
@@ -429,25 +488,53 @@ class BufferGraphQLClient:
         else:
             text_body = description[:4500]
 
-        base_input = {}
+        common = {}
         if "channelId" in in_fields:
-            base_input["channelId"] = channel_id
+            common["channelId"] = channel_id
         if "text" in in_fields:
-            base_input["text"] = text_body
-        if "schedulingType" in in_fields:
-            base_input["schedulingType"] = "automatic"
-        if "mode" in in_fields:
-            base_input["mode"] = "addToQueue"
+            common["text"] = text_body
         if "assets" in in_fields:
-            base_input["assets"] = {"videos": [{"url": video_url}]}
+            common["assets"] = {"videos": [{"url": video_url}]}
+
+        auto_sched = self._pick_enum(sched_enums, ("automatic", "auto")) or "automatic"
+        if "schedulingType" in in_fields:
+            common["schedulingType"] = auto_sched
+
+        time_field = next((k for k in ("dueAt", "scheduledAt", "publishAt") if k in in_fields), None)
+        custom_mode = self._pick_enum(mode_enums, ("customscheduled", "custom", "schedule"), exclude=("queue",)) or "customScheduled"
+        now_mode = self._pick_enum(mode_enums, ("sharenow", "publishnow", "now")) or "shareNow"
+        queue_mode = self._pick_enum(mode_enums, ("addtoqueue", "queue")) or "addToQueue"
 
         meta = self._build_metadata_for_service(schema_info, service, title, description)
         attempts = []
+
+        # 1) الأولوية القصوى: جدولة أوتوماتيكية بالوقت المثالي المحدد برمجياً (بلا إعداد يدوي في Buffer)
+        if time_field and target_utc:
+            custom_base = dict(common)
+            custom_base[time_field] = target_utc
+            if "mode" in in_fields:
+                custom_base["mode"] = custom_mode
+            if meta:
+                p_full = dict(custom_base)
+                p_full["metadata"] = meta
+                attempts.append((f"auto_peak_full@{target_utc}", p_full))
+            attempts.append((f"auto_peak_min@{target_utc}", custom_base))
+
+        # 2) البديل الأول: نشر تلقائي فوري الآن (ينشر فوراً دون انتظار جدول Buffer)
+        now_base = dict(common)
+        if "mode" in in_fields:
+            now_base["mode"] = now_mode
         if meta:
-            with_meta = dict(base_input)
-            with_meta["metadata"] = meta
-            attempts.append(("full", with_meta))
-        attempts.append(("minimal", base_input))
+            p_now_full = dict(now_base)
+            p_now_full["metadata"] = meta
+            attempts.append(("auto_share_now_full", p_now_full))
+        attempts.append(("auto_share_now_min", now_base))
+
+        # 3) البديل الأخير: إضافة إلى الطابور التلقائي
+        queue_base = dict(common)
+        if "mode" in in_fields:
+            queue_base["mode"] = queue_mode
+        attempts.append(("auto_queue_min", queue_base))
 
         mutation = f"""
         mutation CreatePost($input: {schema_info['input_type_name']}!) {{
@@ -471,11 +558,11 @@ class BufferGraphQLClient:
                 post_obj = cp.get("post")
 
                 if post_obj and post_obj.get("id"):
-                    return True, str(post_obj["id"])
+                    return True, f"{post_obj['id']} ({mode_label})"
                 if cp.get("id"):
-                    return True, str(cp["id"])
+                    return True, f"{cp['id']} ({mode_label})"
                 if "Success" in typename:
-                    return True, typename
+                    return True, f"{typename} ({mode_label})"
 
                 last_error = f"{typename}: {cp.get('message', cp)}"
                 print(f"[Buffer] ({service}/{mode_label}) rejected: {last_error}")
@@ -514,6 +601,7 @@ def _load_oldest_queued_item() -> tuple:
 
     metadata["title"] = title
     metadata["full_description"] = full_desc
+    metadata["resolved_publish_utc"] = _resolve_future_peak_utc(metadata.get("optimal_publish_utc", ""))
     return video_path, meta_path, metadata
 
 
@@ -539,10 +627,10 @@ def main():
         print("[Publisher] Ready_To_Publish queue is empty. Fast Early-Exit.")
         sys.exit(0)
 
-    opt_slot = meta.get("optimal_publish_utc") or "Buffer schedule queue"
+    target_utc = meta["resolved_publish_utc"]
     print(
         f"[Publisher] Selected oldest queued video: {video_path} | "
-        f"Title: {meta['title']} | Target Peak Slot: {opt_slot}"
+        f"Title: {meta['title']} | Auto-Schedule UTC: {target_utc}"
     )
 
     if not _check_local_mp4_ftyp(video_path):
@@ -579,7 +667,7 @@ def main():
     last_yt_err = "All temporary hosts failed."
 
     for host_name, temp_url in iter_verified_temp_urls(video_path):
-        print(f"[Publisher] Scheduling YouTube Short via {host_name}...")
+        print(f"[Publisher] Auto-scheduling YouTube Short via {host_name} for {target_utc}...")
         ok, info = client.schedule_video_post(
             schema_info=schema_info,
             channel_id=yt_channel["id"],
@@ -587,9 +675,10 @@ def main():
             video_url=temp_url,
             title=meta["title"],
             description=meta["full_description"],
+            target_utc=target_utc,
         )
         if ok:
-            print(f"[Publisher] SUCCESS! YouTube Short queued in Buffer (Post ID: {info})")
+            print(f"[Publisher] SUCCESS! YouTube Short auto-scheduled in Buffer: {info}")
             published_yt = True
             verified_url = temp_url
             break
@@ -597,11 +686,11 @@ def main():
         print(f"[Publisher] Buffer rejected URL from {host_name}; trying next host...")
 
     if not published_yt:
-        raise RuntimeError(f"Failed to schedule YouTube Short on Buffer. Last error: {last_yt_err}")
+        raise RuntimeError(f"Failed to auto-publish YouTube Short on Buffer. Last error: {last_yt_err}")
 
     for ch in promo_channels:
         svc = str(ch.get("service", "social"))
-        print(f"[Promo] Cross-posting to linked Buffer channel: {svc} ({ch.get('displayName') or ch.get('name')})...")
+        print(f"[Promo] Auto cross-posting to {svc} ({ch.get('displayName') or ch.get('name')})...")
         ok, info = client.schedule_video_post(
             schema_info=schema_info,
             channel_id=ch["id"],
@@ -609,9 +698,10 @@ def main():
             video_url=verified_url,
             title=meta["title"],
             description=meta["full_description"],
+            target_utc=target_utc,
         )
         if ok:
-            print(f"[Promo] Queued on {svc} (Post ID: {info})")
+            print(f"[Promo] Auto-scheduled on {svc}: {info}")
         else:
             print(f"[Promo] Non-fatal skip on {svc}: {info}")
 
