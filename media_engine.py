@@ -175,25 +175,23 @@ def _tts_kokoro_continuous(text: str, voice: str, out_wav: str, speed: float = 1
 def _synthesize_hypnotic_bgm_wav(duration_sec: float, out_wav: str, seed: int) -> bool:
     """
     يولّد خلفية صوتية إلكترونية منوّمة احترافية بـ NumPy (Sub-bass دافئ + Minor-9th Pad
-    + نبض إيقاعي خفيف 116 BPM) — أصلية 100% وآمنة تماماً لتحقيق الدخل.
+    + نبض إيقاعي خفيف 116 BPM) بانتقال سلس يلائم إعادة التشغيل الفوري (Loop).
     """
     sr = 44100
     n = max(sr, int(round(duration_sec * sr)))
     t = np.linspace(0.0, duration_sec, n, dtype=np.float32)
 
-    roots = [55.00, 65.41, 73.42, 61.74]  # A1, C2, D2, B1
+    roots = [55.00, 65.41, 73.42, 61.74]
     root = roots[int(seed) % len(roots)]
 
-    # 1) Deep warm hypnotic drone with slow harmonic detune
     sub = (
         0.52 * np.sin(2.0 * np.pi * root * t)
         + 0.24 * np.sin(2.0 * np.pi * (root * 2.0) * t)
         + 0.14 * np.sin(2.0 * np.pi * (root * 2.005) * t + 0.7)
     )
 
-    # 2) Dreamy minor-9th atmospheric shimmer with slow LFO swell
     lfo = 0.65 + 0.35 * np.sin(2.0 * np.pi * 0.22 * t)
-    chord_ratios = (3.0, 3.56, 4.49, 5.99)  # 5th, m7, 9th, upper 5th
+    chord_ratios = (3.0, 3.56, 4.49, 5.99)
     pad = np.zeros(n, dtype=np.float32)
     for idx, ratio in enumerate(chord_ratios):
         freq = root * ratio
@@ -201,15 +199,14 @@ def _synthesize_hypnotic_bgm_wav(duration_sec: float, out_wav: str, seed: int) -
         pad += np.sin(2.0 * np.pi * (freq * detune) * t + idx * 1.1)
     pad = (pad / float(len(chord_ratios))) * lfo * 0.36
 
-    # 3) Soft hypnotic pulse at 116 BPM (smooth cosine bell — zero clicks)
     beat_hz = 116.0 / 60.0
     beat_phase = (t * beat_hz) % 1.0
     pulse_env = np.where(beat_phase < 0.22, np.sin(np.pi * beat_phase / 0.22) ** 2, 0.0).astype(np.float32)
     pulse = pulse_env * np.sin(2.0 * np.pi * (root * 1.5) * t) * 0.20
 
     mix = (sub * 0.55 + pad + pulse).astype(np.float32)
-    fade_in = min(int(sr * 0.35), n // 6)
-    fade_out = min(int(sr * 0.70), n // 5)
+    fade_in = min(int(sr * 0.20), n // 8)
+    fade_out = min(int(sr * 0.28), n // 8)
     if fade_in > 0:
         mix[:fade_in] *= np.linspace(0.0, 1.0, fade_in, dtype=np.float32)
     if fade_out > 0:
@@ -230,8 +227,7 @@ def _synthesize_hypnotic_bgm_wav(duration_sec: float, out_wav: str, seed: int) -
 
 def build_continuous_studio_audio(narration: str, work_dir: str, seed: int) -> tuple:
     """
-    يولّد السرد بالكامل كملف صوتي واحد متصل لضمان تنفّس ونبرة طبيعية 100%،
-    ثم يدمجه مع خلفية إلكترونية منوّمة بتقنية Sidechain Ducking.
+    يولّد السرد بالكامل كملف صوتي واحد متصل مع تقليص صمت النهاية إلى 0.22s لتقوية الإعادة (Loop).
     """
     clean_text = re.sub(r"\s+", " ", str(narration or "")).strip()
     if not clean_text:
@@ -255,14 +251,14 @@ def build_continuous_studio_audio(narration: str, work_dir: str, seed: int) -> t
         raise RuntimeError("All TTS voice engines failed to generate continuous narration.")
     print(f"[TTS] Continuous studio narration ready via '{locked_label}'.")
 
-    # قص صمت البداية والنهاية بلطف + إضافة 0.16s قبل البداية و 0.70s في النهاية لإغلاق الحلقة بسلاسة
+    # قص صمت البداية والنهاية مع إبقاء 0.12s قبل البداية و 0.22s فقط في النهاية لـ Loop فوري
     voice_clean = os.path.join(work_dir, "voice_clean.wav")
     res_trim = _run_cmd([
         "ffmpeg", "-y", "-i", raw_wav,
         "-af", (
             "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-48dB,"
-            "areverse,silenceremove=start_periods=1:start_duration=0.05:start_threshold=-50dB,areverse,"
-            "adelay=160|160,apad=pad_dur=0.70"
+            "areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-50dB,areverse,"
+            "adelay=120|120,apad=pad_dur=0.22"
         ),
         "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le",
         voice_clean,
@@ -379,8 +375,8 @@ def _align_script_words_to_whisper(whisper_words: list, script_text: str) -> lis
             for k, si in enumerate(range(j1, j2)):
                 aligned.append((script_tokens[si], t_start + k * step, t_start + (k + 1) * step))
         elif tag == "insert":
-            prev_end = aligned[-1][2] if aligned else (whisper_words[0][1] if whisper_words else 0.16)
-            next_start = whisper_words[i1][1] if i1 < len(whisper_words) else (prev_end + 0.25)
+            prev_end = aligned[-1][2] if aligned else (whisper_words[0][1] if whisper_words else 0.12)
+            next_start = whisper_words[i1][1] if i1 < len(whisper_words) else (prev_end + 0.22)
             span = max(0.10, next_start - prev_end)
             step = span / max(1, j2 - j1)
             for k, si in enumerate(range(j1, j2)):
@@ -415,7 +411,6 @@ def generate_safe_kinetic_ass(
 
     words = _align_script_words_to_whisper(raw_words, script_text)
 
-    # قياس فعلي بعرض الخط الحقيقي لمنع أي قص حروف من يمين أو يسار الشاشة
     font_size = 58
     measure_font = _load_bold_font(int(font_size * 1.10))
     dummy_draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
@@ -464,7 +459,7 @@ def generate_safe_kinetic_ass(
     events = []
     for chunk in chunks:
         for active_i, (_, w_start, w_end) in enumerate(chunk):
-            end_t = chunk[active_i + 1][1] if active_i + 1 < len(chunk) else (w_end + 0.08)
+            end_t = chunk[active_i + 1][1] if active_i + 1 < len(chunk) else (w_end + 0.06)
             if end_t <= w_start + 0.04:
                 end_t = w_start + 0.06
             parts = []
@@ -518,17 +513,12 @@ def _wrap_pil_lines(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: I
 
 
 def _build_base_studio_canvas(episode: dict) -> np.ndarray:
-    """
-    يبني الخلفية السوداء النقية (#000000) مع هالة مركزية خافتة جداً وتصميم عنوان علوي
-    نظيف وأنيق بأسلوب القنوات المليونية (بلا صناديق مزدحمة).
-    """
     W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
     palette = episode["palette"]
     p_rgb = tuple(int(c) for c in palette["primary_rgb"])
     s_rgb = tuple(int(c) for c in palette["secondary_rgb"])
     a_rgb = tuple(int(c) for c in palette["accent_rgb"])
 
-    # خلفية سوداء نقية مع هالة عميقة ناعمة جداً خلف مركز الخدعة (y=920)
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     dist2 = ((xx - W * 0.5) / 480.0) ** 2 + ((yy - 920.0) / 480.0) ** 2
     halo = np.exp(-dist2 * 1.45)
@@ -540,7 +530,6 @@ def _build_base_studio_canvas(episode: dict) -> np.ndarray:
     im = Image.fromarray(base_rgb, mode="RGB").convert("RGBA")
     draw = ImageDraw.Draw(im)
 
-    # شارة علوية أنيقة (Pill Tag)
     tag_txt = str(episode.get("hook_tag") or "BRAIN CHALLENGE").upper()
     tag_font = _load_bold_font(26)
     tbb = draw.textbbox((0, 0), tag_txt, font=tag_font)
@@ -556,8 +545,7 @@ def _build_base_studio_canvas(episode: dict) -> np.ndarray:
     )
     draw.text((px1 + 23, py1 + 8), tag_txt, fill=(p_rgb[0], p_rgb[1], p_rgb[2], 255), font=tag_font)
 
-    # العنوان الرئيسي العريض (سطر أول أبيض ناصع، سطر ثانٍ بلون النيون الثانوي/الذهبي)
-    headline = str(episode.get("top_headline") or "CAN YOU REVERSE THIS SPIN?").upper()
+    headline = str(episode.get("top_headline") or "REVERSE THIS SPIN WITH YOUR MIND").upper()
     h_font = _load_bold_font(54)
     lines = _wrap_pil_lines(headline, h_font, max_w=W - 140, draw=draw)
     cur_y = py1 + th + 42
@@ -569,12 +557,10 @@ def _build_base_studio_canvas(episode: dict) -> np.ndarray:
         draw.text((tx, cur_y), ln, fill=fill_col, font=h_font)
         cur_y += lh + 16
 
-    # خط فاصل نيون رفيع جداً يعطي طابع استوديو راقٍ
     line_y = cur_y + 12
     draw.line([(W // 2 - 120, line_y), (W // 2 + 120, line_y)], fill=(p_rgb[0], p_rgb[1], p_rgb[2], 140), width=3)
 
-    # تلميح تفاعلي هادئ أسفل منطقة الخدعة (y=1368) وفوق الترجمة
-    hint = str(episode.get("focus_hint") or "FOCUS ON THE CENTER").upper()
+    hint = str(episode.get("focus_hint") or "LOCK ON RED DOT & BLINK").upper()
     hint_font = _load_bold_font(26)
     hbb = draw.textbbox((0, 0), hint, font=hint_font)
     hw = hbb[2] - hbb[0]
@@ -604,10 +590,20 @@ def _ortho_rotate(pts: np.ndarray, ay: float, ax: float) -> tuple:
     return x1, y2
 
 
+def _draw_crisp_fixation_dot(roi_img: np.ndarray, center: int, t: float, accent_bgr: tuple, is_stopped: bool = False):
+    """
+    يرسم نقطة تركيز مركزية حادة وبارزة فوق التوهّج مباشرة:
+    حلقة سوداء عازلة + إطار أبيض رفيع + نواة حمراء ساطعة + مركز أبيض دقيق لتثبيت عين المشاهد.
+    """
+    r_core = int(round(10.5 + 1.2 * math.sin(t * 4.5)))
+    core_col = accent_bgr if is_stopped else (50, 50, 255)  # BGR crimson red
+    cv2.circle(roi_img, (center, center), r_core + 5, (0, 0, 0), -1, cv2.LINE_AA)
+    cv2.circle(roi_img, (center, center), r_core + 2, (240, 240, 245), 2, cv2.LINE_AA)
+    cv2.circle(roi_img, (center, center), r_core, core_col, -1, cv2.LINE_AA)
+    cv2.circle(roi_img, (center, center), 3, (255, 255, 255), -1, cv2.LINE_AA)
+
+
 def _make_illusion_renderer(episode: dict, roi_size: int, total_dur: float):
-    """
-    يُنشئ دالة رسم سريعة جداً لإحدى الخدع الثماني بدقة رياضية كاملة على مساحة roi_size×roi_size.
-    """
     ill_id = episode["illusion_id"]
     pal = episode["palette"]
     c1 = _rgb_to_bgr(pal["primary_rgb"])
@@ -624,7 +620,7 @@ def _make_illusion_renderer(episode: dict, roi_size: int, total_dur: float):
         py = np.clip(np.rint(center - y_arr * R).astype(np.int32), 6, roi_size - 7)
         return px, py
 
-    # --- 1) Bi-Stable Particle Sphere (NeuraX flagship kinetic depth sphere) ---
+    # --- 1) Bi-Stable Particle Sphere ---
     if ill_id == "bistable_particle_sphere":
         n_pts = 560
         idx = np.arange(n_pts, dtype=np.float32)
@@ -640,8 +636,6 @@ def _make_illusion_renderer(episode: dict, roi_size: int, total_dur: float):
             px, py = _to_px(x2d, y2d)
             for i in range(n_pts):
                 cv2.circle(canvas, (int(px[i]), int(py[i])), 5, cols[i], -1, cv2.LINE_AA)
-            pulse_r = int(6 + 2 * math.sin(t * 4.5))
-            cv2.circle(canvas, (center, center), pulse_r, ca, -1, cv2.LINE_AA)
             return canvas
 
         return render
@@ -669,12 +663,11 @@ def _make_illusion_renderer(episode: dict, roi_size: int, total_dur: float):
             for i in range(n_s):
                 cv2.circle(canvas, (int(px1[i]), int(py1[i])), 5, c1, -1, cv2.LINE_AA)
                 cv2.circle(canvas, (int(px2[i]), int(py2[i])), 5, c2, -1, cv2.LINE_AA)
-            cv2.circle(canvas, (center, center), 6, ca, -1, cv2.LINE_AA)
             return canvas
 
         return render
 
-    # --- 3) Rotating Double Necker Cube (Hypercube Depth Inversion) ---
+    # --- 3) Rotating Double Necker Cube ---
     if ill_id == "necker_hypercube":
         def _cube_verts(s: float) -> np.ndarray:
             return np.array([
@@ -735,8 +728,6 @@ def _make_illusion_renderer(episode: dict, roi_size: int, total_dur: float):
                 cv2.polylines(canvas, [poly], True, col, 3, cv2.LINE_AA)
                 for i in range(0, n_ring, 4):
                     cv2.circle(canvas, (int(px[i]), int(py[i])), 6, col, -1, cv2.LINE_AA)
-            pulse_r = int(9 + 2 * math.sin(t * 5.0))
-            cv2.circle(canvas, (center, center), pulse_r, (255, 255, 255), -1, cv2.LINE_AA)
             return canvas
 
         return render
@@ -762,7 +753,6 @@ def _make_illusion_renderer(episode: dict, roi_size: int, total_dur: float):
             px, py = _to_px(x2d, y2d)
             for i in range(n_tot):
                 cv2.circle(canvas, (int(px[i]), int(py[i])), 5, cols[i], -1, cv2.LINE_AA)
-            cv2.circle(canvas, (center, center), 6, ca, -1, cv2.LINE_AA)
             return canvas
 
         return render
@@ -785,7 +775,6 @@ def _make_illusion_renderer(episode: dict, roi_size: int, total_dur: float):
             for i in range(n_k):
                 j = (i + 1) % n_k
                 cv2.line(canvas, (int(px[i]), int(py[i])), (int(px[j]), int(py[j])), cols[i], 5, cv2.LINE_AA)
-            # حبات طاقة متحركة على طول العقدة لتقوية الإدراك الحركي
             shift = int((t * 36.0) % n_k)
             for k in range(0, n_k, 14):
                 idx_b = (k + shift) % n_k
@@ -794,7 +783,7 @@ def _make_illusion_renderer(episode: dict, roi_size: int, total_dur: float):
 
         return render
 
-    # --- 7) Kinetic Depth Cylinder (Wallach & O'Connell Illusion) ---
+    # --- 7) Kinetic Depth Cylinder ---
     if ill_id == "cylinder_lattice":
         n_rows, n_cols = 18, 28
         ys = np.linspace(-0.90, 0.90, n_rows, dtype=np.float32)
@@ -814,12 +803,11 @@ def _make_illusion_renderer(episode: dict, roi_size: int, total_dur: float):
             px, py = _to_px(x2d, y2d)
             for i in range(n_tot):
                 cv2.circle(canvas, (int(px[i]), int(py[i])), 5, cols_list[i], -1, cv2.LINE_AA)
-            cv2.circle(canvas, (center, center), 6, ca, -1, cv2.LINE_AA)
             return canvas
 
         return render
 
-    # --- 8) Motion Aftereffect Spiral (Vectorized Pure NumPy) ---
+    # --- 8) Motion Aftereffect Spiral ---
     yy, xx = np.mgrid[0:roi_size, 0:roi_size].astype(np.float32)
     dx = (xx - center) / float(R)
     dy = (yy - center) / float(R)
@@ -837,18 +825,11 @@ def _make_illusion_renderer(episode: dict, roi_size: int, total_dur: float):
             wave_val = 0.5 + 0.5 * np.sin(8.0 * theta_grid + 20.0 * log_r - 6.8 * t)
             wave_sharp = np.power(wave_val, 1.6)[:, :, None]
             img = (wave_sharp * c1_arr + (1.0 - wave_sharp) * c2_arr * 0.28) * mask
-            canvas = np.clip(img, 0, 255).astype(np.uint8)
-            dot_r = int(11 + 2.5 * math.sin(t * 6.0))
-            cv2.circle(canvas, (center, center), dot_r + 3, (0, 0, 0), -1, cv2.LINE_AA)
-            cv2.circle(canvas, (center, center), dot_r, (45, 45, 255), -1, cv2.LINE_AA)
-        else:
-            # لحظة التوقف لكشف خدعة الحركة اللاحقة (مع نبضة هالة خارجية لطيفة تمنع التجمد التام)
-            ring_pattern = 0.5 + 0.5 * np.cos(18.0 * r_grid) * np.cos(10.0 * theta_grid)
-            pulse = 0.85 + 0.15 * math.sin((t - stop_t) * 4.5)
-            img = (ring_pattern[:, :, None] * c1_arr * 0.55 * pulse) * mask
-            canvas = np.clip(img, 0, 255).astype(np.uint8)
-            cv2.circle(canvas, (center, center), 10, ca, -1, cv2.LINE_AA)
-        return canvas
+            return np.clip(img, 0, 255).astype(np.uint8)
+        ring_pattern = 0.5 + 0.5 * np.cos(18.0 * r_grid) * np.cos(10.0 * theta_grid)
+        pulse = 0.85 + 0.15 * math.sin((t - stop_t) * 4.5)
+        img = (ring_pattern[:, :, None] * c1_arr * 0.55 * pulse) * mask
+        return np.clip(img, 0, 255).astype(np.uint8)
 
     return render_spiral
 
@@ -858,6 +839,7 @@ def render_kinetic_illusion_video(episode: dict, total_dur: float, out_mp4: str)
     n_frames = max(fps * 10, int(round(total_dur * fps)))
 
     roi_size = 840
+    roi_center = roi_size // 2
     x0 = (W - roi_size) // 2
     y0 = 500
     x1, y1 = x0 + roi_size, y0 + roi_size
@@ -865,6 +847,10 @@ def render_kinetic_illusion_video(episode: dict, total_dur: float, out_mp4: str)
     base_canvas = _build_base_studio_canvas(episode)
     roi_base = base_canvas[y0:y1, x0:x1].copy()
     bar_bgr = _rgb_to_bgr(episode["palette"]["primary_rgb"])
+    accent_bgr = _rgb_to_bgr(episode["palette"]["accent_rgb"])
+    is_spiral = (episode["illusion_id"] == "hypnotic_spiral_drift")
+    spiral_stop_t = max(8.0, total_dur * 0.72)
+
     render_roi = _make_illusion_renderer(episode, roi_size, total_dur)
 
     ff_cmd = [
@@ -895,18 +881,10 @@ def render_kinetic_illusion_video(episode: dict, total_dur: float, out_mp4: str)
             t = fi / float(fps)
             roi_raw = render_roi(t)
 
-            # توهّج نيون سينمائي سريع جداً (Downsampled Gaussian Bloom على ROI فقط)
             small = cv2.resize(roi_raw, (roi_size // 4, roi_size // 4), interpolation=cv2.INTER_AREA)
             small_blur = cv2.GaussianBlur(small, (0, 0), sigmaX=6.5)
             bloom = cv2.resize(small_blur, (roi_size, roi_size), interpolation=cv2.INTER_LINEAR)
             roi_glow = cv2.addWeighted(roi_raw, 1.0, bloom, 0.85, 0)
-
-            frame = base_canvas.copy()
-            frame[y0:y1, x0:x1] = cv2.add(roi_base, roi_glow)
-
-            # شريط تقدّم نيون رفيع أسفل الشاشة
-            prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * W)))
-            frame[H - 8:H, 0:prog_w] = bar_bgr
 
             if fi % sample_every == 0:
                 g = cv2.cvtColor(cv2.resize(roi_glow, (210, 210)), cv2.COLOR_BGR2GRAY)
@@ -914,6 +892,21 @@ def render_kinetic_illusion_video(episode: dict, total_dur: float, out_mp4: str)
                 if prev_sample_gray is not None:
                     motion_samples.append(float(np.mean(cv2.absdiff(g, prev_sample_gray))))
                 prev_sample_gray = g
+
+            roi_final = cv2.add(roi_base, roi_glow)
+            _draw_crisp_fixation_dot(
+                roi_final,
+                roi_center,
+                t,
+                accent_bgr=accent_bgr,
+                is_stopped=(is_spiral and t >= spiral_stop_t),
+            )
+
+            frame = base_canvas.copy()
+            frame[y0:y1, x0:x1] = roi_final
+
+            prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * W)))
+            frame[H - 8:H, 0:prog_w] = bar_bgr
 
             proc.stdin.write(frame.tobytes())
     finally:
