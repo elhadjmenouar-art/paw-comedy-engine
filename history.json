@@ -93,5 +93,24 @@
     ],
     "source_channel": "Pixabay Creators",
     "topic_fingerprint": "cat_huge_pupils_never_pet"
+  },
+  {
+    "date": "2026-12-02",
+    "filename": "behavior_20261202_134118_dog_pawing_your_arm.mp4",
+    "mode": "weird_behavior_hook",
+    "animal": "dog",
+    "title": "What Your Dog's Paw Really Means",
+    "source_platform": "pixabay_mode5_viral",
+    "source_video_id": "px_246372",
+    "used_clip_ids": [
+      "px_246372",
+      "px_30518",
+      "px_210733",
+      "px_47892",
+      "px_248287",
+      "px_31100"
+    ],
+    "source_channel": "Pixabay Creators",
+    "topic_fingerprint": "dog_pawing_your_arm"
   }
 ]
