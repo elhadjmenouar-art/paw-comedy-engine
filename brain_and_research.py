@@ -186,8 +186,8 @@ def _pick_next_illusion_and_palette(history: list) -> tuple:
 
 def _gate1_validate_script(draft: dict, illusion: dict) -> tuple:
     rules = config.SPEC.get("script_rules", {})
-    min_w = int(rules.get("min_words", 40))
-    max_w = int(rules.get("max_words", 66))
+    min_w = int(rules.get("min_words", 45))
+    max_w = int(rules.get("max_words", 62))
     banned_cliches = [c.lower() for c in rules.get("banned_cliches", [])]
     banned_unsafe = [u.lower() for u in rules.get("banned_unsafe_words", [])]
 
@@ -203,12 +203,12 @@ def _gate1_validate_script(draft: dict, illusion: dict) -> tuple:
     title = _clean_ascii(draft.get("title") or illusion["default_headline"])[:56]
     hook_tag = _clean_ascii(draft.get("hook_tag") or illusion["hook_tag"]).upper()[:22]
     top_headline = _clean_ascii(draft.get("top_headline") or illusion["default_headline"]).upper()
-    focus_hint = _clean_ascii(draft.get("focus_hint") or illusion["default_hint"]).upper()[:38]
-    pinned_comment = _clean_ascii(draft.get("pinned_comment") or "Which way did it spin first for you?")
+    focus_hint = _clean_ascii(draft.get("focus_hint") or illusion["default_hint"]).upper()[:36]
+    pinned_comment = _clean_ascii(draft.get("pinned_comment") or "LEFT or RIGHT first? Comment one word!")
 
     hl_words = top_headline.split()
-    if len(hl_words) > 7 or len(top_headline) > 42:
-        top_headline = " ".join(hl_words[:6])[:42]
+    if len(hl_words) > 6 or len(top_headline) > 36:
+        top_headline = illusion["default_headline"].upper()
     if len(top_headline.split()) < 3:
         top_headline = illusion["default_headline"].upper()
 
@@ -222,6 +222,11 @@ def _gate1_validate_script(draft: dict, illusion: dict) -> tuple:
 
     if "?" not in narration:
         return False, "Narration must include an interactive question to drive viewer comments.", None
+
+    # التحقق من أن الخاتمة تحتوي سؤالاً ثنائياً سريعاً بإجابة كلمة واحدة (مثل or)
+    tail_text = " ".join(words[-14:]).lower()
+    if " or " not in tail_text:
+        return False, "Final sentence must ask a crisp binary one-word choice question using 'or' (e.g. 'LEFT or RIGHT', 'YES or NO').", None
 
     desc = str(draft.get("description") or "").strip()
     if not desc:
@@ -257,37 +262,39 @@ def create_audited_episode() -> dict:
     fix_note = ""
     for attempt in range(1, 4):
         system_prompt = (
-            "You are an elite viral YouTube Shorts writer specializing in interactive kinetic optical illusions "
-            "and neuroscience perception challenges (high retention + 100% YouTube monetization-safe).\n\n"
+            "You are an elite viral YouTube Shorts writer for CortexLab, specializing in interactive 3D kinetic "
+            "optical illusions and neuroscience perception challenges (high retention + 100% YouTube monetization-safe).\n\n"
             "STRICT CONSTITUTION RULES:\n"
-            f"1. Total narration length: {rules.get('ideal_words_range', '46 to 58 words')} (4 crisp, natural sentences).\n"
-            "2. Sentence 1 (0-3s): Instant personal brain challenge hook ('Can your brain reverse this spin right now?').\n"
-            "3. Sentence 2: Immediate interactive cue telling the viewer what to do with their eyes while watching.\n"
+            f"1. Total narration length: {rules.get('ideal_words_range', '48 to 58 words')} (4 crisp, natural sentences).\n"
+            "2. Sentence 1 (0-3s): Instant personal brain challenge hook ('Can your mind reverse this spin right now?').\n"
+            "3. Sentence 2: Direct interactive eye instruction mentioning the RED CENTER DOT (e.g. 'Lock onto the red dot, blink once, and command it to flip.').\n"
             "4. Sentence 3: ONE genuinely fascinating, crystal-clear neuroscience fact explaining WHY their brain flips the image "
-            "(simple everyday English, NO clunky jargon, NO medical claims).\n"
-            "5. Sentence 4: Punchy comment trigger asking what they saw first (drives massive comments & replays).\n"
-            "6. Natural, smooth, spoken American English — written to be read aloud continuously in ONE breathy, hypnotic take.\n"
-            "7. 'top_headline' must be 4 to 6 punchy words (max 38 chars) styled like a clean curiosity challenge.\n"
-            "8. Straight ASCII punctuation only (it's, don't). NO emojis in narration or top_headline.\n"
+            "(everyday English, NO clunky jargon, NO medical claims).\n"
+            "5. Sentence 4 (CRITICAL FOR COMMENTS): End with a punchy, instant ONE-WORD binary choice question using 'or' "
+            "(e.g. 'Did it spin left or right first? Drop one word below.' or 'Did it flip for you, yes or no?'). "
+            "NEVER ask vague or long-answer questions.\n"
+            "6. 'top_headline': Bold 4 to 6 word scroll-stopping challenge (max 34 chars), like 'REVERSE THIS SPIN WITH YOUR MIND' "
+            "or 'LEFT OR RIGHT? YOU DECIDE'. Never use generic filler headlines.\n"
+            "7. Natural spoken American English designed for one smooth, hypnotic continuous read. Straight ASCII only. NO emojis in narration or headline.\n"
             "Return ONLY a valid raw JSON object."
         )
 
         user_prompt = (
             f"ILLUSION ENGINE: {illusion['name']}\n"
             f"REAL NEUROSCIENCE CONCEPT: {illusion['science_concept']}\n"
-            f"DEFAULT HEADLINE STYLE: {illusion['default_headline']}\n"
-            f"COMMENT ANGLE: {illusion['comment_cta_angle']}\n"
+            f"TARGET HEADLINE ENERGY: {illusion['default_headline']}\n"
+            f"REQUIRED ONE-WORD COMMENT CTA: {illusion['comment_cta_angle']}\n"
             f"Recent titles to avoid repeating: {recent_titles[-6:]}\n"
             + (f"FIX THIS ISSUE FROM PREVIOUS DRAFT: {fix_note}\n" if fix_note else "")
             + "\nReturn JSON:\n"
             "{\n"
             '  "title": "Scroll-stopping Shorts title under 52 chars",\n'
             '  "hook_tag": "2-word pill tag (e.g. BRAIN CHALLENGE)",\n'
-            '  "top_headline": "4-6 punchy words (max 38 chars)",\n'
-            '  "focus_hint": "3-5 word cue (e.g. BLINK TO FLIP DIRECTION)",\n'
-            '  "narration": "46 to 58 words continuous spoken script with 4 crisp sentences.",\n'
+            '  "top_headline": "4-6 punchy words (max 34 chars, bold challenge)",\n'
+            '  "focus_hint": "4-6 word cue mentioning RED DOT",\n'
+            '  "narration": "48 to 58 words continuous spoken script ending in a 1-word binary question (left or right / yes or no).",\n'
             '  "description": "1 short curiosity sentence + #shorts #opticalillusion #braintricks #science",\n'
-            '  "pinned_comment": "Fun question to spark viewer debate"\n'
+            '  "pinned_comment": "Short 1-word binary question matching the ending (e.g. LEFT or RIGHT first?)"\n'
             "}"
         )
 
