@@ -65,7 +65,7 @@ def _parse_retry_wait_sec(err_text: str, headers: dict) -> float:
     return 6.0
 
 
-def _call_cloudflare_text_json(messages: list, temperature: float = 0.68) -> dict:
+def _call_cloudflare_text_json(messages: list, temperature: float = 0.65) -> dict:
     if not (config.CLOUDFLARE_API_TOKEN and config.CLOUDFLARE_ACCOUNT_ID):
         return {}
 
@@ -79,7 +79,7 @@ def _call_cloudflare_text_json(messages: list, temperature: float = 0.68) -> dic
             resp = requests.post(
                 url,
                 headers=headers,
-                json={"messages": messages, "temperature": temperature, "max_tokens": 950},
+                json={"messages": messages, "temperature": temperature, "max_tokens": 1000},
                 timeout=45,
             )
             if resp.status_code == 200:
@@ -94,7 +94,7 @@ def _call_cloudflare_text_json(messages: list, temperature: float = 0.68) -> dic
     return {}
 
 
-def _call_llm_json(messages: list, temperature: float = 0.68) -> dict:
+def _call_llm_json(messages: list, temperature: float = 0.65) -> dict:
     last_err = "No LLM credentials configured."
 
     if config.GROQ_API_KEY:
@@ -179,6 +179,9 @@ def _clean_spoken_line(line: str) -> str:
     txt = re.sub(r"\*[^\*]*\*", " ", txt)
     txt = re.sub(r"[^\x20-\x7E]", " ", txt)
     txt = re.sub(r"\s*'\s*(s|t|re|ve|ll|d|m)\b", r"'\1", txt, flags=re.IGNORECASE)
+    # إصلاح بعض الصياغات المختصرة المكسورة الشائعة في نماذج النص
+    txt = re.sub(r"\bturn huge black\b", "turn huge and black", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"\bpriming a predator mode\b", "triggering full predator mode", txt, flags=re.IGNORECASE)
     txt = re.sub(r"\s+([.,!?])", r"\1", txt)
     txt = re.sub(r"\s+", " ", txt).strip()
     return txt
@@ -251,21 +254,22 @@ def _validate_mode5_locally(draft: dict, topic_entry: dict) -> tuple:
 
         safe_fb = safe_fallbacks[idx % len(safe_fallbacks)]
         pq = _clean_pixabay_query(b.get("pixabay_query", ""), target_animal, safe_fb)
+        beat_vis = _clean_spoken_line(b.get("beat_visual", ""))[:120]
 
         cleaned_beats.append({
             "spoken_line": spoken,
             "pixabay_query": pq,
             "fallback_query": safe_fb,
+            "beat_visual": beat_vis or topic_entry.get("scene_mood", ""),
             "beat_badge": "",
             "is_punchline": (idx == len(raw_beats) - 1),
         })
 
     if not (48 <= total_words <= 78):
-        return False, f"Total words ({total_words}) must be between 52 and 72 words (~20-25 seconds).", None
+        return False, f"Total words ({total_words}) must be between 54 and 70 words (~20-24 seconds).", None
 
     title = _clean_spoken_line(draft.get("title") or topic_entry["topic"])[:58]
     raw_hook = _clean_spoken_line(draft.get("hook_banner") or title)
-    # منع العناوين المملة التي تنتهي بـ SECRETS أو MYSTERY لصالح هوك فضولي حي
     hook_words = raw_hook.split()[:6]
     hook_banner = " ".join(hook_words)
     if len(hook_words) < 3:
@@ -305,17 +309,20 @@ def _build_weird_behavior_hook(work_dir: str, history: list, seen_ids: set, rece
         system_prompt = (
             "You write viral US YouTube Shorts in the exact style of Mr.Yapper, Whisker Wonders, and Deep Facts.\n"
             "NO boring listicles. Tell ONE tight, scroll-stopping story explaining a weird real animal behavior.\n\n"
-            "COMPETITOR VIRAL FORMULA (STRICT):\n"
+            "STRICT RULES:\n"
             "1. Exactly 6 snappy beats (total 56 to 70 words across all 6 beats = 20 to 24 seconds spoken).\n"
-            "2. Beat 1 (0-3s): Urgent curiosity or warning hook ('Ever wonder why...', 'Never ignore your cat when...', 'Stop pulling your dog when...').\n"
-            "3. Beat 2: Challenge what most people assume ('Most owners think it's just cute, right? Nope.').\n"
-            "4. Beats 3-5: Reveal ONE real, surprising biological or evolutionary fact (anatomy, sweat glands, scent glands, ancient survival instinct, brain wiring) in punchy everyday English.\n"
-            "5. Beat 6: Short relatable question that sparks comments ('Does your dog do this too?').\n"
-            "6. 'hook_banner' (shown ONLY for the first 3 seconds on screen): MUST be a punchy 4-5 word curiosity QUESTION or WARNING "
-            "(e.g. 'WHY DOGS SLEEP LIKE THIS?!' or 'NEVER PET A CAT HERE!'). NEVER use generic nouns like 'DOG SECRETS' or 'MYSTERY'.\n"
-            "7. Every beat's 'pixabay_query' MUST match the exact visual mood "
-            f"({topic_entry['scene_mood']}) using 2 simple words like '{topic_entry['safe_fallbacks'][0]}' or '{topic_entry['safe_fallbacks'][1]}'.\n"
-            f"8. NEVER use robotic phrases: {', '.join(banned_list)}. Use straight ASCII apostrophes (it's, don't). NO emojis.\n"
+            "2. Flawless, natural American English grammar — NEVER drop conjunctions (write 'huge and black', NOT 'huge black') "
+            "and NEVER use clunky phrasing (write 'triggering predator mode', NOT 'priming a predator mode').\n"
+            "3. Beat 1 (0-3s): Urgent curiosity or warning hook ('Ever wonder why...', 'Never pet your cat when...', 'Stop pulling your dog when...').\n"
+            "4. Beat 2: Challenge what most people assume ('Most owners think it's just cute, right? Nope.').\n"
+            "5. Beats 3-5: Reveal ONE real, surprising biological or evolutionary fact (sweat glands, scent glands, adrenaline, hunting reflex, brain wiring).\n"
+            "6. Beat 6: Short relatable question that sparks comments ('Does your dog do this too?').\n"
+            "7. 'hook_banner' (shown ONLY for first 3 seconds): Punchy 4-5 word viral QUESTION or WARNING (e.g. 'WHY DOGS SLEEP LIKE THIS?!').\n"
+            "8. For each beat, provide:\n"
+            "   - 'pixabay_query': 2 simple concrete words matching the visual mood.\n"
+            "   - 'beat_visual': short 8-12 word visual rule describing what MUST show and what MUST NOT show for that specific sentence "
+            "(e.g. 'alert cat facing camera ready to pounce, NOT cuddling or licking').\n"
+            f"9. NEVER use robotic phrases: {', '.join(banned_list)}. Use straight ASCII apostrophes (it's, don't). NO emojis.\n"
             "Return ONLY a valid JSON object."
         )
 
@@ -323,30 +330,30 @@ def _build_weird_behavior_hook(work_dir: str, history: list, seen_ids: set, rece
             f"REFERENCE EXAMPLE:\n{json.dumps(few_shot, ensure_ascii=False)}\n\n"
             f"TOPIC TO WRITE NOW: {topic_entry['topic']}\n"
             f"TARGET ANIMAL: {topic_entry['animal']}\n"
-            f"REQUIRED VISUAL MOOD: {topic_entry['scene_mood']}\n"
+            f"OVERALL VISUAL MOOD: {topic_entry['scene_mood']}\n"
             f"SAFE PIXABAY QUERIES TO USE: {topic_entry['safe_fallbacks']}\n"
             f"Recent titles to avoid repeating: {recent_titles[-6:]}\n"
             + (f"FIX THIS ISSUE FROM PREVIOUS DRAFT: {fix_note}\n" if fix_note else "")
             + "\nReturn JSON:\n"
             "{\n"
             '  "title": "Viral US Shorts title under 50 chars",\n'
-            '  "hook_banner": "4 to 5 word viral question or warning (e.g. WHY DOGS SLEEP LIKE THIS?!)",\n'
+            '  "hook_banner": "4 to 5 word viral question or warning",\n'
             '  "description": "Engaging 1-sentence caption + #shorts #animals #pets #facts",\n'
             '  "pinned_comment": "Fun question to spark viewer comments",\n'
             '  "beats": [\n'
-            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."},\n'
-            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."},\n'
-            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."},\n'
-            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."},\n'
-            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."},\n'
-            '    {"spoken_line": "...", "pixabay_query": "...", "fallback_query": "..."}\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "beat_visual": "..."},\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "beat_visual": "..."},\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "beat_visual": "..."},\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "beat_visual": "..."},\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "beat_visual": "..."},\n'
+            '    {"spoken_line": "...", "pixabay_query": "...", "beat_visual": "..."}\n'
             "  ]\n"
             "}"
         )
 
         draft = _call_llm_json(
             [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-            temperature=0.68,
+            temperature=0.65,
         )
 
         ok, msg, clean = _validate_mode5_locally(draft, topic_entry)
@@ -387,7 +394,7 @@ def _build_weird_behavior_hook(work_dir: str, history: list, seen_ids: set, rece
             "source_channel": "Pixabay Creators",
             "source_license": "Pixabay Content License (Royalty-Free)",
             "brain_qa_score": 9,
-            "brain_qa_notes": "Passed Viral Mode-5 Formula & Mood-Matched Mid-Scanner",
+            "brain_qa_notes": "Passed Viral Mode-5 Formula & 2-Frame Beat-Matched Scanner",
         }
 
     raise RuntimeError(f"Gate 1 could not validate Mode-5 script after 2 attempts: {fix_note}")
