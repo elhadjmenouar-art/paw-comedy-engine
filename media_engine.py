@@ -16,7 +16,6 @@ from PIL import Image, ImageDraw, ImageFont
 import config
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_SPEECH_URL = "https://api.groq.com/openai/v1/audio/speech"
 PIXABAY_VIDEO_URL = "https://pixabay.com/api/videos/"
 HF_CHAT_URL = "https://router.huggingface.co/v1/chat/completions"
 HF_CLIP_URL = "https://router.huggingface.co/hf-inference/models/openai/clip-vit-base-patch32"
@@ -28,9 +27,6 @@ _CAT_CASCADE = None
 _CAT_CASCADE_TRIED = False
 _CF_AGREED_MODELS = set()
 
-# ==============================================================================
-# قواعد التصنيف الصارمة للسكانار الأوسط (تمنع النمور والثعابين والسناجب تماماً)
-# ==============================================================================
 _GLOBAL_BANNED_TAGS = {
     "cartoon", "animation", "animated", "3d", "illustration", "drawing",
     "ai generated", "vector", "logo", "text", "banner", "commercial",
@@ -65,7 +61,7 @@ ANIMAL_TAXONOMY_RULES = {
             "a snake, lizard, or reptile",
             "a squirrel, rodent, or bird",
             "a dog or puppy",
-            "a box with brand text or human face without a pet cat",
+            "a box with brand text or distant landscape",
         ],
     },
     "dog": {
@@ -84,19 +80,19 @@ ANIMAL_TAXONOMY_RULES = {
             "goat", "pig", "deer", "monkey", "zoo", "safari", "wildlife",
             "hot dog", "hotdog", "prairie dog",
         },
-        "clip_pos": "a clear photo of a domestic pet dog or puppy",
+        "clip_pos": "a clear close-up photo of a domestic pet dog or puppy",
         "clip_negs": [
             "a domestic cat or kitten",
             "a wild wolf, fox, or bear",
             "a snake, squirrel, or bird",
-            "food or hot dog",
+            "a distant wide landscape or beach with a tiny speck",
         ],
     },
     "owl": {
         "display": "real owl bird",
         "whitelist": {"owl", "owls", "barn owl", "snowy owl", "eagle owl", "horned owl"},
         "blacklist": {"cat", "dog", "snake", "squirrel", "tiger", "lion", "fish", "duck", "chicken", "parrot", "penguin"},
-        "clip_pos": "a clear photo of an owl bird",
+        "clip_pos": "a clear close-up photo of an owl bird",
         "clip_negs": ["a cat or dog", "a snake or squirrel", "a parrot or duck"],
     },
     "penguin": {
@@ -110,14 +106,14 @@ ANIMAL_TAXONOMY_RULES = {
         "display": "real raccoon",
         "whitelist": {"raccoon", "raccoons"},
         "blacklist": {"cat", "dog", "squirrel", "fox", "badger", "skunk", "bear", "panda", "red panda", "snake"},
-        "clip_pos": "a clear photo of a raccoon",
+        "clip_pos": "a clear close-up photo of a raccoon",
         "clip_negs": ["a squirrel or fox", "a cat or dog", "a bear or panda"],
     },
     "fox": {
         "display": "real fox",
         "whitelist": {"fox", "foxes", "red fox", "arctic fox"},
         "blacklist": {"dog", "cat", "wolf", "coyote", "squirrel", "deer", "bear", "tiger", "lion", "snake"},
-        "clip_pos": "a clear photo of a wild fox",
+        "clip_pos": "a clear close-up photo of a wild fox",
         "clip_negs": ["a domestic dog or puppy", "a cat or squirrel", "a wolf or bear"],
     },
     "otter": {
@@ -166,7 +162,7 @@ def _get_cat_cascade():
 
 
 # ==============================================================================
-# 1. سكانار الرؤية متعدد المزوّدين (Cloudflare مُصلح + HF Qwen-VL + HF CLIP + Groq)
+# 1. سكانار الرؤية متعدد المزوّدين (Cloudflare + HF Qwen-VL + HF CLIP + Groq)
 # ==============================================================================
 def has_real_vision() -> bool:
     return (
@@ -379,9 +375,9 @@ def call_vision_json(image_bytes: bytes, system_prompt: str, user_prompt: str) -
 
 
 # ==============================================================================
-# 2. فلتر وسوم Pixabay الصارم + السكانار الأوسط لجلب اللقطات وزاوية التصوير
+# 2. فلتر Pixabay + السكانار الأوسط (تطابق الحيوان + قرب اللقطة + توافق المزاج)
 # ==============================================================================
-def _passes_taxonomy_filter(tags_str: str, target_animal: str) -> tuple:
+def _passes_taxonomy_filter(tags_str: str, target_animal: str, scene_mood: str = "") -> tuple:
     if not target_animal:
         return True, "no_target"
 
@@ -392,6 +388,13 @@ def _passes_taxonomy_filter(tags_str: str, target_animal: str) -> tuple:
     for bad in _GLOBAL_BANNED_TAGS:
         if (" " in bad and bad in low_full) or (bad in tag_tokens) or (bad in word_tokens):
             return False, f"banned_global:{bad}"
+
+    # فلتر تناقض المزاج المباشر في الوسوم (مثلاً استبعاد الشاطئ والسباحة والأكل لمواضيع النوم)
+    mood_low = str(scene_mood or "").lower()
+    if "never running on beach" in mood_low or "sleeping" in mood_low:
+        for clash in ("beach", "ocean", "sea", "swimming", "waterfall", "eating", "bowl", "food", "party"):
+            if clash in word_tokens or clash in tag_tokens:
+                return False, f"mood_clash:{clash}"
 
     rule = ANIMAL_TAXONOMY_RULES.get(target_animal.lower())
     if not rule:
@@ -411,7 +414,7 @@ def _passes_taxonomy_filter(tags_str: str, target_animal: str) -> tuple:
     return True, "taxonomy_ok"
 
 
-def search_pixabay_videos(query: str, per_page: int = 36, target_animal: str = "") -> list:
+def search_pixabay_videos(query: str, per_page: int = 36, target_animal: str = "", scene_mood: str = "") -> list:
     if not config.PIXABAY_API_KEY:
         raise RuntimeError("PIXABAY_API_KEY is missing in GitHub Secrets.")
 
@@ -439,7 +442,7 @@ def search_pixabay_videos(query: str, per_page: int = 36, target_animal: str = "
         dur = float(hit.get("duration") or 0)
         tags_str = str(hit.get("tags") or "")
 
-        ok_tax, _ = _passes_taxonomy_filter(tags_str, target_animal)
+        ok_tax, _ = _passes_taxonomy_filter(tags_str, target_animal, scene_mood=scene_mood)
         if not ok_tax:
             continue
 
@@ -453,7 +456,7 @@ def search_pixabay_videos(query: str, per_page: int = 36, target_animal: str = "
             if url and w >= 640 and h >= 360:
                 chosen = {"url": url, "width": w, "height": h, "tier": tier}
                 break
-        if not vid_id or not chosen or dur < 4.5:
+        if not vid_id or not chosen or dur < 4.0:
             continue
 
         aspect = chosen["width"] / float(max(1, chosen["height"]))
@@ -514,7 +517,6 @@ def _detect_subject_anchor_2d(frame_bgr: np.ndarray, prev_gray: np.ndarray | Non
     border_mean = np.mean(np.concatenate([hsv[0, :, :], hsv[-1, :, :], hsv[:, 0, :], hsv[:, -1, :]], axis=0), axis=0)
     color_dist = np.linalg.norm(hsv - border_mean, axis=2)
 
-    # حماية صارمة لتطابق أبعاد المصفوفة قبل حساب الفرق
     if prev_gray is not None and prev_gray.shape == gray.shape:
         diff = cv2.absdiff(gray, prev_gray).astype(np.float32)
         energy = edge_map * 0.40 + color_dist * 0.35 + diff * 2.0
@@ -539,17 +541,27 @@ def _detect_subject_anchor_2d(frame_bgr: np.ndarray, prev_gray: np.ndarray | Non
     return cx, cy, gray, False
 
 
-def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: str) -> tuple:
+def mid_pipeline_clip_scanner(
+    video_path: str,
+    target_animal: str,
+    spoken_line: str,
+    scene_mood: str = "",
+) -> tuple:
+    """
+    السكانار الأوسط المرقّى:
+    يفحص: نوع الحيوان بدقة + قربه وحجمه داخل الإطار (رفض اللقطات البعيدة) + توافق المزاج/الفعل + خلوه من النصوص.
+    يعيد: (status_str: 'STRICT_OK'|'BACKUP_OK'|'REJECT', reason, stats)
+    """
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
-        return False, "Cannot open clip", {}
+        return "REJECT", "Cannot open clip", {}
 
     try:
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         dur = total_frames / max(1.0, fps)
-        if dur < 4.0 or total_frames < 35:
-            return False, f"Too short ({dur:.1f}s)", {}
+        if dur < 3.5 or total_frames < 30:
+            return "REJECT", f"Too short ({dur:.1f}s)", {}
 
         laps, motions, cxs, cys = [], [], [], []
         face_hits = 0
@@ -568,7 +580,7 @@ def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: 
             small = cv2.resize(frame, (320, 180), interpolation=cv2.INTER_AREA)
             gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
             if float(gray.std()) < 10.0:
-                return False, "Dark/blank frame", {}
+                return "REJECT", "Dark/blank frame", {}
 
             laps.append(float(cv2.Laplacian(gray, cv2.CV_64F).var()))
             if prev_motion_gray is not None and prev_motion_gray.shape == gray.shape:
@@ -582,7 +594,7 @@ def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: 
                 face_hits += 1
 
         if len(laps) < 4 or mid_frame_bgr is None:
-            return False, "Unreadable frames", {}
+            return "REJECT", "Unreadable frames", {}
 
         avg_lap = float(np.mean(laps))
         avg_mot = float(np.mean(motions)) if motions else 0.0
@@ -590,11 +602,11 @@ def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: 
         avg_cy = float(np.mean(cys))
 
         if avg_lap < config.MIN_RAW_CLIP_LAPLACIAN:
-            return False, f"Blurry (Lap={avg_lap:.1f})", {}
-        if avg_mot < 0.90:
-            return False, f"Static/boring (Motion={avg_mot:.2f})", {}
+            return "REJECT", f"Blurry (Lap={avg_lap:.1f})", {}
+        if avg_mot < 0.80:
+            return "REJECT", f"Static (Motion={avg_mot:.2f})", {}
         if avg_cy < 0.14 or avg_cy > 0.88:
-            return False, f"Bad vertical framing (cy={avg_cy:.2f})", {}
+            return "REJECT", f"Bad vertical framing (cy={avg_cy:.2f})", {}
 
         rgb_mid = cv2.cvtColor(mid_frame_bgr, cv2.COLOR_BGR2RGB)
         im_mid = Image.fromarray(rgb_mid).resize((480, 270), Image.Resampling.LANCZOS)
@@ -609,50 +621,63 @@ def mid_pipeline_clip_scanner(video_path: str, target_animal: str, spoken_line: 
         vis = call_vision_json(
             mid_jpg,
             system_prompt=(
-                "You are a strict Mid-Pipeline Visual QA Scanner for a US YouTube Shorts animal channel.\n"
-                "REJECT immediately if:\n"
-                "1. The animal is NOT the exact requested species (e.g., reject tiger/lion/cheetah/leopard/snake/squirrel when domestic house cat is requested!).\n"
-                "2. The animal's head/face is awkwardly cut off, blurry, or tiny/distant.\n"
-                "3. There is ANY visible brand text, logo, food box text (like FELIX), or watermark.\n"
+                "You are a strict Mid-Pipeline Visual QA Scanner for a viral US YouTube Shorts animal channel.\n"
+                "Evaluate this frame against 5 rules:\n"
+                "1. exact_animal_match: MUST be the exact requested species (no wild big cats for house cat, no snakes/squirrels).\n"
+                "2. animal_prominent_closeup: MUST be clearly visible and medium/close-up (FALSE if the animal is tiny/distant on a beach or landscape).\n"
+                "3. good_angle_and_framing: Head and eyes visible, not awkwardly cropped.\n"
+                "4. has_text_or_watermark: TRUE if ANY brand box, logo, or overlay text appears.\n"
+                "5. action_mood_compatible: TRUE if the clip mood fits the requested scene mood (FALSE if clearly contradicting, e.g., dog eating/running on beach when mood is sleeping/cozy).\n"
                 "Return ONLY raw JSON."
             ),
             user_prompt=(
-                f"REQUIRED EXACT ANIMAL: {display_animal}\n"
-                f"Spoken line context: {spoken_line}\n"
+                f"REQUIRED ANIMAL: {display_animal}\n"
+                f"REQUIRED SCENE MOOD: {scene_mood or display_animal}\n"
+                f"SPOKEN LINE: {spoken_line}\n"
                 "Return JSON:\n"
                 "{\n"
                 '  "exact_animal_match": true or false,\n'
+                '  "animal_prominent_closeup": true or false,\n'
                 '  "good_angle_and_framing": true or false,\n'
                 '  "has_text_or_watermark": true or false,\n'
-                '  "detected_subject": "2-4 words of what you actually see",\n'
+                '  "action_mood_compatible": true or false,\n'
+                '  "detected_subject": "3-5 words",\n'
                 '  "reason": "short reason"\n'
                 "}"
             ),
         )
-        if vis:
-            if not vis.get("exact_animal_match", False):
-                return False, f"Vision wrong animal: saw '{vis.get('detected_subject')}'", {}
-            if not vis.get("good_angle_and_framing", True):
-                return False, f"Vision bad angle/framing: {vis.get('reason')}", {}
-            if vis.get("has_text_or_watermark", False):
-                return False, f"Vision detected text/logo: {vis.get('reason')}", {}
-            vision_verdict = f"LLM_VERIFIED ({vis.get('detected_subject', target_animal)})"
-        else:
-            clip_ok, clip_msg = _verify_animal_with_hf_clip(mid_jpg, target_animal)
-            if clip_ok is False:
-                return False, clip_msg, {}
-            if clip_ok is True:
-                vision_verdict = clip_msg
-
-        return True, vision_verdict, {
+        stats = {
             "duration": round(dur, 2),
             "laplacian": round(avg_lap, 1),
             "motion": round(avg_mot, 2),
             "avg_cx": round(avg_cx, 2),
             "avg_cy": round(avg_cy, 2),
             "cat_face_hits": face_hits,
-            "vision_verdict": vision_verdict,
         }
+
+        if vis:
+            if not vis.get("exact_animal_match", False):
+                return "REJECT", f"Wrong animal: '{vis.get('detected_subject')}'", {}
+            if not vis.get("animal_prominent_closeup", True):
+                return "REJECT", f"Too distant/small: {vis.get('reason')}", {}
+            if not vis.get("good_angle_and_framing", True):
+                return "REJECT", f"Bad angle/framing: {vis.get('reason')}", {}
+            if vis.get("has_text_or_watermark", False):
+                return "REJECT", f"Text/watermark found: {vis.get('reason')}", {}
+
+            vision_verdict = f"LLM({vis.get('detected_subject', target_animal)})"
+            stats["vision_verdict"] = vision_verdict
+            if not vis.get("action_mood_compatible", True):
+                return "BACKUP_OK", f"Mood soft-mismatch ({vis.get('reason')})", stats
+            return "STRICT_OK", vision_verdict, stats
+
+        clip_ok, clip_msg = _verify_animal_with_hf_clip(mid_jpg, target_animal)
+        if clip_ok is False:
+            return "REJECT", clip_msg, {}
+        if clip_ok is True:
+            vision_verdict = clip_msg
+        stats["vision_verdict"] = vision_verdict
+        return "STRICT_OK", vision_verdict, stats
     finally:
         cap.release()
 
@@ -663,6 +688,7 @@ def find_verified_beat_clips(
     work_dir: str,
     target_animal: str = "",
     safe_fallbacks: list = None,
+    scene_mood: str = "",
 ) -> list:
     clip_dir = os.path.join(work_dir, "beat_clips")
     os.makedirs(clip_dir, exist_ok=True)
@@ -678,23 +704,36 @@ def find_verified_beat_clips(
         query_chain = [q_primary, q_fb] + [f for f in fallbacks if f not in (q_primary, q_fb)]
         candidates = []
         seen_local = set()
-        for q in query_chain[:4]:
-            for item in search_pixabay_videos(q, per_page=36, target_animal=target_animal):
+        for q in query_chain[:5]:
+            for item in search_pixabay_videos(q, per_page=36, target_animal=target_animal, scene_mood=scene_mood):
                 if item["pixabay_id"] in used_this_ep or item["pixabay_id"] in seen_local:
                     continue
                 seen_local.add(item["pixabay_id"])
                 candidates.append(item)
-            if len(candidates) >= 14:
+            if len(candidates) >= 16:
                 break
 
+        # إذا تشدد فلتر المزاج كثيراً نفتح البحث بوسوم الحيوان النظيفة فقط بدون شرط mood_clash
+        if len(candidates) < 4:
+            for q in fallbacks[:3]:
+                for item in search_pixabay_videos(q, per_page=36, target_animal=target_animal, scene_mood=""):
+                    if item["pixabay_id"] in used_this_ep or item["pixabay_id"] in seen_local:
+                        continue
+                    seen_local.add(item["pixabay_id"])
+                    candidates.append(item)
+
         chosen_meta = None
+        backup_meta = None
+
         for cand in candidates[:12]:
             local_mp4 = os.path.join(clip_dir, f"b{b_idx}_{cand['raw_id']}.mp4")
             if not download_pixabay_video(cand["download_url"], local_mp4):
                 continue
 
-            ok_scan, scan_msg, stats_scan = mid_pipeline_clip_scanner(local_mp4, target_animal, spoken)
-            if not ok_scan:
+            status, scan_msg, stats_scan = mid_pipeline_clip_scanner(
+                local_mp4, target_animal, spoken, scene_mood=scene_mood
+            )
+            if status == "REJECT":
                 print(f"[Mid-Scanner / Beat {b_idx+1}] REJECTED {cand['pixabay_id']}: {scan_msg}")
                 try:
                     os.remove(local_mp4)
@@ -702,27 +741,46 @@ def find_verified_beat_clips(
                     pass
                 continue
 
-            used_this_ep.add(cand["pixabay_id"])
             cand["local_path"] = local_mp4
             cand["cv_stats"] = stats_scan
-            chosen_meta = cand
-            print(
-                f"[Mid-Scanner / Beat {b_idx+1}] APPROVED {cand['pixabay_id']} "
-                f"({cand['width']}x{cand['height']}, {scan_msg}, Motion={stats_scan['motion']})"
-            )
-            break
+
+            if status == "STRICT_OK":
+                chosen_meta = cand
+                print(
+                    f"[Mid-Scanner / Beat {b_idx+1}] STRICT APPROVED {cand['pixabay_id']} "
+                    f"({cand['width']}x{cand['height']}, {scan_msg}, Motion={stats_scan['motion']})"
+                )
+                break
+            else:
+                if backup_meta is None:
+                    backup_meta = (cand, scan_msg)
+                else:
+                    try:
+                        os.remove(local_mp4)
+                    except OSError:
+                        pass
+
+        if chosen_meta is None and backup_meta is not None:
+            chosen_meta, b_msg = backup_meta
+            print(f"[Mid-Scanner / Beat {b_idx+1}] BACKUP APPROVED {chosen_meta['pixabay_id']} ({b_msg})")
+        elif chosen_meta is not None and backup_meta is not None:
+            try:
+                os.remove(backup_meta[0]["local_path"])
+            except OSError:
+                pass
 
         if not chosen_meta:
             raise RuntimeError(
                 f"Mid-Pipeline Scanner could not find a clean '{target_animal}' clip for beat #{b_idx+1} ('{q_primary}')."
             )
+        used_this_ep.add(chosen_meta["pixabay_id"])
         verified_clips.append(chosen_meta)
 
     return verified_clips
 
 
 # ==============================================================================
-# 3. محرك الصوت الاحترافي (Microsoft Edge-TTS العصبي أولاً -> Kokoro Heart/Bella)
+# 3. محرك الصوت الثابت (en-US-GuyNeural) + موسيقى حقيقية مع Sidechain Ducking
 # ==============================================================================
 def _get_kokoro():
     global _KOKORO_INSTANCE, _KOKORO_TRIED
@@ -758,7 +816,8 @@ def _tts_edge(text: str, voice: str, out_wav: str) -> bool:
         tmp_mp3 = out_wav + ".mp3"
 
         async def _gen():
-            comm = edge_tts.Communicate(text, voice=voice, rate="+4%", pitch="+0Hz")
+            # نبرة حيوية وسريعة (+9%) مثل قنوات الشورتس المليونية
+            comm = edge_tts.Communicate(text, voice=voice, rate="+9%", pitch="+1Hz")
             await comm.save(tmp_mp3)
 
         asyncio.run(_gen())
@@ -773,7 +832,7 @@ def _tts_edge(text: str, voice: str, out_wav: str) -> bool:
         return False
 
 
-def _tts_kokoro(text: str, voice: str, out_wav: str, speed: float = 1.02) -> bool:
+def _tts_kokoro(text: str, voice: str, out_wav: str, speed: float = 1.06) -> bool:
     kokoro = _get_kokoro()
     if kokoro is None:
         return False
@@ -792,83 +851,124 @@ def _tts_kokoro(text: str, voice: str, out_wav: str, speed: float = 1.02) -> boo
         return False
 
 
-def _trim_silence_gently(in_wav: str, out_wav: str) -> float:
+def _trim_silence_snappy(in_wav: str, out_wav: str) -> float:
+    """قص نظيف للصمت الطويل مع ترك 0.04s فقط لسرعة إيقاع Shorts ومنع الفراغات المملة."""
     res = _run_ffmpeg([
         "ffmpeg", "-y", "-i", in_wav,
         "-af", (
-            "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-52dB,"
-            "areverse,silenceremove=start_periods=1:start_duration=0.05:start_threshold=-54dB,areverse,"
-            "apad=pad_dur=0.10"
+            "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB,"
+            "areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-48dB,areverse,"
+            "apad=pad_dur=0.04"
         ),
         "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le",
         out_wav,
     ], timeout=30)
 
-    if res.returncode != 0 or not os.path.exists(out_wav) or os.path.getsize(out_wav) < 16_000:
+    if res.returncode != 0 or not os.path.exists(out_wav) or os.path.getsize(out_wav) < 12_000:
         _run_ffmpeg(["ffmpeg", "-y", "-i", in_wav, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", out_wav], timeout=20)
 
     with wave.open(out_wav, "rb") as wf:
         return wf.getnframes() / float(wf.getframerate())
 
 
-def _generate_warm_ambient_pad_wav(duration_sec: float, out_wav: str) -> bool:
+def _make_soft_whoosh_array(sr: int = 44100) -> np.ndarray:
+    """مؤثر انتقال هوائي ناعم جداً عند تغيّر اللقطات."""
+    n = int(sr * 0.16)
+    t = np.linspace(0.0, 0.16, n, dtype=np.float32)
+    rng = np.random.default_rng(7)
+    noise = rng.normal(0.0, 1.0, n).astype(np.float32)
+    smooth = np.convolve(noise, np.ones(28, dtype=np.float32) / 28.0, mode="same")
+    env = np.maximum(0.0, np.sin(np.pi * t / 0.16)) ** 1.8
+    return smooth * env * 0.08
+
+
+def _fetch_real_bgm_wav(duration_sec: float, out_wav: str) -> tuple:
+    """
+    يجلب مقطوعة موسيقى حقيقية مجانية (Kevin MacLeod CC BY) ويهيئها لطول الفيديو،
+    مع احتياطي محلي دافئ إذا تعذر الاتصال بالإنترنت لضمان عدم تعطل النظام أبداً.
+    """
+    os.makedirs(config.BGM_CACHE_DIR, exist_ok=True)
+    tracks = list(config.BGM_TRACKS)
+    random.shuffle(tracks)
+
+    for tr in tracks:
+        cached_mp3 = os.path.join(config.BGM_CACHE_DIR, f"{tr['id']}.mp3")
+        if not (os.path.exists(cached_mp3) and os.path.getsize(cached_mp3) > 80_000):
+            try:
+                resp = requests.get(
+                    tr["url"],
+                    headers={"User-Agent": config.HTTP_USER_AGENT},
+                    timeout=25,
+                )
+                if resp.status_code == 200 and len(resp.content) > 80_000:
+                    with open(cached_mp3, "wb") as f:
+                        f.write(resp.content)
+                else:
+                    continue
+            except Exception as e:
+                print(f"[BGM] Download note ({tr['id']}): {str(e)[:90]}")
+                continue
+
+        fade_out_st = max(0.5, duration_sec - 0.9)
+        res = _run_ffmpeg([
+            "ffmpeg", "-y", "-stream_loop", "-1", "-i", cached_mp3,
+            "-t", f"{duration_sec:.3f}",
+            "-af", (
+                f"highpass=f=90,lowpass=f=5500,"
+                f"afade=t=in:st=0:d=0.4,afade=t=out:st={fade_out_st:.2f}:d=0.8,"
+                "volume=-19dB"
+            ),
+            "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+            out_wav,
+        ], timeout=40)
+        if res.returncode == 0 and os.path.exists(out_wav) and os.path.getsize(out_wav) > 50_000:
+            print(f"[BGM] Loaded real royalty-free track: {tr['id']} (CC BY 4.0)")
+            return True, tr["credit"]
+
+    # احتياطي محلي دافئ (إذا لم تتوفر الشبكة)
     sr = 44100
     n = max(sr, int(round(duration_sec * sr)))
     t = np.linspace(0.0, duration_sec, n, dtype=np.float32)
-
     chords = [
         (130.81, 164.81, 196.00, 246.94),
         (110.00, 164.81, 196.00, 261.63),
         (174.61, 220.00, 261.63, 329.63),
         (146.83, 196.00, 246.94, 293.66),
     ]
-    bar_sec = 4.0
     pad = np.zeros(n, dtype=np.float32)
-    bar_samples = int(bar_sec * sr)
-    n_bars = (n // bar_samples) + 1
-
-    for bi in range(n_bars):
+    bar_samples = int(4.0 * sr)
+    for bi in range((n // bar_samples) + 1):
         s = bi * bar_samples
         e = min(n, s + bar_samples)
-        ln = e - s
-        if ln <= 0:
+        if e <= s:
             break
         lt = t[s:e] - t[s]
-        env = np.minimum(1.0, lt / 0.65) * np.minimum(1.0, (lt[-1] - lt + 0.01) / 0.65)
-        chord_sig = np.zeros(ln, dtype=np.float32)
+        env = np.minimum(1.0, lt / 0.5) * np.minimum(1.0, (lt[-1] - lt + 0.01) / 0.5)
+        sig = np.zeros(e - s, dtype=np.float32)
         for freq in chords[bi % len(chords)]:
-            chord_sig += np.sin(2.0 * np.pi * freq * lt)
-        pad[s:e] += (chord_sig / 4.0) * env
-
-    fade = min(int(sr * 0.6), n // 4)
-    if fade > 0:
-        pad[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
-        pad[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+            sig += np.sin(2.0 * np.pi * freq * lt)
+        pad[s:e] += (sig / 4.0) * env
 
     raw_pad = out_wav + ".raw.wav"
     _write_float_wav(pad * 0.35, sr, raw_pad)
     res = _run_ffmpeg([
         "ffmpeg", "-y", "-i", raw_pad,
-        "-af", "lowpass=f=420,aecho=0.8:0.7:60:0.25,volume=-27dB",
+        "-af", "lowpass=f=600,aecho=0.8:0.7:60:0.25,volume=-23dB",
         "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
         out_wav,
     ], timeout=35)
     if os.path.exists(raw_pad):
         os.remove(raw_pad)
-    return res.returncode == 0 and os.path.exists(out_wav)
+    return (res.returncode == 0 and os.path.exists(out_wav)), ""
 
 
 def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
     sr = 44100
-    edge_voice = random.choice([
-        "en-US-AndrewMultilingualNeural",
-        "en-US-AvaMultilingualNeural",
-        "en-US-BrianMultilingualNeural",
-        "en-US-EmmaMultilingualNeural",
-    ])
-    kokoro_voice = random.choice(["af_heart", "af_bella"])
+    edge_voices = [config.PRIMARY_EDGE_VOICE] + list(config.BACKUP_EDGE_VOICES)
+    kokoro_voices = [config.PRIMARY_KOKORO_VOICE] + list(config.BACKUP_KOKORO_VOICES)
 
     locked_engine_name = None
+    locked_voice_name = None
     beat_wavs = []
     beat_timings = []
 
@@ -883,31 +983,41 @@ def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
         raw_wav = os.path.join(tts_dir, f"raw_{idx}.wav")
         clean_wav = os.path.join(tts_dir, f"clean_{idx}.wav")
 
-        engine_map = {
-            "edge_tts": lambda: _tts_edge(line_text, edge_voice, raw_wav),
-            "kokoro": lambda: _tts_kokoro(line_text, kokoro_voice, raw_wav, speed=1.02),
-        }
-
         if locked_engine_name is None:
-            for ename in ("edge_tts", "kokoro"):
-                if engine_map[ename]():
-                    locked_engine_name = ename
-                    chosen_v = edge_voice if ename == "edge_tts" else kokoro_voice
-                    print(f"[TTS] Locked studio voice: {ename} ({chosen_v})")
+            for ev in edge_voices:
+                if _tts_edge(line_text, ev, raw_wav):
+                    locked_engine_name, locked_voice_name = "edge_tts", ev
                     break
             if locked_engine_name is None:
-                raise RuntimeError("Both Edge-TTS and Kokoro voice engines failed.")
+                for kv in kokoro_voices:
+                    if _tts_kokoro(line_text, kv, raw_wav, speed=1.06):
+                        locked_engine_name, locked_voice_name = "kokoro", kv
+                        break
+            if locked_engine_name is None:
+                raise RuntimeError("All voice engines failed.")
+            print(f"[TTS] Locked channel brand voice: {locked_engine_name} ({locked_voice_name})")
         else:
-            if not engine_map[locked_engine_name]():
-                fallback_eng = "kokoro" if locked_engine_name == "edge_tts" else "edge_tts"
-                if not engine_map[fallback_eng]():
+            ok_tts = (
+                _tts_edge(line_text, locked_voice_name, raw_wav)
+                if locked_engine_name == "edge_tts"
+                else _tts_kokoro(line_text, locked_voice_name, raw_wav, speed=1.06)
+            )
+            if not ok_tts:
+                # محاولة بديلة سريعة دون تعطيل الفيديو
+                ok_fb = (
+                    _tts_kokoro(line_text, kokoro_voices[0], raw_wav, speed=1.06)
+                    if locked_engine_name == "edge_tts"
+                    else _tts_edge(line_text, edge_voices[0], raw_wav)
+                )
+                if not ok_fb:
                     raise RuntimeError(f"TTS failed on beat #{idx+1}")
 
-        _trim_silence_gently(raw_wav, clean_wav)
+        _trim_silence_snappy(raw_wav, clean_wav)
         beat_wavs.append(clean_wav)
 
-    gap_samples = int(sr * 0.11)
-    end_pad_samples = int(sr * 0.45)
+    # فجوة دقيقة جداً (0.045s) للحفاظ على سرعة وإيقاع الشورتس بلا صمت ميت
+    gap_samples = int(sr * 0.045)
+    end_pad_samples = int(sr * 0.35)
 
     segments = []
     cursor_sec = 0.0
@@ -942,14 +1052,25 @@ def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
         audio_whisper,
     ], timeout=40)
 
+    # إضافة مؤثر الانتقال الهوائي الخفيف عند تغيّر اللقطات قبل الماستر
+    voice_with_sfx = voice_only.copy()
+    whoosh = _make_soft_whoosh_array(sr)
+    for idx, bt in enumerate(beat_timings):
+        if idx > 0:
+            pos = max(0, int(bt["start"] * sr) - int(sr * 0.06))
+            end_pos = min(len(voice_with_sfx), pos + len(whoosh))
+            voice_with_sfx[pos:end_pos] += whoosh[:end_pos - pos]
+    voice_sfx_wav = os.path.join(work_dir, "voice_sfx.wav")
+    _write_float_wav(np.clip(voice_with_sfx, -0.98, 0.98), sr, voice_sfx_wav)
+
     voice_studio_wav = os.path.join(work_dir, "voice_studio.wav")
     res_v = _run_ffmpeg([
-        "ffmpeg", "-y", "-i", voice_clean_wav,
+        "ffmpeg", "-y", "-i", voice_sfx_wav,
         "-af", (
-            "highpass=f=75,"
-            "equalizer=f=210:t=q:w=1.2:g=2.0,"
-            "equalizer=f=3200:t=q:w=1.5:g=2.5,"
-            "acompressor=threshold=-16dB:ratio=2.2:attack=12:release=140,"
+            "highpass=f=80,"
+            "equalizer=f=200:t=q:w=1.2:g=2.2,"
+            "equalizer=f=3400:t=q:w=1.5:g=2.6,"
+            "acompressor=threshold=-16dB:ratio=2.3:attack=10:release=130,"
             f"loudnorm=I={config.TARGET_LUFS}:TP=-1.5:LRA=8"
         ),
         "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
@@ -959,27 +1080,44 @@ def build_beat_synced_audio(beats: list, mode: str, work_dir: str) -> tuple:
         raise RuntimeError(f"Voice studio mastering failed: {res_v.stderr[-300:]}")
 
     audio_master = os.path.join(work_dir, "audio_master.wav")
-    pad_wav = os.path.join(work_dir, "warm_pad.wav")
-    if _generate_warm_ambient_pad_wav(cursor_sec, pad_wav):
+    bgm_wav = os.path.join(work_dir, "bgm_ready.wav")
+    bgm_ok, bgm_credit = _fetch_real_bgm_wav(cursor_sec, bgm_wav)
+
+    if bgm_ok:
+        # خفض تلقائي للموسيقى أثناء الكلام (Sidechain Ducking) مثل المونتاج الاحترافي
         res_mix = _run_ffmpeg([
             "ffmpeg", "-y",
             "-i", voice_studio_wav,
-            "-i", pad_wav,
-            "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]",
+            "-i", bgm_wav,
+            "-filter_complex", (
+                "[0:a]asplit=2[v_main][v_sc];"
+                "[1:a][v_sc]sidechaincompress=threshold=0.04:ratio=4.5:attack=15:release=220[bgm_ducked];"
+                "[v_main][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]"
+            ),
             "-map", "[aout]",
             "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
             audio_master,
         ], timeout=60)
         if res_mix.returncode != 0:
-            os.replace(voice_studio_wav, audio_master)
+            # محاولة دمج مباشر كاحتياطي إذا رفضت نسخة FFmpeg معامل sidechain
+            res_mix2 = _run_ffmpeg([
+                "ffmpeg", "-y", "-i", voice_studio_wav, "-i", bgm_wav,
+                "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]",
+                "-map", "[aout]", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+                audio_master,
+            ], timeout=60)
+            if res_mix2.returncode != 0:
+                os.replace(voice_studio_wav, audio_master)
+                bgm_credit = ""
     else:
         os.replace(voice_studio_wav, audio_master)
+        bgm_credit = ""
 
-    return audio_master, audio_whisper, beat_timings, round(cursor_sec, 3), locked_engine_name
+    return audio_master, audio_whisper, beat_timings, round(cursor_sec, 3), f"{locked_engine_name}:{locked_voice_name}", bgm_credit
 
 
 # ==============================================================================
-# 4. الترجمة المتزامنة بلا أي تداخل سطور
+# 4. الترجمة المتزامنة + مزامنة لحظة قطع اللقطات مباشرة مع أول كلمة في Whisper
 # ==============================================================================
 def _get_whisper_model():
     global _WHISPER_MODEL
@@ -1053,6 +1191,44 @@ def _align_script_words_to_whisper(whisper_words: list, script_text: str) -> lis
     return monotonic
 
 
+def sync_beat_timings_to_whisper(beats: list, beat_timings: list, words: list, total_dur: float) -> list:
+    """
+    يزامن لحظة انتقال كل لقطة بدقة مع أول كلمة في الجملة الجديدة من Whisper (-0.04s)
+    لمنع أي تأخير بصري بين الكلام وتغيّر الصورة.
+    """
+    beat_word_counts = [
+        len([_clean_ass_word(w) for w in str(b.get("spoken_line") or "").split() if _clean_ass_word(w)])
+        for b in beats
+    ]
+    if not words or sum(beat_word_counts) != len(words):
+        return beat_timings
+
+    starts = [0.0]
+    offset = beat_word_counts[0]
+    for i in range(1, len(beats)):
+        whisper_start = max(0.0, float(words[offset][1]) - 0.04)
+        audio_start = float(beat_timings[i]["start"])
+        # تثبيت آمن ضمن ±0.5s حول التوقيت الصوتي لضمان عدم انزياح أي مقطع
+        snapped = max(audio_start - 0.50, min(audio_start + 0.50, whisper_start))
+        snapped = max(starts[-1] + 1.4, min(total_dur - 1.4 * (len(beats) - i), snapped))
+        starts.append(round(snapped, 3))
+        offset += beat_word_counts[i]
+
+    synced = []
+    for i in range(len(beats)):
+        st = starts[i]
+        en = starts[i + 1] if i + 1 < len(beats) else round(total_dur, 3)
+        synced.append({
+            "index": i,
+            "start": st,
+            "end": en,
+            "duration": round(max(1.2, en - st), 3),
+            "is_punchline": beat_timings[i]["is_punchline"],
+        })
+    print(f"[Sync] Snapped {len(synced)} visual cuts to exact Whisper word boundaries.")
+    return synced
+
+
 def generate_dynamic_ass(audio_whisper_wav: str, ass_path: str, script_text: str = "") -> list:
     model = _get_whisper_model()
     segments, _ = model.transcribe(audio_whisper_wav, beam_size=2, word_timestamps=True, vad_filter=False)
@@ -1078,8 +1254,8 @@ def generate_dynamic_ass(audio_whisper_wav: str, ass_path: str, script_text: str
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        "Style: Kinetic,DejaVu Sans,68,&H00FFFFFF,&H0000D7FF,&H00000000,&H90000000,"
-        "-1,0,0,0,100,100,0,0,1,6,3,2,90,145,450,1\n\n"
+        "Style: Kinetic,DejaVu Sans,70,&H00FFFFFF,&H0000D7FF,&H00000000,&H90000000,"
+        "-1,0,0,0,100,100,0,0,1,7,3,2,90,145,455,1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
@@ -1098,9 +1274,9 @@ def generate_dynamic_ass(audio_whisper_wav: str, ass_path: str, script_text: str
     events = []
     for chunk in chunks:
         for active_i, (_, w_start, w_end) in enumerate(chunk):
-            end_t = chunk[active_i + 1][1] if active_i + 1 < len(chunk) else (w_end + 0.06)
+            end_t = chunk[active_i + 1][1] if active_i + 1 < len(chunk) else (w_end + 0.05)
             if end_t <= w_start + 0.04:
-                end_t = w_start + 0.06
+                end_t = w_start + 0.05
 
             styled_parts = []
             for j, (txt, _, _) in enumerate(chunk):
@@ -1111,7 +1287,6 @@ def generate_dynamic_ass(audio_whisper_wav: str, ass_path: str, script_text: str
                     styled_parts.append(up)
             events.append({"start": w_start, "end": end_t, "text": " ".join(styled_parts)})
 
-    # منع تداخل أي سطرين في الزمن رياضياً 100%
     for i in range(len(events) - 1):
         next_start = events[i + 1]["start"]
         if events[i]["end"] >= next_start:
@@ -1131,7 +1306,7 @@ def generate_dynamic_ass(audio_whisper_wav: str, ass_path: str, script_text: str
 
 
 # ==============================================================================
-# 5. المونتاج العمودي الذكي بتتبع ثنائي الأبعاد (X و Y) لمنع قطع رأس الحيوان
+# 5. المونتاج العمودي الذكي بحركة كاميرا متناوبة (Zoom-In / Zoom-Out) وتتبّع 2D
 # ==============================================================================
 def _render_single_tracked_segment(
     src_mp4: str,
@@ -1141,8 +1316,7 @@ def _render_single_tracked_segment(
     src_start_frac: float = 0.0,
     src_end_frac: float = 1.0,
     zoom_start: float = 1.0,
-    zoom_end: float = 1.04,
-    badge_text: str = "",
+    zoom_end: float = 1.05,
 ) -> dict:
     cap_probe = cv2.VideoCapture(src_mp4)
     if not cap_probe.isOpened():
@@ -1217,8 +1391,6 @@ def _render_single_tracked_segment(
             smooth_cxs[i] = alpha * smooth_cxs[i] + (1.0 - alpha) * smooth_cxs[i + 1]
             smooth_cys[i] = alpha * smooth_cys[i] + (1.0 - alpha) * smooth_cys[i + 1]
 
-        badge_overlay = _make_beat_badge_bgra(badge_text) if badge_text else None
-
         ff_cmd = [
             "ffmpeg", "-y", "-loglevel", "error",
             "-f", "rawvideo", "-vcodec", "rawvideo",
@@ -1268,9 +1440,6 @@ def _render_single_tracked_segment(
                 out_fr = cv2.resize(cropped, (config.VIDEO_WIDTH, config.VIDEO_HEIGHT), interpolation=cv2.INTER_LINEAR)
                 out_fr = cv2.convertScaleAbs(out_fr, alpha=1.04, beta=2)
 
-                if badge_overlay is not None:
-                    _alpha_blit(out_fr, badge_overlay, x=(config.VIDEO_WIDTH - badge_overlay.shape[1]) // 2, y=342)
-
                 proc.stdin.write(out_fr.tobytes())
         finally:
             cap2.release()
@@ -1294,66 +1463,32 @@ def _render_single_tracked_segment(
                 pass
 
 
-def _load_bold_font(size: int) -> ImageFont.FreeTypeFont:
-    candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
-    ]
-    for p in candidates:
-        if os.path.exists(p):
-            return ImageFont.truetype(p, size)
-    return ImageFont.load_default()
-
-
-def _make_beat_badge_bgra(text: str) -> np.ndarray:
-    txt = str(text or "").strip().upper()[:24]
-    font = _load_bold_font(32)
-    dummy = Image.new("RGBA", (10, 10))
-    d = ImageDraw.Draw(dummy)
-    bbox = d.textbbox((0, 0), txt, font=font)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    pad_x, pad_y = 30, 13
-    W, H = tw + pad_x * 2, th + pad_y * 2 + 6
-    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(im)
-    draw.rounded_rectangle([0, 0, W - 1, H - 1], radius=24, fill=(255, 205, 0, 235), outline=(255, 255, 255, 220), width=3)
-    draw.text(((W - tw) // 2, (H - th) // 2 - 3), txt, fill=(18, 18, 22, 255), font=font)
-    return cv2.cvtColor(np.array(im), cv2.COLOR_RGBA2BGRA)
-
-
-def _alpha_blit(dst_bgr: np.ndarray, src_bgra: np.ndarray, x: int, y: int):
-    sh, sw = src_bgra.shape[:2]
-    dh, dw = dst_bgr.shape[:2]
-    if x < 0 or y < 0 or x + sw > dw or y + sh > dh:
-        return
-    roi = dst_bgr[y:y + sh, x:x + sw]
-    alpha = (src_bgra[:, :, 3:4].astype(np.float32)) / 255.0
-    dst_bgr[y:y + sh, x:x + sw] = (src_bgra[:, :, :3].astype(np.float32) * alpha + roi.astype(np.float32) * (1.0 - alpha)).astype(np.uint8)
-
-
 def render_smart_vertical_video(episode: dict, beat_timings: list, total_dur: float, work_dir: str) -> tuple:
-    beats = episode["beats"]
     beat_clips = episode["beat_clips"]
     target_animal = str(episode.get("animal") or "")
     seg_paths, stats_list = [], []
 
     for idx, bt in enumerate(beat_timings):
-        print(f"[VideoTrack] Rendering 2D-tracked segment {idx+1}/{len(beat_timings)} ({bt['duration']:.2f}s)...", flush=True)
+        # تنويع ديناميكي لحركة الكاميرا بين Zoom-In و Zoom-Out لكسر الملل البصري
+        if idx == 0:
+            z0, z1 = 1.00, 1.07  # تقريب جذاب في أول 3 ثوانٍ
+        elif idx % 2 == 1:
+            z0, z1 = 1.06, 1.00  # تبعيد سينمائي ناعم
+        else:
+            z0, z1 = 1.00, 1.05  # تقريب ناعم
+
+        print(f"[VideoTrack] Segment {idx+1}/{len(beat_timings)} ({bt['duration']:.2f}s, zoom={z0}->{z1})...", flush=True)
         clip_mp4 = beat_clips[idx]["local_path"]
-        badge = str(beats[idx].get("beat_badge") or "").strip()
-        z0, z1 = (1.02, 1.07) if bt["is_punchline"] else (1.00, 1.04)
         seg_out = os.path.join(work_dir, f"seg_{idx}.mp4")
         st = _render_single_tracked_segment(
             src_mp4=clip_mp4,
             out_mp4=seg_out,
             target_dur=bt["duration"],
             target_animal=target_animal,
-            src_start_frac=0.05,
-            src_end_frac=0.95,
+            src_start_frac=0.04,
+            src_end_frac=0.96,
             zoom_start=z0,
             zoom_end=z1,
-            badge_text=badge,
         )
         seg_paths.append(seg_out)
         stats_list.append(st)
@@ -1377,14 +1512,26 @@ def render_smart_vertical_video(episode: dict, beat_timings: list, total_dur: fl
 
 
 # ==============================================================================
-# 6. الهوك الزجاجي العلوي والتظليل السفلي
+# 6. تصميم الهوك البصري الحديث (أول 3 ثوانٍ فقط بلا صندوق أسود جامد)
 # ==============================================================================
-def _wrap_text(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageDraw.ImageDraw) -> list:
+def _load_bold_font(size: int) -> ImageFont.FreeTypeFont:
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size)
+    return ImageFont.load_default()
+
+
+def _wrap_text(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageDraw.ImageDraw, stroke_w: int = 0) -> list:
     words = text.split()
     lines, cur = [], []
     for w in words:
         test = " ".join(cur + [w])
-        bbox = draw.textbbox((0, 0), test, font=font)
+        bbox = draw.textbbox((0, 0), test, font=font, stroke_width=stroke_w)
         if (bbox[2] - bbox[0]) <= max_w or not cur:
             cur.append(w)
         else:
@@ -1395,43 +1542,65 @@ def _wrap_text(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageD
     return lines[:2]
 
 
-def render_glass_overlay_png(out_png: str, hook_banner: str):
+def render_bottom_gradient_png(out_png: str):
+    """تظليل سفلي ناعم جداً خلف الترجمة فقط، تاركاً كامل الشاشة نظيفة للحيوان."""
+    W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    grad_h = 600
+    arr = np.zeros((grad_h, W, 4), dtype=np.uint8)
+    arr[:, :, 3] = ((np.linspace(0.0, 1.0, grad_h) ** 1.8) * 160.0)[:, None].astype(np.uint8)
+    im.alpha_composite(Image.fromarray(arr, mode="RGBA"), dest=(0, H - grad_h))
+    im.save(out_png, format="PNG")
+
+
+def render_viral_hook_png(out_png: str, hook_banner: str, hook_style: str = "curiosity"):
+    """
+    عنوان هوك بأسلوب القنوات المنافسة الناجحة (يظهر لأول 3.2 ثوانٍ فقط ثم يتلاشى):
+    - بلا صندوق أسود ثقيل.
+    - تظليل علوي خفيف + تايبوغرافي عريض أبيض/أصفر (أو أحمر للتحذير) بحدود سوداء حادة.
+    """
     W, H = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(im)
 
-    grad_h = 620
-    grad_start = H - grad_h
-    arr = np.zeros((grad_h, W, 4), dtype=np.uint8)
-    arr[:, :, 3] = ((np.linspace(0.0, 1.0, grad_h) ** 1.7) * 165.0)[:, None].astype(np.uint8)
-    im.alpha_composite(Image.fromarray(arr, mode="RGBA"), dest=(0, grad_start))
+    # تظليل علوي ناعم جداً لرفع تباين النص دون إخفاء الخلفية
+    top_h = 460
+    top_arr = np.zeros((top_h, W, 4), dtype=np.uint8)
+    top_arr[:, :, 3] = ((np.linspace(1.0, 0.0, top_h) ** 1.5) * 135.0)[:, None].astype(np.uint8)
+    im.alpha_composite(Image.fromarray(top_arr, mode="RGBA"), dest=(0, 0))
 
-    banner_txt = str(hook_banner or "WAIT FOR IT...").strip().upper()
-    font = _load_bold_font(44)
-    lines = _wrap_text(banner_txt, font, max_w=W - 180, draw=draw)
+    # شارة صغيرة علوية حسب نوع الهوك
+    is_warning = (str(hook_style or "").lower() == "warning")
+    pill_txt = "STOP & WATCH" if is_warning else "WAIT FOR IT"
+    pill_bg = (225, 38, 45, 240) if is_warning else (255, 210, 0, 240)
+    pill_fg = (255, 255, 255, 255) if is_warning else (16, 16, 20, 255)
 
-    line_heights, max_lw = [], 0
-    for ln in lines:
-        bb = draw.textbbox((0, 0), ln, font=font)
-        max_lw = max(max_lw, bb[2] - bb[0])
-        line_heights.append(bb[3] - bb[1])
+    p_font = _load_bold_font(28)
+    pbb = draw.textbbox((0, 0), pill_txt, font=p_font)
+    pw, ph = pbb[2] - pbb[0], pbb[3] - pbb[1]
+    px1 = (W - (pw + 44)) // 2
+    py1 = 152
+    draw.rounded_rectangle([px1, py1, px1 + pw + 44, py1 + ph + 18], radius=20, fill=pill_bg)
+    draw.text((px1 + 22, py1 + 7), pill_txt, fill=pill_fg, font=p_font)
 
-    pad_x, pad_y, line_gap = 42, 22, 10
-    box_w = min(W - 96, max(520, max_lw + pad_x * 2))
-    box_h = sum(line_heights) + line_gap * max(0, len(lines) - 1) + pad_y * 2 + 8
-    box_x = (W - box_w) // 2
-    box_y = 160
+    # العنوان الرئيسي العريض (سطر أول أبيض، سطر ثانٍ أصفر لامع للفت الانتباه)
+    banner_txt = str(hook_banner or "WHY DO PETS DO THIS?!").strip().upper()
+    font = _load_bold_font(60)
+    stroke_w = 8
+    lines = _wrap_text(banner_txt, font, max_w=W - 110, draw=draw, stroke_w=stroke_w)
 
-    draw.rounded_rectangle([box_x + 4, box_y + 8, box_x + box_w + 4, box_y + box_h + 8], radius=28, fill=(0, 0, 0, 120))
-    draw.rounded_rectangle([box_x, box_y, box_x + box_w, box_y + box_h], radius=28, fill=(14, 16, 24, 220), outline=(255, 208, 0, 235), width=4)
-
-    cur_y = box_y + pad_y
+    cur_y = py1 + ph + 34
+    accent_color = (255, 216, 0, 255)
     for idx, ln in enumerate(lines):
-        bb = draw.textbbox((0, 0), ln, font=font)
-        tx = (W - (bb[2] - bb[0])) // 2
-        draw.text((tx + 2, cur_y + 2), ln, fill=(0, 0, 0, 200), font=font)
-        draw.text((tx, cur_y), ln, fill=(255, 255, 255, 255), font=font)
-        cur_y += line_heights[idx] + line_gap
+        bb = draw.textbbox((0, 0), ln, font=font, stroke_width=stroke_w)
+        lw = bb[2] - bb[0]
+        lh = bb[3] - bb[1]
+        tx = (W - lw) // 2
+        fill_col = (255, 255, 255, 255) if (idx == 0 and len(lines) > 1) else accent_color
+        # ظل خفيف أسفل النص
+        draw.text((tx + 4, cur_y + 6), ln, fill=(0, 0, 0, 170), font=font, stroke_width=stroke_w, stroke_fill=(0, 0, 0, 170))
+        draw.text((tx, cur_y), ln, fill=fill_col, font=font, stroke_width=stroke_w, stroke_fill=(0, 0, 0, 255))
+        cur_y += lh + 14
 
     im.save(out_png, format="PNG")
 
@@ -1447,10 +1616,10 @@ def verify_final_contact_sheet(grid_bytes: bytes, episode: dict) -> tuple:
     vis = call_vision_json(
         grid_bytes,
         system_prompt=(
-            "You are the Final Quality Gate Auditor for a US YouTube Shorts animal channel.\n"
-            "Inspect this 3x2 contact sheet (6 frames of the FINAL rendered vertical video).\n"
-            "REJECT immediately if ANY frame shows the wrong animal species (e.g., tiger/snake/squirrel instead of house cat), "
-            "cut-off heads, overlapping captions, or brand text/watermarks.\n"
+            "You are the Final Quality Gate Auditor for a viral US YouTube Shorts animal channel.\n"
+            "Inspect this 3x2 contact sheet (6 chronological frames of the FINAL rendered vertical video).\n"
+            "Note: The big hook title intentionally appears ONLY in Frame 1 (first 3 seconds) and fades out cleanly for Frames 2-6.\n"
+            "REJECT immediately if ANY frame shows the wrong animal species, tiny distant specks, cut-off heads, overlapping captions, or brand text/watermarks.\n"
             "Return ONLY raw JSON."
         ),
         user_prompt=(
