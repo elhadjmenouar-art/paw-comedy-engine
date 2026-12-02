@@ -1,0 +1,15 @@
+[
+  {
+    "date": "2026-12-02",
+    "filename": "sim_20261202_235013_harmonic_hex_prism.mp4",
+    "mode": "original_generative_physics",
+    "engine_id": "harmonic_hex_prism",
+    "variant": "spiral_vortex",
+    "palette_id": "cortex_emerald_cyan",
+    "instrument": "marimba",
+    "title": "397 spheres. Watch chaos dissolve.",
+    "optimal_publish_utc": "2026-12-03T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine",
+    "topic_fingerprint": "harmonic_hex_prism_spiral_vortex_cortex_emerald_cyan_d_major_pent_492138"
+  }
+]
