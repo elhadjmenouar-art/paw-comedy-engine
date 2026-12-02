@@ -1,0 +1,44 @@
+{
+  "filename": "sim_20261202_230711_polyrhythm_platter_3d.mp4",
+  "created_at": "2026-12-02 23:07 UTC",
+  "mode": "generative_physics_simulation",
+  "engine_id": "polyrhythm_platter_3d",
+  "palette_id": "solar_sunset",
+  "instrument": "marimba",
+  "scale_id": "f_lydian_pent",
+  "is_loop": true,
+  "title": "Wait for them to line up again",
+  "hook_banner": "Wait for them to line up again",
+  "description": "721 glowing 3D spheres start in perfect alignment, bounce in harmonic polyrhythms, and find each other again in a seamless loop. Every landing plays its own synthesized note.\n\nDid you notice it loops? Tell us your favorite timestamp below!\n\n@CortexLabYT\n#shorts #satisfying #oddlysatisfying #simulation #polyrhythm #generativeart",
+  "pinned_comment": "721 spheres, pure math, zero edits. Which color palette should we build next?",
+  "optimal_publish_utc": "2026-12-03T14:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "source_platform": "procedural_physics_audio_engine",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 36.0,
+  "topic_fingerprint": "polyrhythm_platter_3d_solar_sunset_f_lydian_pent_258283",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "polyrhythm_platter_3d",
+    "palette_id": "solar_sunset",
+    "fps": 60,
+    "frames": 2160,
+    "duration_sec": 36.0,
+    "avg_roi_brightness": 45.17,
+    "avg_roi_motion": 28.07,
+    "audio_events": 344
+  },
+  "qa_report": {
+    "duration_sec": 36.0,
+    "mean_volume_db": -16.9,
+    "max_volume_db": -0.0,
+    "final_header_brightness": 23.71,
+    "final_center_brightness": 41.21,
+    "final_center_motion": 26.34
+  }
+}
