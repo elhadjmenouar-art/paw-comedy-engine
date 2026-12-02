@@ -1,7 +1,7 @@
 {
   "channel_name": "CortexLab",
   "channel_handle": "@CortexLabYT",
-  "niche": "generative_physics_polyrhythm_simulations",
+  "niche": "original_generative_physics_and_harmonic_art",
   "video_spec": {
     "width": 1080,
     "height": 1920,
@@ -15,143 +15,101 @@
     "18:00",
     "22:00"
   ],
+  "banned_reference_phrases": [
+    "wait for them to line up again",
+    "how deep does the star go",
+    "will every ball score",
+    "ball.overflow",
+    "mellometry",
+    "mathca",
+    "basketball"
+  ],
   "palettes": [
     {
-      "id": "solar_sunset",
-      "name": "Solar Sunset",
-      "stops_rgb": [[255, 238, 95], [255, 130, 35], [235, 45, 135], [95, 55, 245]]
+      "id": "cortex_emerald_cyan",
+      "name": "Cortex Emerald",
+      "stops_rgb": [[175, 255, 195], [20, 245, 170], [0, 195, 255], [75, 95, 255]]
     },
     {
-      "id": "cyber_aurora",
-      "name": "Cyber Aurora",
-      "stops_rgb": [[120, 255, 195], [0, 225, 255], [75, 125, 255], [190, 65, 255]]
+      "id": "arctic_neon",
+      "name": "Arctic Neon",
+      "stops_rgb": [[220, 250, 255], [45, 230, 255], [60, 130, 255], [150, 65, 255]]
     },
     {
-      "id": "prism_rainbow",
-      "name": "Prism Rainbow",
-      "stops_rgb": [[255, 70, 95], [255, 210, 45], [35, 240, 155], [55, 155, 255]]
+      "id": "cyber_mint_violet",
+      "name": "Mint Violet",
+      "stops_rgb": [[120, 255, 210], [0, 220, 235], [140, 85, 255], [235, 55, 185]]
     },
     {
-      "id": "electric_gold",
-      "name": "Electric Gold",
-      "stops_rgb": [[255, 245, 160], [255, 190, 35], [255, 85, 75], [140, 45, 220]]
+      "id": "amber_teal",
+      "name": "Amber Teal",
+      "stops_rgb": [[255, 225, 115], [255, 145, 55], [35, 220, 195], [35, 125, 245]]
     },
     {
-      "id": "emerald_nebula",
-      "name": "Emerald Nebula",
-      "stops_rgb": [[200, 255, 85], [25, 245, 165], [0, 185, 255], [100, 70, 255]]
+      "id": "cobalt_rose",
+      "name": "Cobalt Rose",
+      "stops_rgb": [[140, 225, 255], [70, 135, 255], [185, 75, 255], [255, 75, 145]]
     },
     {
-      "id": "crimson_plasma",
-      "name": "Crimson Plasma",
-      "stops_rgb": [[255, 220, 95], [255, 85, 95], [220, 35, 185], [75, 110, 255]]
+      "id": "plasma_lime",
+      "name": "Plasma Lime",
+      "stops_rgb": [[220, 255, 110], [55, 245, 135], [0, 200, 235], [85, 85, 255]]
     }
   ],
   "engines": [
     {
-      "id": "polyrhythm_platter_3d",
-      "name": "721-Sphere 3D Polyrhythm Platter",
-      "duration_sec": 36.0,
-      "instrument": "marimba",
+      "id": "harmonic_hex_prism",
+      "name": "3D Hexagonal Crystal Lattice",
+      "duration_sec": 34.0,
       "is_loop": true,
-      "top_hooks": [
-        "Wait for them to line up again",
-        "721 balls. One perfect loop.",
-        "Wait for the final chord"
-      ],
-      "end_prompts": [
-        "Did you notice it loops?",
-        "Which pattern was your favorite?"
-      ],
-      "pinned_comments": [
-        "Did you notice the loop? Comment the timestamp where the pattern looked wildest!",
-        "721 spheres, pure math, zero edits. Which color palette should we build next?"
-      ],
-      "description_template": "721 glowing 3D spheres start in perfect alignment, bounce in harmonic polyrhythms, and find each other again in a seamless loop. Every landing plays its own synthesized note.\n\nDid you notice it loops? Tell us your favorite timestamp below!\n\n@CortexLabYT\n#shorts #satisfying #oddlysatisfying #simulation #polyrhythm #generativeart"
+      "variants": ["spiral_vortex", "hex_rings", "axial_wave", "tri_symmetry"],
+      "instruments": ["marimba", "kalimba"],
+      "concept": "397 glowing 3D spheres bounce across a floating neon hexagonal crystal prism in harmonic wave patterns and snap back into pure geometric order in a seamless loop."
     },
     {
-      "id": "nested_stars_zoom",
-      "name": "Infinite Nested Stars Zoom",
-      "duration_sec": 35.5,
-      "instrument": "crystal_bell",
-      "is_loop": false,
-      "top_hooks": [
-        "How deep does the star go?",
-        "Watch the zoom at the end",
-        "10 nested stars. Wait for zoom-out."
-      ],
-      "end_prompts": [
-        "How many stars did you count?",
-        "Should we go deeper next time?"
-      ],
-      "pinned_comments": [
-        "Should we push the zoom past 1,000,000x in the next episode? Comment YES or NO!",
-        "From 5 edges all the way to 61 edges — which star looked cleanest to you?"
-      ],
-      "description_template": "A glowing ball bounces inside each ring to trace a geometric star, then the camera dives straight into the center hole to draw the next star faster and higher — before flying all the way back out.\n\nShould we go even deeper next time? Comment below!\n\n@CortexLabYT\n#shorts #satisfying #geometry #infinitezoom #simulation #mathart"
-    },
-    {
-      "id": "curved_floor_basket",
-      "name": "Differential Curve Trick-Shot Basket",
+      "id": "fractal_polygon_dive",
+      "name": "Rotating Morphing Geometry Tunnel",
       "duration_sec": 35.0,
-      "instrument": "woodblock_chime",
       "is_loop": false,
-      "top_hooks": [
-        "Will every ball score?",
-        "87 balls. Zero misses.",
-        "Real physics. Watch the floor."
-      ],
-      "end_prompts": [
-        "Did you spot the curved floor?",
-        "How many balls next: 144 or 233?"
-      ],
-      "pinned_comments": [
-        "The floor looks almost flat, yet a differential equation bends it so all 87 balls score! Should we try 144 balls next?",
-        "Real gravity, exact elastic bounces, 87 out of 87 scored. What trick-shot setup should we code next?"
-      ],
-      "description_template": "Fibonacci volleys (1, 2, 3, 5, 8, 13, 21, 34 = 87 balls) drop under real gravity onto a floor shaped by a differential equation so every single bounce arcs straight into the hoop.\n\nShould we build a 144-ball version next? Comment below!\n\n@CortexLabYT\n#shorts #physics #maths #satisfying #simulation #oddlysatisfying"
+      "variants": ["sacred_spiral", "crystal_polygons", "harmonic_lattice"],
+      "instruments": ["crystal_bell", "kalimba"],
+      "concept": "Dual glowing orbs weave nested rotating geometric chambers as the camera dives exponentially inward, then glides back out to reveal the entire luminous fractal."
     },
     {
-      "id": "polyrhythm_orbits_gate",
-      "name": "26 Harmonic Orbital Rings",
-      "duration_sec": 34.0,
-      "instrument": "kalimba",
-      "is_loop": true,
-      "top_hooks": [
-        "Wait for all 26 orbits to align",
-        "Every crossing plays a note",
-        "Watch what happens halfway"
-      ],
-      "end_prompts": [
-        "Did you catch the halfway sync?",
-        "Which orbit color stood out?"
-      ],
-      "pinned_comments": [
-        "Did you notice the exact halfway alignment before the full loop? Drop the timestamp if you caught it!",
-        "26 orbits, pure math, seamless loop. Would you like a 50-orbit version next?"
-      ],
-      "description_template": "26 glowing spheres orbit at harmonic speeds, triggering a kalimba note every time they cross the resonance beam — forming spirals, stars, and waves before realigning in a seamless loop.\n\nDid you catch the halfway pattern? Comment below!\n\n@CortexLabYT\n#shorts #polyrhythm #satisfying #oddlysatisfying #simulation #asmr"
+      "id": "gravity_portal_mirror",
+      "name": "Parabolic Mirror Energy Portal",
+      "duration_sec": 33.5,
+      "is_loop": false,
+      "variants": ["fibonacci_pulse", "symmetric_waves", "mirror_cascade"],
+      "instruments": ["portal_chime"],
+      "concept": "Waves of glowing energy orbs fall under real gravity onto a curved parabolic crystal reflector calculated by a differential equation so every single orb charges the floating center portal to 100%."
     },
     {
-      "id": "pendulum_wave_3d",
-      "name": "3D Harmonic Pendulum Wave",
-      "duration_sec": 34.0,
-      "instrument": "marimba",
+      "id": "orbital_constellation_web",
+      "name": "Harmonic Constellation Orbits",
+      "duration_sec": 33.0,
       "is_loop": true,
-      "top_hooks": [
-        "Wait for the perfect alignment",
-        "28 pendulums. Pure physics.",
-        "Chaos turns back into one line"
-      ],
-      "end_prompts": [
-        "At what second did it click?",
-        "Did you watch it twice?"
-      ],
-      "pinned_comments": [
-        "Watch how pure chaos turns back into one flawless line! Did you watch it twice?",
-        "28 harmonic pendulums with zero edits. Which shape should we simulate tomorrow?"
-      ],
-      "description_template": "28 glowing pendulums swing at slightly different frequencies, weaving snakes, double waves, and chaos before snapping back into one synchronized line in a perfect loop.\n\nAt what second did the pattern look best to you? Comment below!\n\n@CortexLabYT\n#shorts #pendulumwave #physics #satisfying #simulation #loop"
+      "variants": ["dual_beam_web", "quad_gate_mandala", "elliptic_constellation"],
+      "instruments": ["kalimba", "crystal_bell"],
+      "concept": "Glowing harmonic spheres orbit at integer frequency ratios, dynamically weaving neon constellation threads whenever phases align before snapping back into a seamless loop."
+    },
+    {
+      "id": "harmonic_dna_ribbon",
+      "name": "3D Dual-Strand Harmonic Ribbon",
+      "duration_sec": 33.0,
+      "is_loop": true,
+      "variants": ["twin_helix", "counter_braid", "crystalline_spine"],
+      "instruments": ["marimba", "kalimba"],
+      "concept": "48 luminous 3D spheres linked by energy rungs oscillate in phase-shifted harmonic depth, transforming into DNA helices, braids, and standing waves in a flawless loop."
+    },
+    {
+      "id": "quantum_bounce_chamber",
+      "name": "Polygonal Resonance Chamber",
+      "duration_sec": 32.0,
+      "is_loop": true,
+      "variants": ["hex_chamber", "octa_chamber", "deca_chamber"],
+      "instruments": ["crystal_bell", "marimba"],
+      "concept": "14 phase-locked glowing spheres travel along straight harmonic chords inside a neon polygonal resonance chamber, weaving blooming rose mandalas and flashing the crystal walls on every note."
     }
   ]
 }
