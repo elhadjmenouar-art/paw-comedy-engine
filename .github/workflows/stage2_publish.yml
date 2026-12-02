@@ -3,13 +3,13 @@ name: Stage 2 - Auto Publish & Promote via Buffer
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 20 * * *' # 20:00 UTC يومياً (ذروة أمريكا 3:00 عصراً EST / بريطانيا 8:00 مساءً)
+    - cron: '0 20 * * *' # 20:00 UTC يومياً -> يجدول الفيديو تلقائياً لذروة 22:00 UTC
 
 permissions:
   contents: write
 
 concurrency:
-  group: paw-stage2-publish
+  group: cortexlab-stage2-publish
   cancel-in-progress: false
 
 jobs:
@@ -73,7 +73,7 @@ jobs:
           git add -A Ready_To_Publish
           if ! git diff --cached --quiet; then
             git commit -m "chore(stage2): remove published Short from queue"
-            git pull --rebase origin HEAD
+            git pull --rebase origin "${GITHUB_REF_NAME}"
             git push
           else
             echo "No cleanup changes to commit."
