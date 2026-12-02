@@ -31,7 +31,7 @@ def count_queued_videos() -> int:
 
 def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", text.lower()).strip("_")
-    return slug[:36] or "animal_comedy"
+    return slug[:36] or "animal_behavior"
 
 
 def _check_captions_in_first_3s(ass_path: str) -> bool:
@@ -111,7 +111,6 @@ def _opencv_visual_scan(video_path: str, duration: float) -> tuple:
 
 
 def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) -> tuple:
-    """السكانار الشامل المرتبط بملف style_benchmark.json قبل دخول الفيديو إلى Ready_To_Publish."""
     report = {}
 
     if not os.path.exists(video_path) or os.path.getsize(video_path) < 350_000:
@@ -142,7 +141,6 @@ def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) ->
         return False, f"A/V sync mismatch (video={v_dur:.2f}s, audio={a_dur:.2f}s)."
     report["duration_sec"] = round(duration, 2)
 
-    # فحص مستوى الصوت الماستر
     vol_res = run_cmd([
         "ffmpeg", "-v", "info", "-i", video_path,
         "-af", "volumedetect", "-vn", "-f", "null", "-",
@@ -157,7 +155,6 @@ def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) ->
         return False, f"Audio too quiet (mean={mean_db}dB, max={max_db}dB)."
     report["mean_volume_db"] = mean_db
 
-    # كشف الشاشات السوداء والتجمّد
     bf_res = run_cmd([
         "ffmpeg", "-v", "info", "-i", video_path,
         "-vf", f"blackdetect=d=0.30:pix_th=0.08,freezedetect=n=0.002:d={config.MAX_FREEZE_SEC}",
@@ -174,7 +171,6 @@ def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) ->
         return False, f"Frozen video detected for {max(freeze_durs):.2f}s."
     report["black_ratio"] = round(black_ratio, 4)
 
-    # فحص سرعة الإيقاع والترجمة مقابل style_benchmark.json
     if not _check_captions_in_first_3s(ass_path):
         return False, "No active captions found in first 3 seconds."
 
@@ -194,13 +190,11 @@ def qa_scan_video(video_path: str, ass_path: str, words: list, episode: dict) ->
     report["transcribed_words"] = len(words)
     report["words_per_sec"] = round(wps, 2)
 
-    # فحص الحركة والحدة عبر OpenCV
     cv_ok, cv_data, grid_bytes = _opencv_visual_scan(video_path, duration)
     if not cv_ok:
         return False, str(cv_data)
     report.update(cv_data)
 
-    # الفحص البصري النهائي عبر الرؤية الحقيقية
     if grid_bytes:
         vis_ok, vis_info = media.verify_final_contact_sheet(grid_bytes, episode)
         if not vis_ok:
@@ -222,25 +216,31 @@ def produce_and_queue_video(run_idx: int) -> bool:
     os.makedirs(work_dir, exist_ok=True)
 
     try:
-        print(f"\n=== Producing Benchmark Animal Comedy Short Candidate #{run_idx} ===")
+        print(f"\n=== Producing Viral Mode-5 Animal Behavior Short Candidate #{run_idx} ===")
 
         episode = brain.create_audited_episode(work_dir)
 
-        audio_master, audio_whisper, beat_timings, total_dur, tts_engine = media.build_beat_synced_audio(
+        audio_master, audio_whisper, beat_timings, total_dur, tts_engine, bgm_credit = media.build_beat_synced_audio(
             beats=episode["beats"],
             mode=episode["mode"],
             work_dir=work_dir,
         )
-        print(f"[Audio] Mastered {total_dur:.2f}s via '{tts_engine}' + playful BGM across {len(beat_timings)} beats.")
+        print(f"[Audio] Mastered {total_dur:.2f}s via '{tts_engine}' + ducked BGM across {len(beat_timings)} beats.")
+
+        # إضافة توثيق الموسيقى CC BY 4.0 تلقائياً في وصف الفيديو لضمان أمان تحقيق الدخل
+        if bgm_credit and bgm_credit not in episode["description"]:
+            episode["description"] = f"{episode['description']}\n\n{bgm_credit}"
 
         if not (config.MIN_DURATION <= total_dur <= config.MAX_DURATION):
             print(f"[Benchmark Gate] Duration {total_dur:.1f}s outside target ({config.MIN_DURATION}-{config.MAX_DURATION}s).")
             return False
 
-        # توليد الترجمة بمطابقة الكلمات الحرفية للسكربت مع توقيت Whisper
         full_script_text = " ".join(str(b.get("spoken_line") or "").strip() for b in episode["beats"])
         ass_path = os.path.join(work_dir, "captions.ass")
         words = media.generate_dynamic_ass(audio_whisper, ass_path, script_text=full_script_text)
+
+        # مزامنة نقاط القطع مباشرة مع أول كلمة لكل جملة من Whisper
+        beat_timings = media.sync_beat_timings_to_whisper(episode["beats"], beat_timings, words, total_dur)
 
         visual_track_mp4, track_stats = media.render_smart_vertical_video(
             episode=episode,
@@ -249,25 +249,31 @@ def produce_and_queue_video(run_idx: int) -> bool:
             work_dir=work_dir,
         )
 
-        overlay_png = os.path.join(work_dir, "glass_ui.png")
-        media.render_glass_overlay_png(overlay_png, episode["hook_banner"])
+        # طبقة تظليل سفلية ثابتة + طبقة عنوان هوك حديثة تظهر أول 3.2 ثوانٍ فقط ثم تتلاشى
+        grad_png = os.path.join(work_dir, "bottom_grad.png")
+        hook_png = os.path.join(work_dir, "viral_hook.png")
+        media.render_bottom_gradient_png(grad_png)
+        media.render_viral_hook_png(hook_png, episode["hook_banner"], episode.get("hook_style", "curiosity"))
 
         candidate_mp4 = os.path.join(work_dir, "candidate_final.mp4")
         ass_escaped = ass_path.replace("\\", "/").replace(":", "\\:")
         fc_final = (
+            f"[2:v]format=rgba,fade=t=in:st=0.0:d=0.18:alpha=1,fade=t=out:st=3.0:d=0.35:alpha=1[hook_anim];"
+            f"[0:v][1:v]overlay=0:0:shortest=1:format=auto[with_grad];"
+            f"[with_grad][hook_anim]overlay=0:0:shortest=1:enable='lte(t,3.45)':format=auto[with_hook];"
             f"color=c=0xFFD000:s={config.VIDEO_WIDTH}x10:r={config.FPS}:d={total_dur:.3f}[bar];"
-            f"[0:v][1:v]overlay=0:0:shortest=1:format=auto[with_ui];"
-            f"[with_ui][bar]overlay=x='-W+W*t/{total_dur:.3f}':y={config.VIDEO_HEIGHT - 10}:shortest=1[with_bar];"
+            f"[with_hook][bar]overlay=x='-W+W*t/{total_dur:.3f}':y={config.VIDEO_HEIGHT - 10}:shortest=1[with_bar];"
             f"[with_bar]ass='{ass_escaped}',format=yuv420p,setsar=1[vout]"
         )
 
         run_cmd([
             "ffmpeg", "-y",
             "-i", visual_track_mp4,
-            "-loop", "1", "-r", str(config.FPS), "-i", overlay_png,
+            "-loop", "1", "-r", str(config.FPS), "-i", grad_png,
+            "-loop", "1", "-r", str(config.FPS), "-i", hook_png,
             "-i", audio_master,
             "-filter_complex", fc_final,
-            "-map", "[vout]", "-map", "2:a:0",
+            "-map", "[vout]", "-map", "3:a:0",
             "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
             "-movflags", "+faststart",
@@ -282,7 +288,7 @@ def produce_and_queue_video(run_idx: int) -> bool:
 
         os.makedirs(config.QUEUE_DIR, exist_ok=True)
         ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
-        base_name = f"comedy_{ts}_{_slugify(episode.get('topic_fingerprint', episode['title']))}"
+        base_name = f"behavior_{ts}_{_slugify(episode.get('topic_fingerprint', episode['title']))}"
         queued_mp4 = os.path.join(config.QUEUE_DIR, f"{base_name}.mp4")
         queued_meta = os.path.join(config.QUEUE_DIR, f"{base_name}.json")
 
@@ -293,6 +299,7 @@ def produce_and_queue_video(run_idx: int) -> bool:
             "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "mode": episode["mode"],
             "tts_engine": tts_engine,
+            "bgm_credit": bgm_credit,
             "title": episode["title"],
             "hook_banner": episode["hook_banner"],
             "description": episode["description"],
@@ -312,7 +319,7 @@ def produce_and_queue_video(run_idx: int) -> bool:
             json.dump(metadata, f, indent=2, ensure_ascii=False)
 
         brain.record_episode_history(episode, f"{base_name}.mp4")
-        print(f"[Queue] SAVED BENCHMARK SHORT: {queued_mp4} | Mode={episode['mode']} | Title={episode['title']}")
+        print(f"[Queue] SAVED VIRAL MODE-5 SHORT: {queued_mp4} | Hook={episode['hook_banner']}")
         return True
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -348,7 +355,7 @@ def main():
             print(f"[Pipeline] Could not produce a QA-approved video for slot #{i} after 2 attempts.")
 
     shutil.rmtree(config.WORK_DIR, ignore_errors=True)
-    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} Benchmark Short(s) queued ===")
+    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} Viral Mode-5 Short(s) queued ===")
 
     if produced == 0:
         raise RuntimeError("Stage 1 failed to queue any QA-approved video.")
