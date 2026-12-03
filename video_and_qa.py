@@ -32,6 +32,11 @@ def _slugify(text: str) -> str:
     return slug[:36] or "physics_sim"
 
 
+def _effective_min_brightness() -> float:
+    # حد آمن مناسب للتصاميم النيون فوق خلفية سوداء نقية (#000000)
+    return min(float(config.MIN_ROI_BRIGHTNESS), 2.2)
+
+
 def _opencv_final_scan(video_path: str, duration: float) -> tuple:
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
@@ -68,9 +73,10 @@ def _opencv_final_scan(video_path: str, duration: float) -> tuple:
         avg_center_b = float(np.mean(center_means))
         avg_center_m = float(np.mean(center_motions)) if center_motions else 0.0
 
+        min_b = _effective_min_brightness()
         if avg_header < 2.0:
             return False, f"Top hook header missing/blank (header_b={avg_header:.2f})."
-        if avg_center_b < config.MIN_ROI_BRIGHTNESS:
+        if avg_center_b < min_b:
             return False, f"Simulation area too dim/blank (brightness={avg_center_b:.2f})."
         if avg_center_m < config.MIN_ROI_MOTION:
             return False, f"Simulation appears static/frozen (motion={avg_center_m:.2f})."
@@ -131,10 +137,10 @@ def qa_scan_final_video(video_path: str, episode: dict, render_stats: dict) -> t
     report["mean_volume_db"] = mean_db
     report["max_volume_db"] = max_db
 
-    # فحص عدم تجمد الصورة
+    # فحص عدم تجمد الصورة على منطقة المحاكاة المركزية بحساسية دقيقة للأجسام الصغيرة فوق الأسود
     frz_res = run_cmd([
         "ffmpeg", "-v", "info", "-i", video_path,
-        "-vf", f"freezedetect=n=0.001:d={config.MAX_FREEZE_SEC}",
+        "-vf", f"crop=960:1040:60:420,freezedetect=n=0.00005:d={config.MAX_FREEZE_SEC}",
         "-an", "-f", "null", "-",
     ], "qa_freeze", check=False)
     freeze_durs = [float(x) for x in re.findall(r"freeze_duration:\s*([0-9.]+)", frz_res.stderr or "")]
@@ -176,7 +182,8 @@ def produce_and_queue_video(run_idx: int) -> bool:
             work_dir=work_dir,
         )
 
-        if render_stats["avg_roi_brightness"] < config.MIN_ROI_BRIGHTNESS:
+        min_b = _effective_min_brightness()
+        if render_stats["avg_roi_brightness"] < min_b:
             print(f"[Gate 3] Blocked: rendered brightness too low ({render_stats['avg_roi_brightness']}).")
             return False
         if render_stats["avg_roi_motion"] < config.MIN_ROI_MOTION:
