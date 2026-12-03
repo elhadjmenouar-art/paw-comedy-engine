@@ -24,5 +24,18 @@
     "optimal_publish_utc": "2026-12-03T18:00:00Z",
     "source_platform": "cortexlab_procedural_engine",
     "topic_fingerprint": "fractal_polygon_dive_crystal_polygons_plasma_lime_c_major_pent_113329"
+  },
+  {
+    "date": "2026-12-03",
+    "filename": "sim_20261203_192822_quantum_bounce_chamber.mp4",
+    "mode": "original_generative_physics",
+    "engine_id": "quantum_bounce_chamber",
+    "variant": "deca_chamber",
+    "palette_id": "arctic_neon",
+    "instrument": "marimba",
+    "title": "Straight lines creating pure curves",
+    "optimal_publish_utc": "2026-12-03T22:00:00Z",
+    "source_platform": "cortexlab_procedural_engine",
+    "topic_fingerprint": "quantum_bounce_chamber_deca_chamber_arctic_neon_f_lydian_pent_736910"
   }
 ]
