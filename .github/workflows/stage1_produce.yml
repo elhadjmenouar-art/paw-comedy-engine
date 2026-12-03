@@ -3,13 +3,13 @@ name: Stage 1 - Produce & QA Scan Shorts
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 18 * * *' # 18:00 UTC يومياً (قبل وقت الذروة بساعتين)
+    - cron: '0 18 * * *' # 18:00 UTC يومياً (قبل Stage 2 بساعتين)
 
 permissions:
   contents: write
 
 concurrency:
-  group: paw-stage1-produce
+  group: cortexlab-stage1-produce
   cancel-in-progress: false
 
 jobs:
@@ -48,54 +48,21 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install FFmpeg, Fonts & eSpeak-NG
+      - name: Install FFmpeg & DejaVu Fonts
         if: steps.early_check.outputs.should_run == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng curl
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
 
-      - name: Cache Kokoro-82M & Whisper Models
+      - name: Install Lightweight Simulation Dependencies
         if: steps.early_check.outputs.should_run == 'true'
-        uses: actions/cache@v4
-        with:
-          path: |
-            kokoro_models
-            ~/.cache/huggingface
-          key: ai-models-kokoro-whisper-v1
+        run: pip install requests opencv-python-headless numpy pillow
 
-      - name: Ensure Kokoro-82M Model Files
-        if: steps.early_check.outputs.should_run == 'true'
-        run: |
-          mkdir -p kokoro_models
-          if [ ! -s kokoro_models/kokoro-v1.0.onnx ]; then
-            curl -fL --retry 3 --connect-timeout 20 \
-              -o kokoro_models/kokoro-v1.0.onnx \
-              https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx || rm -f kokoro_models/kokoro-v1.0.onnx
-          fi
-          if [ ! -s kokoro_models/voices-v1.0.bin ]; then
-            curl -fL --retry 3 --connect-timeout 20 \
-              -o kokoro_models/voices-v1.0.bin \
-              https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin || rm -f kokoro_models/voices-v1.0.bin
-          fi
-          ls -lh kokoro_models/
-
-      - name: Install Dependencies (Kokoro, Whisper, OpenCV & Edge-TTS)
-        if: steps.early_check.outputs.should_run == 'true'
-        run: |
-          pip install --upgrade pip
-          pip install -U requests faster-whisper opencv-python-headless numpy pillow edge-tts
-          pip install -U kokoro-onnx || true
-
-      - name: Run 3-Mode Benchmark Pet Comedy Engine & QA Scanner
+      - name: Run CortexLab 60FPS Physics Engine & QA Scanner
         if: steps.early_check.outputs.should_run == 'true'
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
-          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python -u video_and_qa.py
 
       - name: Commit QA-Approved Video & History to Queue
@@ -106,8 +73,8 @@ jobs:
           [ -d Ready_To_Publish ] && git add Ready_To_Publish
           [ -f history.json ] && git add history.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(stage1): add benchmark QA-approved animal comedy Short"
-            git pull --rebase origin HEAD
+            git commit -m "chore(stage1): add QA-approved CortexLab Short"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
             git push
           else
             echo "No new queue changes to commit."
