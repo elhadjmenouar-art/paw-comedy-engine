@@ -19,16 +19,27 @@
     "wait for them to line up again",
     "how deep does the star go",
     "will every ball score",
+    "will they all hit the same point",
+    "will it fill the whole circle",
+    "1,000 rays go down a u-bend",
     "ball.overflow",
     "mellometry",
     "mathca",
-    "basketball"
+    "caustics daily",
+    "collision concerto",
+    "basketball",
+    "bella ciao"
   ],
   "palettes": [
     {
       "id": "cortex_emerald_cyan",
       "name": "Cortex Emerald",
       "stops_rgb": [[175, 255, 195], [20, 245, 170], [0, 195, 255], [75, 95, 255]]
+    },
+    {
+      "id": "solar_gold_prism",
+      "name": "Solar Gold",
+      "stops_rgb": [[255, 248, 175], [255, 195, 55], [255, 105, 50], [185, 50, 235]]
     },
     {
       "id": "arctic_neon",
@@ -54,12 +65,58 @@
       "id": "plasma_lime",
       "name": "Plasma Lime",
       "stops_rgb": [[220, 255, 110], [55, 245, 135], [0, 200, 235], [85, 85, 255]]
+    },
+    {
+      "id": "crimson_violet",
+      "name": "Crimson Violet",
+      "stops_rgb": [[255, 225, 130], [255, 85, 115], [195, 55, 235], [65, 150, 255]]
     }
   ],
   "engines": [
     {
+      "id": "optical_caustics_chamber",
+      "name": "Optical Caustics Ray Chamber",
+      "science_tag": "OPTICAL CAUSTICS  |  1 TO 1,000 RAYS",
+      "duration_sec": 29.5,
+      "is_loop": false,
+      "variants": ["nephroid_mirror", "cardioid_point_source", "dual_laser_cusp"],
+      "instruments": ["crystal_bell", "kalimba"],
+      "concept": "Escalating waves of 1, 10, 100, and 1,000 simulated light rays reflect inside a curved optical mirror chamber, blending additively to sculpt luminous mathematical caustic curves."
+    },
+    {
+      "id": "ellipse_focal_convergence",
+      "name": "Ellipse Focus Reflection Lab",
+      "science_tag": "ELLIPSE REFLECTION LAW  |  F1 TO F2",
+      "duration_sec": 31.5,
+      "is_loop": false,
+      "variants": ["fibonacci_focal_pulse", "vertical_whisper_dome", "twin_focus_exchange"],
+      "instruments": ["tactile_pop", "marimba"],
+      "concept": "Escalating waves of glowing orbs launch in every direction from one focal point of a crystal ellipse, bounce once off the wall, and converge at the opposite focus in the exact same millisecond."
+    },
+    {
+      "id": "chaos_butterfly_pendulums",
+      "name": "Butterfly Effect Double Pendulum",
+      "science_tag": "CHAOS THEORY  |  0.0002 DEG SPREAD",
+      "duration_sec": 30.5,
+      "is_loop": false,
+      "variants": ["lyapunov_cascade", "symmetric_split", "harmonic_curtain"],
+      "instruments": ["crystal_bell", "kalimba"],
+      "concept": "60 double pendulums begin separated by just 0.0002 degrees, swinging as one unified body before exponential Lyapunov chaos splits them into a luminous rainbow cascade."
+    },
+    {
+      "id": "growth_resonance_arena",
+      "name": "Expanding Resonance Chamber",
+      "science_tag": "ELASTIC GROWTH PHYSICS  |  0% TO 100%",
+      "duration_sec": 31.5,
+      "is_loop": false,
+      "variants": ["hex_expanding_core", "harmonic_ring_bloom", "octa_resonance_fill"],
+      "instruments": ["tactile_pop", "marimba"],
+      "concept": "Under real gravity inside a geometric crystal arena, an orb expands on every elastic collision and leaves luminous echo rings as the musical pitch accelerates until 100% fill."
+    },
+    {
       "id": "harmonic_hex_prism",
       "name": "3D Hexagonal Crystal Lattice",
+      "science_tag": "3D HARMONIC POLYRHYTHM  |  397 SPHERES",
       "duration_sec": 34.0,
       "is_loop": true,
       "variants": ["spiral_vortex", "hex_rings", "axial_wave", "tri_symmetry"],
@@ -69,6 +126,7 @@
     {
       "id": "fractal_polygon_dive",
       "name": "Rotating Morphing Geometry Tunnel",
+      "science_tag": "EXPONENTIAL FRACTAL ZOOM  |  9 LAYERS",
       "duration_sec": 35.0,
       "is_loop": false,
       "variants": ["sacred_spiral", "crystal_polygons", "harmonic_lattice"],
@@ -78,6 +136,7 @@
     {
       "id": "gravity_portal_mirror",
       "name": "Parabolic Mirror Energy Portal",
+      "science_tag": "DIFFERENTIAL EQUATION CURVE  |  REAL GRAVITY",
       "duration_sec": 33.5,
       "is_loop": false,
       "variants": ["fibonacci_pulse", "symmetric_waves", "mirror_cascade"],
@@ -87,15 +146,17 @@
     {
       "id": "orbital_constellation_web",
       "name": "Harmonic Constellation Orbits",
+      "science_tag": "ORBITAL FREQUENCY RESONANCE  |  24 RINGS",
       "duration_sec": 33.0,
       "is_loop": true,
       "variants": ["dual_beam_web", "quad_gate_mandala", "elliptic_constellation"],
       "instruments": ["kalimba", "crystal_bell"],
-      "concept": "Glowing harmonic spheres orbit at integer frequency ratios, dynamically weaving neon constellation threads whenever phases align before snapping back into a seamless loop."
+      "concept": "24 glowing harmonic spheres orbit at integer frequency ratios, dynamically weaving neon constellation threads whenever phases align before snapping back into a seamless loop."
     },
     {
       "id": "harmonic_dna_ribbon",
       "name": "3D Dual-Strand Harmonic Ribbon",
+      "science_tag": "3D PHASE-SHIFTED STANDING WAVE",
       "duration_sec": 33.0,
       "is_loop": true,
       "variants": ["twin_helix", "counter_braid", "crystalline_spine"],
@@ -105,11 +166,12 @@
     {
       "id": "quantum_bounce_chamber",
       "name": "Polygonal Resonance Chamber",
+      "science_tag": "LINEAR HARMONIC CHORDS  |  14 AXES",
       "duration_sec": 32.0,
       "is_loop": true,
       "variants": ["hex_chamber", "octa_chamber", "deca_chamber"],
       "instruments": ["crystal_bell", "marimba"],
-      "concept": "14 phase-locked glowing spheres travel along straight harmonic chords inside a neon polygonal resonance chamber, weaving blooming rose mandalas and flashing the crystal walls on every note."
+      "concept": "14 phase-locked glowing spheres travel along straight harmonic chords inside a rotating neon polygonal chamber, weaving blooming rose mandalas and flashing the crystal walls on every note."
     }
   ]
 }
