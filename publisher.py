@@ -198,7 +198,7 @@ def iter_verified_temp_urls(video_path: str):
 
 
 class BufferGraphQLClient:
-    """عميل Buffer GraphQL مع اكتشاف تلقائي للقنوات، الـ Enums، والجدولة التلقائية بالوقت."""
+    """عميل Buffer GraphQL مع اكتشاف تلقائي للقنوات، بنية AssetInput، والجدولة التلقائية بالوقت."""
 
     def __init__(self, api_key: str):
         self.api_key = api_key
@@ -257,7 +257,11 @@ class BufferGraphQLClient:
                 ofType {
                   name
                   kind
-                  ofType { name kind }
+                  ofType {
+                    name
+                    kind
+                    ofType { name kind }
+                  }
                 }
               }
             }
@@ -283,6 +287,15 @@ class BufferGraphQLClient:
                 return cur["name"]
             cur = cur.get("ofType")
         return ""
+
+    @staticmethod
+    def _is_list_type(type_obj: dict) -> bool:
+        cur = type_obj or {}
+        while cur:
+            if cur.get("kind") == "LIST":
+                return True
+            cur = cur.get("ofType")
+        return False
 
     def _get_enum_values(self, type_name: str) -> list:
         info = self.inspect_type(type_name)
@@ -398,6 +411,9 @@ class BufferGraphQLClient:
         mode_enums = self._get_enum_values(input_field_map.get("mode", ""))
         sched_enums = self._get_enum_values(input_field_map.get("schedulingType", ""))
 
+        # فحص بنية حقل assets الحية (هل يقبل video أم videos؟ كائن أم قائمة؟)
+        asset_spec = self._discover_asset_spec(input_field_map.get("assets", ""))
+
         selections = ["__typename"]
         if return_info.get("kind") in ("UNION", "INTERFACE") and return_info.get("possibleTypes"):
             for pt in return_info["possibleTypes"]:
@@ -422,10 +438,58 @@ class BufferGraphQLClient:
         return {
             "input_type_name": input_type_name,
             "input_fields": input_field_map,
+            "asset_spec": asset_spec,
             "mode_enums": mode_enums,
             "sched_enums": sched_enums,
             "selection_set": "\n    ".join(selections),
         }
+
+    def _discover_asset_spec(self, asset_type_name: str) -> dict:
+        if not asset_type_name:
+            return {"field": "video", "is_list": False, "url_key": "url", "is_scalar": False}
+
+        asset_info = self.inspect_type(asset_type_name)
+        fields = asset_info.get("inputFields") or []
+        field_names = [f["name"] for f in fields]
+        print(f"[Buffer] Discovered {asset_type_name} fields: {field_names}")
+
+        chosen = None
+        for preferred in ("video", "videos"):
+            chosen = next((f for f in fields if f["name"] == preferred), None)
+            if chosen:
+                break
+        if not chosen:
+            chosen = next((f for f in fields if "video" in f["name"].lower()), None)
+        if not chosen:
+            return {"field": "video", "is_list": False, "url_key": "url", "is_scalar": False}
+
+        is_list = self._is_list_type(chosen.get("type"))
+        inner_type = self._unwrap_type_name(chosen.get("type"))
+        inner_info = self.inspect_type(inner_type)
+        is_scalar = inner_info.get("kind") != "INPUT_OBJECT"
+
+        url_key = "url"
+        if not is_scalar:
+            inner_fields = [f["name"] for f in (inner_info.get("inputFields") or [])]
+            print(f"[Buffer] Discovered {inner_type} fields: {inner_fields} (is_list={is_list})")
+            for cand in ("url", "sourceUrl", "videoUrl", "src"):
+                if cand in inner_fields:
+                    url_key = cand
+                    break
+
+        return {
+            "field": chosen["name"],
+            "is_list": is_list,
+            "url_key": url_key,
+            "is_scalar": is_scalar,
+        }
+
+    @staticmethod
+    def _build_video_assets(schema_info: dict, video_url: str) -> dict:
+        spec = schema_info.get("asset_spec") or {}
+        field = spec.get("field", "video")
+        item = video_url if spec.get("is_scalar") else {spec.get("url_key", "url"): video_url}
+        return {field: [item] if spec.get("is_list") else item}
 
     def _build_metadata_for_service(self, schema_info: dict, service: str, title: str, description: str) -> dict:
         meta_type = schema_info["input_fields"].get("metadata")
@@ -445,11 +509,21 @@ class BufferGraphQLClient:
             if "title" in yt_fields:
                 yt_meta["title"] = title[:95]
             if "categoryId" in yt_fields:
-                yt_meta["categoryId"] = "28"  # Science & Technology
+                cat_type = yt_fields["categoryId"]
+                cat_enums = self._get_enum_values(cat_type)
+                if cat_enums:
+                    picked_cat = self._pick_enum(cat_enums, ("science", "tech", "education", "entertainment"))
+                    if picked_cat:
+                        yt_meta["categoryId"] = picked_cat
+                elif cat_type in ("Int", "Integer"):
+                    yt_meta["categoryId"] = 28
+                else:
+                    yt_meta["categoryId"] = "28"
             if "madeForKids" in yt_fields:
                 yt_meta["madeForKids"] = False
             if "privacy" in yt_fields:
-                yt_meta["privacy"] = "public"
+                priv_enums = self._get_enum_values(yt_fields["privacy"])
+                yt_meta["privacy"] = self._pick_enum(priv_enums, ("public",)) or "public"
             return {"youtube": yt_meta} if yt_meta else {}
 
         if "pinterest" in svc and "pinterest" in meta_fields:
@@ -474,7 +548,7 @@ class BufferGraphQLClient:
     ) -> tuple:
         """
         ينشر الفيديو تلقائياً بالوقت المثالي المختار برمجياً (customScheduled + dueAt)
-        دون الحاجة لضبط أي جدول يدوي في Buffer، مع بدائل تلقائية (shareNow ثم addToQueue).
+        مع بناء حقل assets ديناميكياً حسب Schema الحية لـ Buffer.
         """
         in_fields = schema_info["input_fields"]
         mode_enums = schema_info.get("mode_enums") or []
@@ -494,7 +568,7 @@ class BufferGraphQLClient:
         if "text" in in_fields:
             common["text"] = text_body
         if "assets" in in_fields:
-            common["assets"] = {"videos": [{"url": video_url}]}
+            common["assets"] = self._build_video_assets(schema_info, video_url)
 
         auto_sched = self._pick_enum(sched_enums, ("automatic", "auto")) or "automatic"
         if "schedulingType" in in_fields:
@@ -508,7 +582,7 @@ class BufferGraphQLClient:
         meta = self._build_metadata_for_service(schema_info, service, title, description)
         attempts = []
 
-        # 1) الأولوية القصوى: جدولة أوتوماتيكية بالوقت المثالي المحدد برمجياً (بلا إعداد يدوي في Buffer)
+        # 1) الأولوية القصوى: جدولة أوتوماتيكية بالوقت المثالي المحدد برمجياً
         if time_field and target_utc:
             custom_base = dict(common)
             custom_base[time_field] = target_utc
@@ -520,7 +594,7 @@ class BufferGraphQLClient:
                 attempts.append((f"auto_peak_full@{target_utc}", p_full))
             attempts.append((f"auto_peak_min@{target_utc}", custom_base))
 
-        # 2) البديل الأول: نشر تلقائي فوري الآن (ينشر فوراً دون انتظار جدول Buffer)
+        # 2) البديل الأول: نشر تلقائي فوري الآن
         now_base = dict(common)
         if "mode" in in_fields:
             now_base["mode"] = now_mode
