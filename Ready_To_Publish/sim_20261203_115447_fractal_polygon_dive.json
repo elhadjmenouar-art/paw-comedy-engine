@@ -1,0 +1,45 @@
+{
+  "filename": "sim_20261203_115447_fractal_polygon_dive.mp4",
+  "created_at": "2026-12-03 11:54 UTC",
+  "mode": "original_generative_physics",
+  "engine_id": "fractal_polygon_dive",
+  "palette_id": "plasma_lime",
+  "instrument": "kalimba",
+  "scale_id": "c_major_pent",
+  "is_loop": false,
+  "title": "Watch the zoom-out at the end",
+  "hook_banner": "Watch the zoom-out at the end",
+  "description": "Dual glowing orbs weave nested rotating geometric chambers as the camera dives exponentially inward, then glides back out to reveal the entire luminous fractal.\n\nShould CortexLab push the next fractal dive twice as deep? Drop YES or NO!\n\n@CortexLabYT\n#shorts #satisfying #oddlysatisfying #simulation #generativeart #physics",
+  "pinned_comment": "Should CortexLab push the next fractal dive twice as deep? Drop YES or NO!",
+  "optimal_publish_utc": "2026-12-03T18:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "source_platform": "procedural_physics_audio_engine",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 31.0,
+  "topic_fingerprint": "fractal_polygon_dive_crystal_polygons_plasma_lime_c_major_pent_113329",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "fractal_polygon_dive",
+    "variant": "crystal_polygons",
+    "palette_id": "plasma_lime",
+    "fps": 60,
+    "frames": 1860,
+    "duration_sec": 31.0,
+    "avg_roi_brightness": 12.82,
+    "avg_roi_motion": 19.91,
+    "audio_events": 86
+  },
+  "qa_report": {
+    "duration_sec": 31.0,
+    "mean_volume_db": -15.9,
+    "max_volume_db": -1.5,
+    "final_header_brightness": 24.65,
+    "final_center_brightness": 12.19,
+    "final_center_motion": 19.7
+  }
+}

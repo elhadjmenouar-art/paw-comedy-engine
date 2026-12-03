@@ -11,5 +11,18 @@
     "optimal_publish_utc": "2026-12-03T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine",
     "topic_fingerprint": "harmonic_hex_prism_spiral_vortex_cortex_emerald_cyan_d_major_pent_492138"
+  },
+  {
+    "date": "2026-12-03",
+    "filename": "sim_20261203_115447_fractal_polygon_dive.mp4",
+    "mode": "original_generative_physics",
+    "engine_id": "fractal_polygon_dive",
+    "variant": "crystal_polygons",
+    "palette_id": "plasma_lime",
+    "instrument": "kalimba",
+    "title": "Watch the zoom-out at the end",
+    "optimal_publish_utc": "2026-12-03T18:00:00Z",
+    "source_platform": "cortexlab_procedural_engine",
+    "topic_fingerprint": "fractal_polygon_dive_crystal_polygons_plasma_lime_c_major_pent_113329"
   }
 ]
