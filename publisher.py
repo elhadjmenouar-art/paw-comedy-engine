@@ -2,6 +2,7 @@ import datetime
 import glob
 import json
 import os
+import re
 import sys
 import requests
 import config
@@ -11,11 +12,9 @@ BUFFER_ENDPOINTS = [
     "https://api.buffer.com",
 ]
 
-BROWSER_UA = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/131.0.0.0 Safari/537.36"
-)
+# هوية خادم/قارئ وسائط (مطابقة لطريقة فحص Buffer وليست متصفحاً)
+FETCHER_UA = "Lavf/60.16.100"
+UPLOAD_UA = "CortexLabPublisher/1.0"
 
 
 def _resolve_future_peak_utc(preferred_iso: str = "") -> str:
@@ -62,22 +61,39 @@ def _check_local_mp4_ftyp(video_path: str) -> bool:
     return len(head) >= 12 and b"ftyp" in head
 
 
-def _verify_remote_mp4_ftyp(url: str) -> bool:
-    """يتحقق فعلياً أن الرابط المؤقت يعيد ملف MP4 حقيقياً (بصمة ftyp) وليس صفحة HTML."""
+def _verify_remote_mp4_for_buffer(url: str) -> bool:
+    """
+    يحاكي فحص خادم Buffer نفسه:
+    يطلب الرابط بهوية خادم عادية (بدون Chrome UA) ويتحقق من HTTP 200/206،
+    وحجم الملف الحقيقي، وغياب صفحات HTML، ووجود بصمة ftyp.
+    """
     headers = {
-        "User-Agent": BROWSER_UA,
+        "User-Agent": FETCHER_UA,
         "Range": "bytes=0-63",
         "Accept": "*/*",
     }
     try:
         with requests.get(url, headers=headers, stream=True, allow_redirects=True, timeout=25) as resp:
             if resp.status_code not in (200, 206):
-                print(f"[Bridge] Remote check HTTP {resp.status_code} for {url}")
+                print(f"[Bridge] Server-check HTTP {resp.status_code} for {url}")
                 return False
 
             ctype = (resp.headers.get("Content-Type") or "").lower()
-            if "text/html" in ctype or "application/json" in ctype:
-                print(f"[Bridge] Rejected non-media Content-Type ({ctype}) for {url}")
+            if "text/html" in ctype or "application/json" in ctype or "text/plain" in ctype:
+                print(f"[Bridge] Rejected non-video Content-Type ({ctype}) for {url}")
+                return False
+
+            # استخراج الحجم الكلي من Content-Range أو Content-Length
+            total_size = 0
+            crange = resp.headers.get("Content-Range") or ""
+            m_tot = re.search(r"/(\d+)$", crange)
+            if m_tot:
+                total_size = int(m_tot.group(1))
+            elif resp.headers.get("Content-Length", "").isdigit():
+                total_size = int(resp.headers["Content-Length"])
+
+            if resp.status_code == 206 and total_size and total_size < 100_000:
+                print(f"[Bridge] Remote file too small ({total_size} bytes) for {url}")
                 return False
 
             chunk = b""
@@ -88,7 +104,10 @@ def _verify_remote_mp4_ftyp(url: str) -> bool:
                     break
 
             if len(chunk) >= 12 and b"ftyp" in chunk[:32]:
-                print(f"[Bridge] Verified remote MP4 (ftyp OK): {url}")
+                print(
+                    f"[Bridge] Verified Buffer-ready MP4 (HTTP {resp.status_code}, "
+                    f"type={ctype or 'binary'}, size={total_size or 'stream'}): {url}"
+                )
                 return True
 
             print(f"[Bridge] Missing 'ftyp' signature in remote stream for {url}")
@@ -98,16 +117,50 @@ def _verify_remote_mp4_ftyp(url: str) -> bool:
         return False
 
 
-def _upload_litterbox(video_path: str) -> str:
+def _upload_cloudinary_optional(video_path: str) -> str:
+    """اختياري: يعمل تلقائياً فقط إذا أضفت مفاتيح Cloudinary المجانية في GitHub Secrets."""
+    cloud = os.getenv("CLOUDINARY_CLOUD_NAME", "").strip()
+    preset = os.getenv("CLOUDINARY_UPLOAD_PRESET", "").strip()
+    if not (cloud and preset):
+        return ""
     with open(video_path, "rb") as f:
         resp = requests.post(
-            "https://litterbox.catbox.moe/resources/internals/api.php",
-            headers={
-                "User-Agent": BROWSER_UA,
-                "Referer": "https://litterbox.catbox.moe/",
-                "Origin": "https://litterbox.catbox.moe",
-            },
-            data={"reqtype": "fileupload", "time": "24h"},
+            f"https://api.cloudinary.com/v1_1/{cloud}/video/upload",
+            data={"upload_preset": preset},
+            files={"file": (os.path.basename(video_path), f, "video/mp4")},
+            timeout=120,
+        )
+    if resp.status_code == 200:
+        url = resp.json().get("secure_url")
+        if url:
+            return str(url).strip()
+    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:140]}")
+
+
+def _upload_tmpfile_link(video_path: str) -> str:
+    """Cloudflare Workers CDN — رابط مباشر يبقى 7 أيام (حتى 100MB، بدون حساب)."""
+    with open(video_path, "rb") as f:
+        resp = requests.post(
+            "https://tmpfile.link/api/upload",
+            headers={"User-Agent": UPLOAD_UA},
+            files={"file": (os.path.basename(video_path), f, "video/mp4")},
+            timeout=90,
+        )
+    if resp.status_code == 200:
+        data = resp.json()
+        url = data.get("downloadLink") or data.get("downloadLinkEncoded") or ""
+        if url.startswith("https://"):
+            return str(url).strip()
+    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:140]}")
+
+
+def _upload_catbox(video_path: str) -> str:
+    """Catbox.moe — رابط MP4 مباشر وثابت (حتى 200MB، بدون حساب)."""
+    with open(video_path, "rb") as f:
+        resp = requests.post(
+            "https://catbox.moe/user/api.php",
+            headers={"User-Agent": UPLOAD_UA},
+            data={"reqtype": "fileupload"},
             files={"fileToUpload": (os.path.basename(video_path), f, "video/mp4")},
             timeout=90,
         )
@@ -116,82 +169,82 @@ def _upload_litterbox(video_path: str) -> str:
     raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:140]}")
 
 
-def _upload_uguu(video_path: str) -> str:
+def _upload_tempfile_org(video_path: str) -> str:
+    """tempfile.org — رابط تنزيل مباشر يبقى 48 ساعة (حتى 100MB، بدون حساب)."""
     with open(video_path, "rb") as f:
         resp = requests.post(
-            "https://uguu.se/upload",
-            headers={"User-Agent": BROWSER_UA},
-            files={"files[]": (os.path.basename(video_path), f, "video/mp4")},
+            "https://tempfile.org/api/upload/local",
+            headers={"User-Agent": UPLOAD_UA},
+            data={"expiryHours": "48"},
+            files={"files": (os.path.basename(video_path), f, "video/mp4")},
             timeout=90,
         )
     if resp.status_code == 200:
         data = resp.json()
         files = data.get("files") or []
-        if files and files[0].get("url"):
-            return str(files[0]["url"]).strip()
+        if files and files[0].get("id"):
+            return f"https://tempfile.org/{files[0]['id']}/download"
     raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:140]}")
 
 
-def _upload_pomf(video_path: str) -> str:
+def _upload_sto_care(video_path: str) -> str:
+    """sto.care — شبكة Edge سريعة تبقى 3 أيام (حتى 100MB، بدون حساب)."""
+    fname = os.path.basename(video_path)
     with open(video_path, "rb") as f:
-        resp = requests.post(
-            "https://pomf.lain.la/upload.php",
-            headers={"User-Agent": BROWSER_UA},
-            files={"files[]": (os.path.basename(video_path), f, "video/mp4")},
-            timeout=90,
-        )
-    if resp.status_code == 200:
-        data = resp.json()
-        files = data.get("files") or []
-        if files and files[0].get("url"):
-            return str(files[0]["url"]).strip()
-    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:140]}")
-
-
-def _upload_0x0(video_path: str) -> str:
-    with open(video_path, "rb") as f:
-        resp = requests.post(
-            "https://0x0.st",
-            headers={"User-Agent": "CortexLabPublisher/1.0"},
-            files={"file": (os.path.basename(video_path), f, "video/mp4")},
-            timeout=90,
-        )
-    if resp.status_code == 200 and resp.text.strip().startswith("https://"):
-        return resp.text.strip()
-    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:140]}")
-
-
-def _upload_pixeldrain(video_path: str) -> str:
-    with open(video_path, "rb") as f:
-        resp = requests.post(
-            "https://pixeldrain.com/api/file",
-            headers={"User-Agent": BROWSER_UA},
-            files={"file": (os.path.basename(video_path), f, "video/mp4")},
+        resp = requests.put(
+            f"https://ul.sto.care/{fname}",
+            headers={
+                "User-Agent": UPLOAD_UA,
+                "Content-Type": "video/mp4",
+                "Max-Days": "3",
+            },
+            data=f,
             timeout=90,
         )
     if resp.status_code in (200, 201):
-        file_id = resp.json().get("id")
-        if file_id:
-            return f"https://pixeldrain.com/api/file/{file_id}?download"
+        url = str(resp.json().get("url") or "").strip()
+        if url.startswith("https://"):
+            return url
+    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:140]}")
+
+
+def _upload_tmpfiles_org(video_path: str) -> str:
+    """tmpfiles.org — رابط /dl/ مباشر كخيار احتياطي إضافي."""
+    with open(video_path, "rb") as f:
+        resp = requests.post(
+            "https://tmpfiles.org/api/v1/upload",
+            headers={"User-Agent": UPLOAD_UA},
+            data={"expire": "21600"},
+            files={"file": (os.path.basename(video_path), f, "video/mp4")},
+            timeout=90,
+        )
+    if resp.status_code == 200:
+        raw_url = str((resp.json().get("data") or {}).get("url") or "").strip()
+        if raw_url.startswith("http"):
+            direct = raw_url.replace("http://", "https://").replace("tmpfiles.org/", "tmpfiles.org/dl/", 1)
+            return direct
     raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:140]}")
 
 
 TEMP_HOSTS = [
-    ("Litterbox", _upload_litterbox),
-    ("Uguu", _upload_uguu),
-    ("Pomf", _upload_pomf),
-    ("0x0.st", _upload_0x0),
-    ("Pixeldrain", _upload_pixeldrain),
+    ("Cloudinary", _upload_cloudinary_optional),
+    ("tmpfile.link", _upload_tmpfile_link),
+    ("Catbox", _upload_catbox),
+    ("tempfile.org", _upload_tempfile_org),
+    ("sto.care", _upload_sto_care),
+    ("tmpfiles.org", _upload_tmpfiles_org),
 ]
 
 
 def iter_verified_temp_urls(video_path: str):
-    """يجرب المستضيفين المجانيين بالتتابع ولا يعتمد إلا الروابط التي تجتاز فحص بصمة ftyp."""
+    """يجرب مستضيفات الـ CDN المجانية بالتتابع ولا يعتمد إلا الروابط الجاهزة لسحب Buffer."""
     for host_name, uploader in TEMP_HOSTS:
         try:
-            print(f"[Bridge] Uploading to {host_name}...")
             url = uploader(video_path)
-            if url and _verify_remote_mp4_ftyp(url):
+            if not url:
+                continue
+            print(f"[Bridge] Uploaded to {host_name}: {url}")
+            if _verify_remote_mp4_for_buffer(url):
                 yield host_name, url
         except Exception as e:
             print(f"[Bridge] {host_name} failed: {str(e)[:150]}")
@@ -206,7 +259,7 @@ class BufferGraphQLClient:
         self.headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "CortexLabPublisher/1.0",
+            "User-Agent": UPLOAD_UA,
         }
         self._type_cache = {}
 
@@ -403,16 +456,18 @@ class BufferGraphQLClient:
         input_info = self.inspect_type(input_type_name)
         return_info = self.inspect_type(return_type_name)
 
-        input_field_map = {
-            f["name"]: self._unwrap_type_name(f.get("type"))
-            for f in (input_info.get("inputFields") or [])
-        }
+        input_field_map = {}
+        assets_field_obj = None
+        for f in (input_info.get("inputFields") or []):
+            input_field_map[f["name"]] = self._unwrap_type_name(f.get("type"))
+            if f["name"] == "assets":
+                assets_field_obj = f
 
         mode_enums = self._get_enum_values(input_field_map.get("mode", ""))
         sched_enums = self._get_enum_values(input_field_map.get("schedulingType", ""))
 
-        # فحص بنية حقل assets الحية (هل يقبل video أم videos؟ كائن أم قائمة؟)
-        asset_spec = self._discover_asset_spec(input_field_map.get("assets", ""))
+        assets_is_list = self._is_list_type(assets_field_obj.get("type")) if assets_field_obj else False
+        asset_spec = self._discover_asset_spec(input_field_map.get("assets", ""), assets_is_list)
 
         selections = ["__typename"]
         if return_info.get("kind") in ("UNION", "INTERFACE") and return_info.get("possibleTypes"):
@@ -444,14 +499,14 @@ class BufferGraphQLClient:
             "selection_set": "\n    ".join(selections),
         }
 
-    def _discover_asset_spec(self, asset_type_name: str) -> dict:
+    def _discover_asset_spec(self, asset_type_name: str, assets_is_list: bool) -> dict:
         if not asset_type_name:
-            return {"field": "video", "is_list": False, "url_key": "url", "is_scalar": False}
+            return {"assets_is_list": assets_is_list, "field": "video", "is_list": False, "url_key": "url", "is_scalar": False}
 
         asset_info = self.inspect_type(asset_type_name)
         fields = asset_info.get("inputFields") or []
         field_names = [f["name"] for f in fields]
-        print(f"[Buffer] Discovered {asset_type_name} fields: {field_names}")
+        print(f"[Buffer] Discovered {asset_type_name} (assets_is_list={assets_is_list}) fields: {field_names}")
 
         chosen = None
         for preferred in ("video", "videos"):
@@ -461,7 +516,7 @@ class BufferGraphQLClient:
         if not chosen:
             chosen = next((f for f in fields if "video" in f["name"].lower()), None)
         if not chosen:
-            return {"field": "video", "is_list": False, "url_key": "url", "is_scalar": False}
+            return {"assets_is_list": assets_is_list, "field": "video", "is_list": False, "url_key": "url", "is_scalar": False}
 
         is_list = self._is_list_type(chosen.get("type"))
         inner_type = self._unwrap_type_name(chosen.get("type"))
@@ -478,6 +533,7 @@ class BufferGraphQLClient:
                     break
 
         return {
+            "assets_is_list": assets_is_list,
             "field": chosen["name"],
             "is_list": is_list,
             "url_key": url_key,
@@ -485,11 +541,12 @@ class BufferGraphQLClient:
         }
 
     @staticmethod
-    def _build_video_assets(schema_info: dict, video_url: str) -> dict:
+    def _build_video_assets(schema_info: dict, video_url: str):
         spec = schema_info.get("asset_spec") or {}
         field = spec.get("field", "video")
         item = video_url if spec.get("is_scalar") else {spec.get("url_key", "url"): video_url}
-        return {field: [item] if spec.get("is_list") else item}
+        asset_obj = {field: [item] if spec.get("is_list") else item}
+        return [asset_obj] if spec.get("assets_is_list") else asset_obj
 
     def _build_metadata_for_service(self, schema_info: dict, service: str, title: str, description: str) -> dict:
         meta_type = schema_info["input_fields"].get("metadata")
@@ -546,10 +603,6 @@ class BufferGraphQLClient:
         description: str,
         target_utc: str = "",
     ) -> tuple:
-        """
-        ينشر الفيديو تلقائياً بالوقت المثالي المختار برمجياً (customScheduled + dueAt)
-        مع بناء حقل assets ديناميكياً حسب Schema الحية لـ Buffer.
-        """
         in_fields = schema_info["input_fields"]
         mode_enums = schema_info.get("mode_enums") or []
         sched_enums = schema_info.get("sched_enums") or []
@@ -582,7 +635,6 @@ class BufferGraphQLClient:
         meta = self._build_metadata_for_service(schema_info, service, title, description)
         attempts = []
 
-        # 1) الأولوية القصوى: جدولة أوتوماتيكية بالوقت المثالي المحدد برمجياً
         if time_field and target_utc:
             custom_base = dict(common)
             custom_base[time_field] = target_utc
@@ -594,7 +646,6 @@ class BufferGraphQLClient:
                 attempts.append((f"auto_peak_full@{target_utc}", p_full))
             attempts.append((f"auto_peak_min@{target_utc}", custom_base))
 
-        # 2) البديل الأول: نشر تلقائي فوري الآن
         now_base = dict(common)
         if "mode" in in_fields:
             now_base["mode"] = now_mode
@@ -604,7 +655,6 @@ class BufferGraphQLClient:
             attempts.append(("auto_share_now_full", p_now_full))
         attempts.append(("auto_share_now_min", now_base))
 
-        # 3) البديل الأخير: إضافة إلى الطابور التلقائي
         queue_base = dict(common)
         if "mode" in in_fields:
             queue_base["mode"] = queue_mode
@@ -640,6 +690,11 @@ class BufferGraphQLClient:
 
                 last_error = f"{typename}: {cp.get('message', cp)}"
                 print(f"[Buffer] ({service}/{mode_label}) rejected: {last_error}")
+
+                # إذا لم يستطع Buffer قراءة رابط الفيديو نفسه، انتقل فوراً للمستضيف التالي
+                low_err = last_error.lower()
+                if "could not be read from its url" in low_err or "unable to fetch" in low_err:
+                    break
             except Exception as e:
                 last_error = str(e)[:220]
                 print(f"[Buffer] ({service}/{mode_label}) request failed: {last_error}")
@@ -648,7 +703,6 @@ class BufferGraphQLClient:
 
 
 def _load_oldest_queued_item() -> tuple:
-    """يسحب أقدم فيديو جاهز من Ready_To_Publish/ بنظام الطابور FIFO."""
     if not os.path.isdir(config.QUEUE_DIR):
         return None, None, None
 
@@ -680,7 +734,6 @@ def _load_oldest_queued_item() -> tuple:
 
 
 def _cleanup_published_files(video_path: str, meta_path: str):
-    """يحذف الفيديو وملف بياناته تلقائياً من المستودع بعد نجاح الجدولة في Buffer."""
     for p in (video_path, meta_path):
         if p and os.path.exists(p):
             os.remove(p)
@@ -738,7 +791,7 @@ def main():
     yt_channel = yt_channels[0]
     published_yt = False
     verified_url = None
-    last_yt_err = "All temporary hosts failed."
+    last_yt_err = "All CDN hosts failed."
 
     for host_name, temp_url in iter_verified_temp_urls(video_path):
         print(f"[Publisher] Auto-scheduling YouTube Short via {host_name} for {target_utc}...")
