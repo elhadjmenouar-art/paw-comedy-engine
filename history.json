@@ -37,5 +37,18 @@
     "optimal_publish_utc": "2026-12-03T22:00:00Z",
     "source_platform": "cortexlab_procedural_engine",
     "topic_fingerprint": "quantum_bounce_chamber_deca_chamber_arctic_neon_f_lydian_pent_736910"
+  },
+  {
+    "date": "2026-12-03",
+    "filename": "sim_20261203_200935_harmonic_dna_ribbon.mp4",
+    "mode": "original_generative_physics",
+    "engine_id": "harmonic_dna_ribbon",
+    "variant": "counter_braid",
+    "palette_id": "cobalt_rose",
+    "instrument": "kalimba",
+    "title": "48 spheres weaving a 3D helix",
+    "optimal_publish_utc": "2026-12-04T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine",
+    "topic_fingerprint": "harmonic_dna_ribbon_counter_braid_cobalt_rose_c_major_pent_465518"
   }
 ]
