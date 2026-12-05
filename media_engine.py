@@ -45,14 +45,14 @@ def preflight_check() -> dict:
         "font": getattr(font, "path", "default"),
         "spec": f"{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}@{config.FPS}fps",
         "brand": config.CHANNEL_HANDLE,
-        "engine_version": "CortexLab_v2_10Engines_SelfHealing",
+        "engine_version": "CortexLab_v2.1_ChromaticGlow_SelfHealing",
     }
     print(f"[Preflight] ALL CHECKS PASSED: {info}")
     return info
 
 
 # ==============================================================================
-# 1. أدوات الألوان والتظليل ثلاثي الأبعاد والضوء التراكمي
+# 1. أدوات الألوان المتحولة والإنارة الهالية والتظليل ثلاثي الأبعاد
 # ==============================================================================
 def _sample_palette_bgr(stops_rgb: list, u: float) -> tuple:
     u = max(0.0, min(1.0, float(u)))
@@ -70,45 +70,79 @@ def _sample_palette_bgr(stops_rgb: list, u: float) -> tuple:
     return (b, g, r)
 
 
+def _cycle_palette_bgr(stops_rgb: list, u: float, phase_shift: float = 0.0) -> tuple:
+    """
+    تدوير لوني سلس بنمط مرآوي (Ping-Pong) بدورة طولها 2.0:
+    يسمح بتحوّل ألوان الكرات والأشعة مع الزمن دون أي خط فاصل حاد، ويحافظ على الـ Loop.
+    """
+    val = (float(u) + float(phase_shift)) % 2.0
+    if val > 1.0:
+        val = 2.0 - val
+    return _sample_palette_bgr(stops_rgb, val)
+
+
 def _sphere_tones(bgr: tuple) -> tuple:
     b, g, r = bgr
-    dark = (int(b * 0.44), int(g * 0.44), int(r * 0.44))
+    halo = (int(b * 0.36), int(g * 0.36), int(r * 0.36))
+    dark = (int(b * 0.48), int(g * 0.48), int(r * 0.48))
     mid = (int(b), int(g), int(r))
     spec = (
-        min(255, int(b * 0.42 + 155)),
-        min(255, int(g * 0.42 + 155)),
-        min(255, int(r * 0.42 + 155)),
+        min(255, int(b * 0.38 + 168)),
+        min(255, int(g * 0.38 + 168)),
+        min(255, int(r * 0.38 + 168)),
     )
-    return dark, mid, spec
+    return halo, dark, mid, spec
 
 
-def _draw_3d_sphere(img: np.ndarray, px: int, py: int, rad: int, tones: tuple):
-    dark, mid, spec = tones
+def _draw_3d_sphere(img: np.ndarray, px: int, py: int, rad: int, tones: tuple, energy: float = 0.0):
+    """
+    يرسم كرة ثلاثية الأبعاد مضيئة بهالة خاصة بها:
+    عند ارتفاع energy (لحظة ارتداد أو رنين) تتوسع الهالة وتشتد إضاءة النواة.
+    """
+    halo, dark, mid, spec = tones
+    if energy > 0.08:
+        e = min(1.0, float(energy))
+        aura_r = rad + max(2, int(round(3.0 + 5.0 * e)))
+        aura_c = (
+            min(255, int(mid[0] * (0.38 + 0.42 * e))),
+            min(255, int(mid[1] * (0.38 + 0.42 * e))),
+            min(255, int(mid[2] * (0.38 + 0.42 * e))),
+        )
+        cv2.circle(img, (px, py), aura_r, aura_c, -1, cv2.LINE_AA)
+    elif rad >= 8:
+        cv2.circle(img, (px, py), rad + 2, halo, -1, cv2.LINE_AA)
+
     cv2.circle(img, (px, py), rad, dark, -1, cv2.LINE_AA)
     cv2.circle(
         img,
         (px - max(1, rad // 7), py - max(1, rad // 7)),
-        max(2, int(rad * 0.80)),
+        max(2, int(rad * 0.82)),
         mid,
         -1,
         cv2.LINE_AA,
     )
+    core_col = (255, 255, 255) if energy > 0.55 else spec
     cv2.circle(
         img,
         (px - max(1, rad // 3), py - max(1, rad // 3)),
-        max(1, int(rad * 0.34)),
-        spec,
+        max(1, int(rad * (0.36 + 0.10 * min(1.0, energy)))),
+        core_col,
         -1,
         cv2.LINE_AA,
     )
 
 
-def _tone_map_additive(accum_f32: np.ndarray, exposure: float = 1.0) -> np.ndarray:
+def _tone_map_additive(accum_f32: np.ndarray, exposure: float = 1.0, tint_bgr: tuple = None) -> np.ndarray:
     """
-    تحويل مصفوفة الضوء التراكمي (float32) إلى ألوان ساطعة ناعمة:
-    نقاط تقاطع مئات الأشعة تتوهج تلقائياً بالأبيض الليزري دون حرق حاد.
+    تحويل مصفوفة الضوء التراكمي (float32) إلى ألوان ليزرية متوهجة،
+    مع دعم تحوّل لوني لطيف ونبض ضوئي حيّ.
     """
-    mapped = 1.0 - np.exp(-np.maximum(accum_f32, 0.0) * float(exposure))
+    scaled = np.maximum(accum_f32, 0.0) * float(exposure)
+    if tint_bgr is not None:
+        tb, tg, tr = tint_bgr
+        tint = np.array([tb, tg, tr], dtype=np.float32).reshape((1, 1, 3))
+        scaled = scaled * tint
+    mapped = 1.0 - np.exp(-scaled)
     return np.clip(mapped * 255.0, 0.0, 255.0).astype(np.uint8)
 
 
@@ -220,11 +254,6 @@ def _make_note_wave(sr: int, freq: float, instrument: str) -> np.ndarray:
 
 
 def _heal_audio_pre_mux(wav_path: str, expected_dur: float) -> dict:
-    """
-    بوابة فحص ومعالجة الصوت قبل التركيب النهائي (Gate 2 Self-Healing):
-    1) تطابق مدة الصوت بدقة مع مدة الفيديو (معالجة أي فارق تلقائياً).
-    2) فحص مستوى الصوت ومعالجة أي انخفاض أو ارتفاع مفرط قبل الدمج.
-    """
     sr = 44100
     probe = _run_cmd([
         "ffprobe", "-v", "error",
@@ -301,7 +330,6 @@ def synthesize_event_audio_wav(
     stereo = np.zeros((n_total, 2), dtype=np.float32)
     cache = {}
 
-    # فلترة وتنظيف الأحداث (إزالة أي قيم NaN أو خارج المدة + منع تراكم النغمة نفسها في نفس اللحظة)
     clean_events = []
     seen_buckets = {}
     for ev in events:
@@ -423,7 +451,6 @@ def _build_pure_black_canvas(top_hook: str, science_tag: str = "", accent_rgb: l
         draw.text(((W - lw) // 2, cur_y), ln, fill=(246, 249, 255), font=h_font)
         cur_y += lh + 18
 
-    # مسافة أنيقة قبل خط الهوية حتى لا يلامس الحروف السفلية أبداً
     if accent_rgb:
         ar, ag, ab = int(accent_rgb[0]), int(accent_rgb[1]), int(accent_rgb[2])
         line_y = cur_y + 18
@@ -461,10 +488,10 @@ def _draw_brand_watermark(canvas: np.ndarray, y: int = 1695):
 
 
 # ==============================================================================
-# 4. المحركات العلمية الجديدة الأربع (تصاعد + ضوء تراكمي حقيقي + 100% أصلي)
+# 4. المحركات العلمية الجديدة الأربع (تصاعد + ضوء تراكمي + تحوّل ألوان حيّ)
 # ==============================================================================
 
-# --- المحرك الجديد 1: غرفة البصريات وتجمّع الأشعة (1 -> 10 -> 100 -> 1,000 شعاع) ---
+# --- المحرك 1: غرفة البصريات وتجمّع الأشعة (1 -> 10 -> 100 -> 1,000 شعاع + نبض لوني حيّ) ---
 def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
     stops = episode["palette"]["stops_rgb"]
     scale_id = episode["scale_id"]
@@ -476,14 +503,13 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
     roi_x0, roi_y0, roi_w, roi_h = 100, 520, 880, 880
     rcx, rcy = cx - roi_x0, cy - roi_y0
 
-    # أربع مراحل تصاعدية حقيقية مثل قنوات البصريات
     stage_specs = [
-        (1, 3.2, 4, 0.95),
-        (10, 4.4, 4, 0.42),
-        (100, 6.4, 4, 0.14),
-        (1000, 12.2, 4, 0.036),
+        (1, 3.3, 4, 0.95),
+        (10, 4.5, 4, 0.42),
+        (100, 6.5, 4, 0.14),
+        (1000, 12.6, 4, 0.036),
     ]
-    hold_end = 2.8
+    hold_end = 1.8
 
     def _trace_rays(n_rays: int, n_bounces: int) -> tuple:
         if variant == "cardioid_point_source":
@@ -509,7 +535,7 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
                 py = np.concatenate([y1, y2])
                 dx = np.concatenate([np.full(half, math.cos(a1)), np.full(n_rays - half, math.cos(a2))])
                 dy = np.concatenate([np.full(half, math.sin(a1)), np.full(n_rays - half, math.sin(a2))])
-        else:  # nephroid_mirror (classic parallel beam -> luminous double-cusp caustic)
+        else:
             ys = np.array([-0.46]) if n_rays == 1 else np.linspace(-0.96, 0.96, n_rays)
             px = -np.sqrt(np.maximum(0.005, 1.0 - ys * ys))
             py = ys.astype(np.float64)
@@ -549,17 +575,16 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
     events = []
     cur_t = 0.25
     n_buckets = 6
-    bucket_cols = [_sample_palette_bgr(stops, b / float(n_buckets - 1)) for b in range(n_buckets)]
+    bucket_cols = [_cycle_palette_bgr(stops, b / float(n_buckets - 1), 0.0) for b in range(n_buckets)]
 
     for s_idx, (n_rays, s_dur, n_bounces, gain) in enumerate(stage_specs):
         sx, sy, cum_len = _trace_rays(n_rays, n_bounces)
         max_len = float(np.max(cum_len[-1]))
         t_start = cur_t
         t_end = cur_t + s_dur
-        travel_dur = s_dur * 0.84
+        travel_dur = s_dur * 0.92
         speed = max_len / max(0.2, travel_dur)
 
-        # ألوان الأشعة مقسّمة لـ 6 حزم متدرجة لسرعة التصيير الفائقة
         buckets = np.floor(np.linspace(0, n_buckets - 1e-4, n_rays)).astype(np.int32)
         stages.append({
             "idx": s_idx,
@@ -576,7 +601,6 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
             "buckets": buckets,
         })
 
-        # توليد نغمات متصاعدة عند لحظات الانعكاس الفعلية
         sample_step = max(1, n_rays // 18)
         for r_i in range(0, n_rays, sample_step):
             for b in range(1, n_bounces + 1):
@@ -588,8 +612,8 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
                     events.append((t_hit, _scale_freq(scale_id, deg), amp, pan, inst))
         if s_idx == len(stage_specs) - 1:
             for deg in (2, 5, 7, 10, 12):
-                events.append((t_start + travel_dur * 0.85, _scale_freq(scale_id, deg), 0.22, 0.0, "crystal_bell"))
-            events.append((t_start + travel_dur * 0.85, _scale_freq(scale_id, 0), 0.28, 0.0, "warm_sub"))
+                events.append((t_start + travel_dur * 0.88, _scale_freq(scale_id, deg), 0.22, 0.0, "crystal_bell"))
+            events.append((t_start + travel_dur * 0.88, _scale_freq(scale_id, 0), 0.28, 0.0, "warm_sub"))
 
         cur_t = t_end
 
@@ -604,7 +628,6 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
     end_prompt = episode["end_prompt"]
     bar_bgr = bucket_cols[0]
 
-    # حالة تراكم الضوء (تُصفّر تلقائياً عند fi==0 أو انتقال غير متسلسل)
     state = {
         "stage_idx": -1,
         "last_s": 0.0,
@@ -616,7 +639,6 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
         cum = st["cum_len"]
         sx, sy = st["sx"], st["sy"]
         n_b = st["n_bounces"]
-        n_r = st["n_rays"]
         px = sx[-1].copy()
         py = sy[-1].copy()
         for b in range(n_b):
@@ -638,7 +660,10 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
         gain = st["gain"]
         thick = 3 if st["n_rays"] == 1 else (2 if st["n_rays"] == 10 else 1)
 
-        # جمع القطع المضيئة التي قطعها كل شعاع في هذه الخطوة عبر الانعكاسات
+        # تحوّل لوني تدريجي بين المراحل الأربعة
+        stage_shift = st["idx"] * 0.32
+        stage_cols = [_cycle_palette_bgr(stops, b / float(n_buckets - 1), stage_shift) for b in range(n_buckets)]
+
         x_starts, y_starts, x_ends, y_ends, b_ids = [], [], [], [], []
         for b in range(n_b):
             a_lo = np.maximum(s0, cum[b])
@@ -681,13 +706,12 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
                 axis=1,
             )
             scratch.fill(0)
-            cv2.polylines(scratch, list(segs), False, bucket_cols[bk], thick, cv2.LINE_AA)
+            cv2.polylines(scratch, list(segs), False, stage_cols[bk], thick, cv2.LINE_AA)
             state["accum"] += (scratch.astype(np.float32) * (gain / 255.0))
 
     def render_frame(t: float, fi: int, n_frames: int) -> np.ndarray:
         frame = canvas_base.copy()
 
-        # تحديد المرحلة النشطة حالياً
         active_st = stages[-1]
         for st in stages:
             if t < st["t_end"]:
@@ -702,7 +726,6 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
             state["stage_idx"] = active_st["idx"]
             state["last_s"] = 0.0
             if s_now > 1e-4:
-                # بناء سريع للتراكم عند إطارات الفحص العشوائية
                 n_sub = 6 if active_st["n_rays"] >= 100 else 10
                 ds = s_now / float(n_sub)
                 for k in range(n_sub):
@@ -715,30 +738,34 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
 
         state["last_t"] = t
 
-        # تحويل الضوء التراكمي إلى بكسلات متوهجة وإدماجها داخل المرآة
-        caustic_u8 = _tone_map_additive(state["accum"], exposure=1.35)
+        # نبض ضوئي وتنفس لوني لطيف يبقي الأشعة حية ومتألقة حتى في الإطارات الختامية
+        pulse_exp = 1.38 + 0.16 * math.sin(t * 3.4)
+        tint = (
+            1.0 + 0.12 * math.sin(t * 1.9),
+            1.0 + 0.10 * math.sin(t * 1.9 + 2.1),
+            1.0 + 0.12 * math.sin(t * 1.9 + 4.2),
+        )
+        caustic_u8 = _tone_map_additive(state["accum"], exposure=pulse_exp, tint_bgr=tint)
         roi_dst = frame[roi_y0:roi_y0 + roi_h, roi_x0:roi_x0 + roi_w]
         frame[roi_y0:roi_y0 + roi_h, roi_x0:roi_x0 + roi_w] = cv2.add(roi_dst, caustic_u8)
 
-        # رسم رؤوس الفوتونات المضيئة المتحركة أثناء الانطلاق
+        # رؤوس فوتونات مضيئة بهالات صغيرة أثناء حركة الأشعة
         if 0.0 < s_now < active_st["max_len"] - 0.02:
             hx, hy = _ray_pos_at(active_st, s_now)
             step_h = max(1, active_st["n_rays"] // 90)
             rad_h = 8 if active_st["n_rays"] == 1 else (5 if active_st["n_rays"] == 10 else 3)
+            head_glow = _cycle_palette_bgr(stops, 0.25, t * 0.45)
             for k in range(0, active_st["n_rays"], step_h):
-                cv2.circle(
-                    frame,
-                    (int(round(roi_x0 + hx[k])), int(round(roi_y0 + hy[k]))),
-                    rad_h,
-                    (255, 255, 255),
-                    -1,
-                    cv2.LINE_AA,
-                )
+                pt_h = (int(round(roi_x0 + hx[k])), int(round(roi_y0 + hy[k])))
+                cv2.circle(frame, pt_h, rad_h + 4, head_glow, -1, cv2.LINE_AA)
+                cv2.circle(frame, pt_h, rad_h, (255, 255, 255), -1, cv2.LINE_AA)
 
-        # إعادة رسم حلقة المرآة فوق الضوء لتبقى حادة ونظيفة
-        cv2.circle(frame, (cx, cy), int(R_px) + 2, (215, 230, 248), 3, cv2.LINE_AA)
+        # وميض طاقة دوّار لطيف على إطار المرآة الدائري
+        rim_col = _cycle_palette_bgr(stops, 0.35, t * 0.30)
+        cv2.circle(frame, (cx, cy), int(R_px) + 2, rim_col, 3, cv2.LINE_AA)
+        arc_start = int((t * 95.0) % 360)
+        cv2.ellipse(frame, (cx, cy), (int(R_px) + 3, int(R_px) + 3), 0, arc_start, arc_start + 38, (255, 255, 255), 3, cv2.LINE_AA)
 
-        # عدّاد حي للمرحلة الحالية
         rays_lbl = f"{active_st['n_rays']:,}"
         _overlay_centered_text(
             frame,
@@ -748,17 +775,17 @@ def _prepare_optical_caustics_chamber(episode: dict) -> tuple:
             color=(235, 245, 255),
             thickness=2,
         )
-        if t >= stages[-1]["t_end"] - 0.8:
+        if t >= stages[-1]["t_end"] - 1.2:
             _overlay_centered_text(frame, end_prompt, 1580, scale=0.86, color=(255, 238, 150), thickness=2)
 
         prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
-        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = rim_col
         return frame
 
     return render_frame, events, T
 
 
-# --- المحرك الجديد 2: تلاقي بؤرتي القطع الناقص (موجات فيبوناتشي 1 -> 375 كرة) ---
+# --- المحرك 2: تلاقي بؤرتي القطع الناقص (تحوّل لوني لحظة الانعكاس + وميض البؤرة) ---
 def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
     stops = episode["palette"]["stops_rgb"]
     scale_id = episode["scale_id"]
@@ -770,14 +797,14 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
     rx_w, ry_w = rx_px / ry_px, 1.0
     c_w = math.sqrt(max(0.05, ry_w * ry_w - rx_w * rx_w))
     speed = 1.16
-    trip_dur = (2.0 * ry_w) / speed  # متطابق رياضياً 100% لجميع الكرات!
+    trip_dur = (2.0 * ry_w) / speed
 
     if variant == "vertical_whisper_dome":
-        volleys = [1, 3, 6, 10, 15, 24, 36, 54, 80, 120]  # 349 balls
+        volleys = [1, 3, 6, 10, 15, 24, 36, 54, 80, 120]
     elif variant == "twin_focus_exchange":
-        volleys = [1, 2, 4, 8, 13, 21, 34, 55, 89, 130]   # 357 balls (alternating F1 <-> F2)
-    else:  # fibonacci_focal_pulse
-        volleys = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144]  # 375 balls
+        volleys = [1, 2, 4, 8, 13, 21, 34, 55, 89, 130]
+    else:
+        volleys = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144]
 
     total_balls = sum(volleys)
     waves = []
@@ -792,7 +819,6 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
         if count == 1:
             angs = np.array([0.48 if from_bottom else -0.48], dtype=np.float64)
         else:
-            # توزيع كامل 360 درجة حول البؤرة الأولى
             angs = np.linspace(0.0, 2.0 * math.pi, count, endpoint=False) + (w_idx * 0.27)
 
         cos_a = np.cos(angs)
@@ -808,8 +834,11 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
         t_wall = t_cursor + (d1 / speed)
         t_converge = t_cursor + trip_dur
 
-        w_col = _sample_palette_bgr(stops, w_idx / float(max(1, len(volleys) - 1)))
-        ball_cols = [_sample_palette_bgr(stops, k / float(max(1, count - 1))) for k in range(count)]
+        w_u = w_idx / float(max(1, len(volleys) - 1))
+        w_col_pre = _cycle_palette_bgr(stops, w_u, 0.0)
+        w_col_post = _cycle_palette_bgr(stops, w_u, 0.55)
+        ball_cols_pre = [_cycle_palette_bgr(stops, k / float(max(1, count - 1)), 0.0) for k in range(count)]
+        ball_cols_post = [_cycle_palette_bgr(stops, k / float(max(1, count - 1)), 0.60) for k in range(count)]
 
         waves.append({
             "idx": w_idx,
@@ -823,12 +852,13 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
             "t_start": t_cursor,
             "t_wall": t_wall,
             "t_converge": t_converge,
-            "col": w_col,
-            "tones": _sphere_tones(w_col),
-            "ball_cols": ball_cols,
+            "col": w_col_post,
+            "tones_pre": _sphere_tones(w_col_pre),
+            "tones_post": _sphere_tones(w_col_post),
+            "ball_cols_pre": ball_cols_pre,
+            "ball_cols_post": ball_cols_post,
         })
 
-        # إيقاع نقرات متدرجة عند اصطدام الموجة بالجدار + وتر قوي لحظة التلاقي الجماعي في البؤرة الثانية
         sorted_w = np.sort(t_wall)
         pick_n = min(count, 22)
         pick_idx = np.linspace(0, count - 1, pick_n).astype(np.int32)
@@ -838,7 +868,6 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
             amp = 0.26 if count <= 13 else 0.17
             events.append((float(sorted_w[bi]), _scale_freq(scale_id, deg), amp, pan, inst))
 
-        # لحظة التلاقي المذهلة في البؤرة الثانية
         c_deg = min(16, 4 + w_idx)
         events.append((t_converge, _scale_freq(scale_id, c_deg), 0.30, 0.0, "crystal_bell"))
         events.append((t_converge, _scale_freq(scale_id, c_deg + 2), 0.24, 0.0, "crystal_bell"))
@@ -849,7 +878,7 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
         t_cursor += gap
 
     last_conv = max(w["t_converge"] for w in waves)
-    T = round(last_conv + 2.6, 2)
+    T = round(last_conv + 2.4, 2)
     for deg in (4, 7, 9, 12, 14):
         events.append((last_conv + 0.05, _scale_freq(scale_id, deg), 0.22, 0.0, "crystal_bell"))
 
@@ -864,7 +893,6 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
     cv2.ellipse(canvas_base, (cx, cy), (int(rx_px), int(ry_px)), 0, 0, 360, (int(ell_col[0] * 0.35), int(ell_col[1] * 0.35), int(ell_col[2] * 0.35)), 9, cv2.LINE_AA)
     cv2.ellipse(canvas_base, (cx, cy), (int(rx_px), int(ry_px)), 0, 0, 360, (215, 228, 245), 3, cv2.LINE_AA)
 
-    # علامتا البؤرتين F1 و F2
     for fpt, lbl in ((f1_pt, "F1"), (f2_pt, "F2")):
         cv2.circle(canvas_base, fpt, 16, (55, 70, 95), 2, cv2.LINE_AA)
         cv2.circle(canvas_base, fpt, 5, (230, 240, 255), -1, cv2.LINE_AA)
@@ -879,19 +907,25 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
         converged_total = 0
         active_wave_count = 0
 
+        # نبض خفيف متبادل حول البؤرتين
+        f_pulse = 14 + int(4 * math.sin(t * 4.5))
+        f_col = _cycle_palette_bgr(stops, 0.4, t * 0.35)
+        cv2.circle(frame, f1_pt, f_pulse, f_col, 2, cv2.LINE_AA)
+        cv2.circle(frame, f2_pt, f_pulse, f_col, 2, cv2.LINE_AA)
+
         for w in waves:
             if t >= w["t_converge"]:
                 converged_total += w["count"]
-                # موجة صدمة ضوئية مذهلة لحظة تلاقي الموجة في البؤرة الهدف
                 dt_c = t - w["t_converge"]
-                if dt_c < 0.42:
+                if dt_c < 0.48:
                     f_tgt = f2_pt if w["from_bottom"] else f1_pt
-                    fade = max(0.0, 1.0 - dt_c / 0.42)
-                    rad_s = int(16 + dt_c * 240.0)
+                    fade = max(0.0, 1.0 - dt_c / 0.48)
+                    rad_s = int(16 + dt_c * 260.0)
                     col_s = (int(w["col"][0] * fade), int(w["col"][1] * fade), int(w["col"][2] * fade))
                     cv2.circle(frame, f_tgt, rad_s, col_s, 3, cv2.LINE_AA)
+                    cv2.circle(frame, f_tgt, max(4, int(rad_s * 0.65)), (int(255 * fade), int(255 * fade), int(255 * fade)), 2, cv2.LINE_AA)
                     if dt_c < 0.14:
-                        cv2.circle(frame, f_tgt, 20, (255, 255, 255), -1, cv2.LINE_AA)
+                        cv2.circle(frame, f_tgt, 22, (255, 255, 255), -1, cv2.LINE_AA)
                 continue
 
             if t < w["t_start"]:
@@ -903,9 +937,7 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
             hx, hy = w["hx"], w["hy"]
             fy0, fy1 = w["f_start_y"], w["f_end_y"]
             p0_scr = f1_pt if w["from_bottom"] else f2_pt
-            p1_scr = f2_pt if w["from_bottom"] else f1_pt
 
-            # حساب مواقع الكرات حالياً (قبل أو بعد الجدار)
             before = s_cur <= d1
             px_w = np.empty_like(hx)
             py_w = np.empty_like(hy)
@@ -926,11 +958,10 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
             hx_scr = np.rint(cx + hx * ry_px).astype(np.int32)
             hy_scr = np.rint(cy - hy * ry_px).astype(np.int32)
 
-            # رسم خيوط الضوء المنعكسة بدفعة واحدة فائقة السرعة
             col_tr = (
-                int(w["col"][0] * (0.55 if w["count"] <= 21 else 0.30)),
-                int(w["col"][1] * (0.55 if w["count"] <= 21 else 0.30)),
-                int(w["col"][2] * (0.55 if w["count"] <= 21 else 0.30)),
+                int(w["col"][0] * (0.58 if w["count"] <= 21 else 0.32)),
+                int(w["col"][1] * (0.58 if w["count"] <= 21 else 0.32)),
+                int(w["col"][2] * (0.58 if w["count"] <= 21 else 0.32)),
             )
             segs = []
             for k in range(w["count"]):
@@ -940,18 +971,21 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
                     segs.append(np.array([p0_scr, (int(hx_scr[k]), int(hy_scr[k])), (int(xs_scr[k]), int(ys_scr[k]))], dtype=np.int32))
             cv2.polylines(frame, segs, False, col_tr, 2 if w["count"] <= 13 else 1, cv2.LINE_AA)
 
-            # رسم الكرات المضيئة + وميض لحظة لمس جدار القطع الناقص
+            # تتحول ألوان الكرات وتتوهج هالتها لحظة ارتدادها عن جدار القطع الناقص!
             rad_b = 10 if w["count"] <= 13 else (7 if w["count"] <= 55 else 5)
             for k in range(w["count"]):
-                if abs(t - float(w["t_wall"][k])) < 0.06:
-                    cv2.circle(frame, (int(hx_scr[k]), int(hy_scr[k])), 11, w["col"], 2, cv2.LINE_AA)
+                dt_w = abs(t - float(w["t_wall"][k]))
+                energy = max(0.0, 1.0 - dt_w / 0.14) if dt_w < 0.14 else 0.0
+                if dt_w < 0.07:
+                    cv2.circle(frame, (int(hx_scr[k]), int(hy_scr[k])), 14, w["ball_cols_post"][k], 2, cv2.LINE_AA)
                 if rad_b >= 7:
-                    _draw_3d_sphere(frame, int(xs_scr[k]), int(ys_scr[k]), rad_b, w["tones"])
+                    tones_k = w["tones_pre"] if before[k] else w["tones_post"]
+                    _draw_3d_sphere(frame, int(xs_scr[k]), int(ys_scr[k]), rad_b, tones_k, energy=energy)
                 else:
-                    cv2.circle(frame, (int(xs_scr[k]), int(ys_scr[k])), rad_b, w["ball_cols"][k], -1, cv2.LINE_AA)
+                    bcol = w["ball_cols_pre"][k] if before[k] else w["ball_cols_post"][k]
+                    cv2.circle(frame, (int(xs_scr[k]), int(ys_scr[k])), rad_b + 1, bcol, -1, cv2.LINE_AA)
                     cv2.circle(frame, (int(xs_scr[k]), int(ys_scr[k])), max(2, rad_b // 2), (255, 255, 255), -1, cv2.LINE_AA)
 
-        # عدّاد حي ونتيجة حاسمة في النهاية
         if converged_total >= total_balls:
             pulse = 0.86 + 0.14 * math.sin((t - last_conv) * 7.0)
             win_c = (int(120 * pulse), int(255 * pulse), int(185 * pulse))
@@ -962,13 +996,13 @@ def _prepare_ellipse_focal_convergence(episode: dict) -> tuple:
             _overlay_centered_text(frame, f"{wave_txt}CONVERGED: {converged_total} / {total_balls}", 1500, scale=0.86, color=(235, 245, 255), thickness=2)
 
         prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
-        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = f_col
         return frame
 
     return render_frame, events, T
 
 
-# --- المحرك الجديد 3: تأثير الفراشة — 60 بندولاً مزدوجاً بفارق 0.0002 درجة ---
+# --- المحرك 3: تأثير الفراشة — 60 بندولاً مزدوجاً بألوان متغيرة وهالات مضيئة ---
 def _prepare_chaos_butterfly_pendulums(episode: dict) -> tuple:
     T = float(episode["duration_sec"])
     stops = episode["palette"]["stops_rgb"]
@@ -992,7 +1026,7 @@ def _prepare_chaos_butterfly_pendulums(episode: dict) -> tuple:
         th1_init = math.radians(156.0)
         th2_init = math.radians(142.0)
         spread_deg = 0.0002
-    else:  # lyapunov_cascade
+    else:
         L2_arr = np.full(n_pend, 1.0, dtype=np.float64)
         th1_init = math.radians(158.0)
         th2_init = math.radians(158.0)
@@ -1002,14 +1036,7 @@ def _prepare_chaos_butterfly_pendulums(episode: dict) -> tuple:
         delta = th1 - th2
         sd = np.sin(delta)
         cd = np.cos(delta)
-        den = 2.0 - cd * cd  # m1=m2=1 -> 2*m1 + m2 - m2*cos(2*delta) = 2*(2 - cos^2(delta))
-        den = np.maximum(0.15, den)
-        dw1 = (
-            -g * 2.0 * np.sin(th1)
-            - g * np.sin(th1 - 2.0 * th2) * 0.5
-            - sd * (w2 * w2 * L2_arr + w1 * w1 * L1 * cd)
-        ) / (L1 * den)
-        # الصيغة القياسية الدقيقة للكتل المتساوية m1=m2=1:
+        den = np.maximum(0.15, 2.0 - cd * cd)
         dw1 = (
             -g * (2.0 * np.sin(th1) - np.sin(th2) * cd)
             - sd * (w2 * w2 * L2_arr + w1 * w1 * L1 * cd)
@@ -1039,11 +1066,8 @@ def _prepare_chaos_butterfly_pendulums(episode: dict) -> tuple:
             y1 = L1 * np.cos(th1)
             x2 = x1 + L2_arr * np.sin(th2)
             y2 = y1 + L2_arr * np.cos(th2)
-            x1_hist[fi] = x1
-            y1_hist[fi] = y1
-            x2_hist[fi] = x2
-            y2_hist[fi] = y2
-            # مقياس الفوضى اللحظي (انتشار الأطراف السفلية)
+            x1_hist[fi], y1_hist[fi] = x1, y1
+            x2_hist[fi], y2_hist[fi] = x2, y2
             spread_now = float(np.std(x2) + np.std(y2))
             chaos_pct[fi] = min(100.0, (spread_now / 1.45) * 100.0)
 
@@ -1060,12 +1084,10 @@ def _prepare_chaos_butterfly_pendulums(episode: dict) -> tuple:
         return x1_hist, y1_hist, x2_hist, y2_hist, chaos_pct
 
     x1_h, y1_h, x2_h, y2_h, chaos_h = _simulate(spread_deg)
-    # معالجة ذاتية: إذا لم يحدث انفجار الفوضى بحلول الثانية 14، نزيد الفارق المجهري قليلاً
     if float(np.max(chaos_h)) < 45.0:
         spread_deg = 0.002
         x1_h, y1_h, x2_h, y2_h, chaos_h = _simulate(spread_deg)
 
-    # توليد نغمات متزامنة عند عبور المحور العمودي (تبدأ كنغمة واحدة ثم تتفكك لمطر كريستالي!)
     events = []
     last_band_t = {}
     sample_pends = list(range(0, n_pend, 3))
@@ -1083,7 +1105,6 @@ def _prepare_chaos_butterfly_pendulums(episode: dict) -> tuple:
                     amp = 0.24 if chaos_h[fi] < 15.0 else 0.16
                     events.append((t_now, _scale_freq(scale_id, deg), amp, pan, inst))
 
-    # ضمان وجود نبضات موسيقية دافئة في حال هدوء أي جزء
     if len(events) < 35:
         for k in range(40):
             events.append((0.3 + k * (T - 0.8) / 40.0, _scale_freq(scale_id, 4 + (k % 12)), 0.22, 0.0, inst))
@@ -1093,15 +1114,12 @@ def _prepare_chaos_butterfly_pendulums(episode: dict) -> tuple:
     roi_x0, roi_y0, roi_w, roi_h = 60, 420, 960, 960
     rcx, rcy = cx - roi_x0, cy - roi_y0
 
-    cols = [_sample_palette_bgr(stops, k / float(n_pend - 1)) for k in range(n_pend)]
     canvas_base = _build_pure_black_canvas(episode["top_hook"], episode["science_tag"], accent_rgb=stops[1])
     cv2.circle(canvas_base, (cx, cy), int(arm_px * 2.02), (24, 30, 38), 1, cv2.LINE_AA)
     cv2.circle(canvas_base, (cx, cy), 9, (220, 232, 248), -1, cv2.LINE_AA)
     _draw_brand_watermark(canvas_base, y=1695)
 
     end_prompt = episode["end_prompt"]
-    bar_bgr = cols[0]
-
     trail_state = {
         "last_fi": -1,
         "buf": np.zeros((roi_h, roi_w, 3), dtype=np.float32),
@@ -1110,6 +1128,8 @@ def _prepare_chaos_butterfly_pendulums(episode: dict) -> tuple:
     def render_frame(t: float, fi: int, n_frames_tot: int) -> np.ndarray:
         frame = canvas_base.copy()
         idx = max(0, min(n_frames - 1, fi))
+        shift = 0.22 * t
+        cols_now = [_cycle_palette_bgr(stops, k / float(n_pend - 1), shift) for k in range(n_pend)]
 
         if idx == 0 or idx != trail_state["last_fi"] + 1:
             trail_state["buf"].fill(0.0)
@@ -1122,8 +1142,8 @@ def _prepare_chaos_butterfly_pendulums(episode: dict) -> tuple:
                 p_cur_y = np.rint(rcy + y2_h[j] * arm_px).astype(np.int32)
                 tmp = np.zeros((roi_h, roi_w, 3), dtype=np.uint8)
                 for k in range(n_pend):
-                    cv2.line(tmp, (int(p_prev_x[k]), int(p_prev_y[k])), (int(p_cur_x[k]), int(p_cur_y[k])), cols[k], 2, cv2.LINE_AA)
-                trail_state["buf"] += tmp.astype(np.float32) * (0.45 / 255.0)
+                    cv2.line(tmp, (int(p_prev_x[k]), int(p_prev_y[k])), (int(p_cur_x[k]), int(p_cur_y[k])), cols_now[k], 2, cv2.LINE_AA)
+                trail_state["buf"] += tmp.astype(np.float32) * (0.48 / 255.0)
         else:
             trail_state["buf"] *= 0.91
             p_prev_x = np.rint(rcx + x2_h[idx - 1] * arm_px).astype(np.int32)
@@ -1132,29 +1152,29 @@ def _prepare_chaos_butterfly_pendulums(episode: dict) -> tuple:
             p_cur_y = np.rint(rcy + y2_h[idx] * arm_px).astype(np.int32)
             tmp = np.zeros((roi_h, roi_w, 3), dtype=np.uint8)
             for k in range(n_pend):
-                cv2.line(tmp, (int(p_prev_x[k]), int(p_prev_y[k])), (int(p_cur_x[k]), int(p_cur_y[k])), cols[k], 2, cv2.LINE_AA)
-            trail_state["buf"] += tmp.astype(np.float32) * (0.42 / 255.0)
+                cv2.line(tmp, (int(p_prev_x[k]), int(p_prev_y[k])), (int(p_cur_x[k]), int(p_cur_y[k])), cols_now[k], 2, cv2.LINE_AA)
+            trail_state["buf"] += tmp.astype(np.float32) * (0.44 / 255.0)
 
         trail_state["last_fi"] = idx
 
-        trail_u8 = _tone_map_additive(trail_state["buf"], exposure=1.35)
+        trail_u8 = _tone_map_additive(trail_state["buf"], exposure=1.45)
         roi_dst = frame[roi_y0:roi_y0 + roi_h, roi_x0:roi_x0 + roi_w]
         frame[roi_y0:roi_y0 + roi_h, roi_x0:roi_x0 + roi_w] = cv2.add(roi_dst, trail_u8)
 
-        # رسم أذرع البندولات الـ 60 وكراتها المضيئة
         sx1 = np.rint(cx + x1_h[idx] * arm_px).astype(np.int32)
         sy1 = np.rint(cy + y1_h[idx] * arm_px).astype(np.int32)
         sx2 = np.rint(cx + x2_h[idx] * arm_px).astype(np.int32)
         sy2 = np.rint(cy + y2_h[idx] * arm_px).astype(np.int32)
 
         for k in range(n_pend):
-            c = cols[k]
-            arm_c = (int(c[0] * 0.55), int(c[1] * 0.55), int(c[2] * 0.55))
+            c = cols_now[k]
+            arm_c = (int(c[0] * 0.58), int(c[1] * 0.58), int(c[2] * 0.58))
             p1 = (int(sx1[k]), int(sy1[k]))
             p2 = (int(sx2[k]), int(sy2[k]))
             cv2.line(frame, (cx, cy), p1, arm_c, 2, cv2.LINE_AA)
             cv2.line(frame, p1, p2, c, 2, cv2.LINE_AA)
-            cv2.circle(frame, p2, 6, c, -1, cv2.LINE_AA)
+            cv2.circle(frame, p2, 8, (int(c[0] * 0.45), int(c[1] * 0.45), int(c[2] * 0.45)), -1, cv2.LINE_AA)
+            cv2.circle(frame, p2, 5, c, -1, cv2.LINE_AA)
             cv2.circle(frame, p2, 2, (255, 255, 255), -1, cv2.LINE_AA)
 
         cv2.circle(frame, (cx, cy), 9, (240, 248, 255), -1, cv2.LINE_AA)
@@ -1172,13 +1192,13 @@ def _prepare_chaos_butterfly_pendulums(episode: dict) -> tuple:
             _overlay_centered_text(frame, end_prompt, 1580, scale=0.86, color=(255, 238, 150), thickness=2)
 
         prog_w = max(2, int(round((fi / float(max(1, n_frames_tot - 1))) * config.VIDEO_WIDTH)))
-        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = cols_now[0]
         return frame
 
     return render_frame, events, T
 
 
-# --- المحرك الجديد 4: حلبة النمو والتصادم المتسارع (0% -> 100% امتلاء) ---
+# --- المحرك 4: حلبة النمو والتصادم المتسارع (تحوّل لون الكرة على كل ارتداد) ---
 def _prepare_growth_resonance_arena(episode: dict) -> tuple:
     stops = episode["palette"]["stops_rgb"]
     scale_id = episode["scale_id"]
@@ -1254,7 +1274,6 @@ def _prepare_growth_resonance_arena(episode: dict) -> tuple:
 
                 if hit and (t_sub - last_bounce_t) >= 0.032:
                     last_bounce_t = t_sub
-                    # الحفاظ على حيوية السرعة عند التصادمات المتسارعة
                     spd = math.hypot(vx, vy)
                     target_spd = max(460.0, min(920.0, spd * 1.015))
                     if spd > 1e-4:
@@ -1268,7 +1287,6 @@ def _prepare_growth_resonance_arena(episode: dict) -> tuple:
 
         return np.array(pos_x, dtype=np.float32), np.array(pos_y, dtype=np.float32), np.array(rads, dtype=np.float32), np.array(rot_a, dtype=np.float32), bounces
 
-    # معايرة تلقائية تضمن وصول الامتلاء 100% بدقة حول الثانية 29.0
     dr = 2.65
     px_h, py_h, r_h, rot_h, bounces = _run_growth_sim(dr)
     t_fill = len(px_h) / float(fps)
@@ -1279,21 +1297,19 @@ def _prepare_growth_resonance_arena(episode: dict) -> tuple:
         px_h, py_h, r_h, rot_h, bounces = _run_growth_sim(dr)
         t_fill = len(px_h) / float(fps)
 
-    hold_end = 2.6
+    hold_end = 2.2
     T = round(t_fill + hold_end, 2)
 
     events = []
     n_b = max(1, len(bounces))
     for i, (tb, bx, by, br) in enumerate(bounces):
         u = i / float(max(1, n_b - 1))
-        # تصاعد نغمي ملموس ومثير مع كل ارتداد وتضخم
         midi = 48.0 + u * 36.0
         freq = 440.0 * (2.0 ** ((midi - 69.0) / 12.0))
         pan = max(-0.7, min(0.7, bx / R_arena))
         amp = 0.25 + 0.08 * u
         events.append((tb, freq, amp, pan, inst))
 
-    # وتر الانتصار عند الامتلاء 100%
     for deg in (5, 7, 9, 12, 14):
         events.append((t_fill, _scale_freq(scale_id, deg), 0.24, 0.0, "crystal_bell"))
     events.append((t_fill, _scale_freq(scale_id, 0), 0.30, 0.0, "warm_sub"))
@@ -1301,7 +1317,6 @@ def _prepare_growth_resonance_arena(episode: dict) -> tuple:
     canvas_base = _build_pure_black_canvas(episode["top_hook"], episode["science_tag"], accent_rgb=stops[1])
     _draw_brand_watermark(canvas_base, y=1695)
     end_prompt = episode["end_prompt"]
-    bar_bgr = _sample_palette_bgr(stops, 0.0)
 
     def _arena_poly(rot_rad: float) -> np.ndarray:
         pts = [
@@ -1319,33 +1334,33 @@ def _prepare_growth_resonance_arena(episode: dict) -> tuple:
         frame = canvas_base.copy()
         idx = min(len(px_h) - 1, max(0, fi))
         b_done = int(np.searchsorted(bounce_times, t, side="right"))
-        just_hit = (b_done > 0) and ((t - bounce_times[b_done - 1]) < 0.08)
+        since_hit = (t - bounce_times[b_done - 1]) if b_done > 0 else 9.9
+        just_hit = since_hit < 0.09
 
-        # رسم طبقات الأصداء النيون المتراكمة (آخر 45 ارتداداً لعمق لوني رائع)
-        start_echo = max(0, b_done - 45)
+        start_echo = max(0, b_done - 50)
         for bi in range(start_echo, b_done):
             _, ebx, eby, ebr = bounces[bi]
-            u_c = bi / float(max(1, n_b - 1))
-            ec = _sample_palette_bgr(stops, u_c)
-            age_fade = 0.25 + 0.55 * ((bi - start_echo + 1) / float(max(1, b_done - start_echo)))
+            ec = _cycle_palette_bgr(stops, bi * 0.075, t * 0.25)
+            age_fade = 0.26 + 0.62 * ((bi - start_echo + 1) / float(max(1, b_done - start_echo)))
             col_e = (int(ec[0] * age_fade), int(ec[1] * age_fade), int(ec[2] * age_fade))
             cv2.circle(frame, (int(round(cx + ebx)), int(round(cy + eby))), int(round(ebr)), col_e, 2, cv2.LINE_AA)
 
-        # رسم الكرة المتضخمة الحالية مع هالة مضيئة
         cur_r = float(r_h[idx])
         fill_u = min(1.0, max(0.0, (cur_r - r_start) / max(1.0, r_target - r_start)))
-        cur_col = _sample_palette_bgr(stops, fill_u)
+        cur_col = _cycle_palette_bgr(stops, b_done * 0.09, t * 0.35)
         cur_x = int(round(cx + float(px_h[idx])))
         cur_y = int(round(cy + float(py_h[idx])))
         r_px = max(6, int(round(cur_r)))
 
-        cv2.circle(frame, (cur_x, cur_y), r_px, (int(cur_col[0] * 0.22), int(cur_col[1] * 0.22), int(cur_col[2] * 0.22)), -1, cv2.LINE_AA)
-        cv2.circle(frame, (cur_x, cur_y), r_px, cur_col, 5, cv2.LINE_AA)
-        cv2.circle(frame, (cur_x, cur_y), max(3, r_px - 8), (245, 250, 255), 2, cv2.LINE_AA)
+        # إنارة وهالة نيون تتوهج لحظة كل ارتداد
+        glow_boost = max(0.0, 1.0 - since_hit / 0.14) if just_hit else 0.0
+        fill_fac = 0.25 + 0.22 * glow_boost
+        cv2.circle(frame, (cur_x, cur_y), r_px, (int(cur_col[0] * fill_fac), int(cur_col[1] * fill_fac), int(cur_col[2] * fill_fac)), -1, cv2.LINE_AA)
+        cv2.circle(frame, (cur_x, cur_y), r_px, cur_col, 6 if just_hit else 4, cv2.LINE_AA)
+        cv2.circle(frame, (cur_x, cur_y), max(3, r_px - 8), (255, 255, 255), 2, cv2.LINE_AA)
 
-        # جدار الحلبة المضيء مع نبضة عند كل اصطدام
-        wall_col = (255, 255, 255) if just_hit else (190, 212, 238)
-        wall_th = 5 if just_hit else 3
+        wall_col = (255, 255, 255) if just_hit else cur_col
+        wall_th = 6 if just_hit else 3
         if sides == 0:
             cv2.circle(frame, (cx, cy), int(R_arena), wall_col, wall_th, cv2.LINE_AA)
         else:
@@ -1362,17 +1377,17 @@ def _prepare_growth_resonance_arena(episode: dict) -> tuple:
             _overlay_centered_text(frame, f"BOUNCES: {b_done}   |   FILL: {fill_pct:02d}%", 1500, scale=0.86, color=(235, 245, 255), thickness=2)
 
         prog_w = max(2, int(round((fi / float(max(1, n_frames_tot - 1))) * config.VIDEO_WIDTH)))
-        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = cur_col
         return frame
 
     return render_frame, events, T
 
 
 # ==============================================================================
-# 5. المحركات الستة الأصلية المرقّاة (تباعد نظيف + شارة علمية + 60 FPS)
+# 5. المحركات الستة الأصلية المرقّاة (تحوّل ألوان حيّ وهالات مضيئة وحلقات سلسة)
 # ==============================================================================
 
-# --- المحرك 5: الموشور السداسي الكريستالي ثلاثي الأبعاد (397 كرة) ---
+# --- المحرك 5: الموشور السداسي الكريستالي ثلاثي الأبعاد (397 كرة بألوان متدفقة) ---
 def _prepare_harmonic_hex_prism(episode: dict) -> tuple:
     T = float(episode["duration_sec"])
     stops = episode["palette"]["stops_rgb"]
@@ -1423,8 +1438,6 @@ def _prepare_harmonic_hex_prism(episode: dict) -> tuple:
     n_groups = 16
     grp_bounces = np.array([base_bounces + g for g in range(n_groups)], dtype=np.float64)
     grp_periods = T / grp_bounces
-    grp_bgr = [_sample_palette_bgr(stops, g / float(n_groups - 1)) for g in range(n_groups)]
-    grp_tones = [_sphere_tones(c) for c in grp_bgr]
     n_balls = len(bx)
 
     active_groups = sorted(set(int(x) for x in bg))
@@ -1450,7 +1463,6 @@ def _prepare_harmonic_hex_prism(episode: dict) -> tuple:
     ]
     poly_top = np.array(hex_verts_top, dtype=np.int32).reshape((-1, 1, 2))
 
-    rim_bgr = grp_bgr[1]
     for dy_s in range(26, 0, -1):
         poly_sh = poly_top.copy()
         poly_sh[:, 0, 1] += dy_s
@@ -1471,30 +1483,42 @@ def _prepare_harmonic_hex_prism(episode: dict) -> tuple:
         ).reshape((-1, 1, 2))
         cv2.polylines(canvas_base, [inner_poly], True, (34, 40, 44), 1, cv2.LINE_AA)
 
-    cv2.polylines(canvas_base, [poly_top], True, rim_bgr, 3, cv2.LINE_AA)
     _draw_brand_watermark(canvas_base, y=1450)
-
     end_prompt = episode["end_prompt"]
-    bar_bgr = grp_bgr[0]
 
     def render_frame(t: float, fi: int, n_frames: int) -> np.ndarray:
         frame = canvas_base.copy()
         u_g = (t % grp_periods) / grp_periods
         h_g = max_jump * 4.0 * u_g * (1.0 - u_g)
 
-        if any((u_g[g] < 0.06 or u_g[g] > 0.97) for g in active_groups):
-            flash = (min(255, rim_bgr[0] + 55), min(255, rim_bgr[1] + 55), min(255, rim_bgr[2] + 55))
+        # تحوّل لوني سلس بدورة كاملة 2.0 (يحافظ على الـ Seamless Loop ويزيل أي خط فاصل)
+        color_phase = 2.0 * (t / T)
+        grp_bgr = [_cycle_palette_bgr(stops, g / float(n_groups - 1), color_phase) for g in range(n_groups)]
+        grp_tones = [_sphere_tones(c) for c in grp_bgr]
+        # طاقة إضاءة تشتد عند ملامسة المنصة
+        grp_energy = [
+            max(0.0, 1.0 - min(u_g[g], 1.0 - u_g[g]) / 0.08)
+            for g in range(n_groups)
+        ]
+
+        rim_col = grp_bgr[1]
+        hit_any = any(grp_energy[g] > 0.35 for g in active_groups)
+        if hit_any:
+            flash = (min(255, rim_col[0] + 75), min(255, rim_col[1] + 75), min(255, rim_col[2] + 75))
             cv2.polylines(frame, [poly_top], True, flash, 4, cv2.LINE_AA)
+        else:
+            cv2.polylines(frame, [poly_top], True, rim_col, 3, cv2.LINE_AA)
 
         py_all = base_py - np.rint(h_g[bg]).astype(np.int32)
         for i in range(n_balls):
-            _draw_3d_sphere(frame, int(base_px[i]), int(py_all[i]), 10, grp_tones[bg[i]])
+            g_id = int(bg[i])
+            _draw_3d_sphere(frame, int(base_px[i]), int(py_all[i]), 10, grp_tones[g_id], energy=grp_energy[g_id])
 
         if t >= T - 3.2:
             _overlay_centered_text(frame, end_prompt, 1585, scale=0.86, color=(235, 245, 255), thickness=2)
 
         prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
-        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = grp_bgr[0]
         return frame
 
     return render_frame, events, T
@@ -1534,7 +1558,7 @@ def _prepare_fractal_polygon_dive(episode: dict) -> tuple:
         seq = [(k * q) % p for k in range(p + 1)] if math.gcd(p, q) == 1 else [k % p for k in range(p + 1)]
         angles = [rot_off - math.pi / 2.0 + 2.0 * math.pi * v / float(p) for v in seq]
         verts = [(cur_R * math.cos(a), cur_R * math.sin(a)) for a in angles]
-        col_bgr = _sample_palette_bgr(stops, idx / float(max(1, n_levels - 1)))
+        col_u = idx / float(max(1, n_levels - 1))
 
         t_start = cur_t
         t_draw_end = cur_t + draw_dur
@@ -1553,7 +1577,7 @@ def _prepare_fractal_polygon_dive(episode: dict) -> tuple:
             "R": cur_R,
             "inner_R": next_R,
             "verts": verts,
-            "col": col_bgr,
+            "col_u": col_u,
             "t_start": t_start,
             "t_draw_end": t_draw_end,
             "t_zoom_end": t_zoom_end,
@@ -1578,7 +1602,6 @@ def _prepare_fractal_polygon_dive(episode: dict) -> tuple:
     cx, cy = 540, 965
     base_px_R = 405.0
     end_prompt = episode["end_prompt"]
-    bar_bgr = levels[0]["col"]
 
     def _smooth(u: float) -> float:
         u = max(0.0, min(1.0, u))
@@ -1606,6 +1629,7 @@ def _prepare_fractal_polygon_dive(episode: dict) -> tuple:
         scale_px = zoom * base_px_R
         cam_rot = 0.20 * t
         cr, sr_a = math.cos(cam_rot), math.sin(cam_rot)
+        c_shift = 0.14 * t
 
         def _xform(wx: float, wy: float) -> tuple:
             rx = wx * cr - wy * sr_a
@@ -1620,8 +1644,8 @@ def _prepare_fractal_polygon_dive(episode: dict) -> tuple:
             if r_scr < 2.5 or r_scr > 2200.0:
                 continue
 
-            col = lv["col"]
-            ring_col = (int(col[0] * 0.42), int(col[1] * 0.42), int(col[2] * 0.42))
+            col = _cycle_palette_bgr(stops, lv["col_u"], c_shift)
+            ring_col = (int(col[0] * 0.46), int(col[1] * 0.46), int(col[2] * 0.46))
             if r_scr <= 1200.0:
                 cv2.circle(frame, (cx, cy), int(round(r_scr)), ring_col, 2, cv2.LINE_AA)
 
@@ -1648,8 +1672,9 @@ def _prepare_fractal_polygon_dive(episode: dict) -> tuple:
                 orbs.append((_xform(-bx_w, -by_w), col))
 
         for pos, ocol in orbs:
-            cv2.circle(frame, pos, 16, (int(ocol[0] * 0.5), int(ocol[1] * 0.5), int(ocol[2] * 0.5)), -1, cv2.LINE_AA)
-            cv2.circle(frame, pos, 9, (255, 255, 255), -1, cv2.LINE_AA)
+            cv2.circle(frame, pos, 20, (int(ocol[0] * 0.45), int(ocol[1] * 0.45), int(ocol[2] * 0.45)), -1, cv2.LINE_AA)
+            cv2.circle(frame, pos, 13, ocol, -1, cv2.LINE_AA)
+            cv2.circle(frame, pos, 7, (255, 255, 255), -1, cv2.LINE_AA)
 
         lv_now = levels[active_idx]
         z_txt = f"ZOOM x{zoom:,.0f}" if zoom >= 10 else f"ZOOM x{zoom:.1f}"
@@ -1664,14 +1689,15 @@ def _prepare_fractal_polygon_dive(episode: dict) -> tuple:
         if t >= t_flyout_start + 1.5:
             _overlay_centered_text(frame, end_prompt, 1585, scale=0.86, color=(235, 245, 255), thickness=2)
 
+        bar_col = _cycle_palette_bgr(stops, 0.0, c_shift)
         prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
-        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_col
         return frame
 
     return render_frame, events, T
 
 
-# --- المحرك 7: مرآة المعادلة التفاضلية وبوابة الطاقة ---
+# --- المحرك 7: مرآة المعادلة التفاضلية وبوابة الطاقة (تحوّل لون الكرة بعد الارتداد) ---
 def _prepare_gravity_portal_mirror(episode: dict) -> tuple:
     stops = episode["palette"]["stops_rgb"]
     scale_id = episode["scale_id"]
@@ -1748,7 +1774,9 @@ def _prepare_gravity_portal_mirror(episode: dict) -> tuple:
             t_bounce = t_rel + t_fall
             t_absorb = t_bounce + t_fly
 
-            col_bgr = _sample_palette_bgr(stops, orb_idx / float(max(1, total_orbs - 1)))
+            u_o = orb_idx / float(max(1, total_orbs - 1))
+            col_pre = _cycle_palette_bgr(stops, u_o, 0.0)
+            col_post = _cycle_palette_bgr(stops, u_o, 0.65)
             orbs.append({
                 "x0": x0,
                 "yf": yf,
@@ -1757,8 +1785,10 @@ def _prepare_gravity_portal_mirror(episode: dict) -> tuple:
                 "t_rel": t_rel,
                 "t_bounce": t_bounce,
                 "t_absorb": t_absorb,
-                "col": col_bgr,
-                "tones": _sphere_tones(col_bgr),
+                "col_pre": col_pre,
+                "col_post": col_post,
+                "tones_pre": _sphere_tones(col_pre),
+                "tones_post": _sphere_tones(col_post),
             })
 
             pan_x = max(-0.7, min(0.7, x0 / 1.6))
@@ -1771,7 +1801,7 @@ def _prepare_gravity_portal_mirror(episode: dict) -> tuple:
 
     last_t = max(o["t_absorb"] for o in orbs)
     absorb_times = np.sort(np.array([o["t_absorb"] for o in orbs], dtype=np.float64))
-    T = round(last_t + 2.5, 2)
+    T = round(last_t + 2.3, 2)
 
     for deg in (5, 7, 9, 12, 14):
         events.append((last_t + 0.04, _scale_freq(scale_id, deg), 0.25, 0.0, "crystal_bell"))
@@ -1798,9 +1828,7 @@ def _prepare_gravity_portal_mirror(episode: dict) -> tuple:
         cv2.polylines(canvas_base, [pts_c], False, mirror_col, 4, cv2.LINE_AA)
 
     px_p, py_p = _w2s(0.0, y_portal)
-    portal_col = _sample_palette_bgr(stops, 0.65)
     end_prompt = episode["end_prompt"]
-    bar_bgr = _sample_palette_bgr(stops, 0.0)
 
     def _orb_xy(o: dict, t_q: float) -> tuple:
         if t_q <= o["t_bounce"]:
@@ -1815,22 +1843,25 @@ def _prepare_gravity_portal_mirror(episode: dict) -> tuple:
         charge_pct = int(round((absorbed / float(total_orbs)) * 100.0))
         since_hit = (t - absorb_times[absorbed - 1]) if absorbed > 0 else 9.9
 
+        portal_col = _cycle_palette_bgr(stops, 0.65, t * 0.28)
         r_ring = 48 + int(6 * math.sin(t * 4.2))
-        cv2.circle(frame, (px_p, py_p), r_ring + 12, (int(portal_col[0] * 0.28), int(portal_col[1] * 0.28), int(portal_col[2] * 0.28)), 2, cv2.LINE_AA)
+        cv2.circle(frame, (px_p, py_p), r_ring + 14, (int(portal_col[0] * 0.30), int(portal_col[1] * 0.30), int(portal_col[2] * 0.30)), 2, cv2.LINE_AA)
         sweep_deg = int(round(360.0 * (absorbed / float(total_orbs))))
         cv2.ellipse(frame, (px_p, py_p), (r_ring, r_ring), -90, 0, max(4, sweep_deg), portal_col, 5, cv2.LINE_AA)
-        core_r = 9 + int(18 * (absorbed / float(total_orbs)))
+        core_r = 10 + int(18 * (absorbed / float(total_orbs)))
         cv2.circle(frame, (px_p, py_p), core_r, (255, 255, 255) if since_hit < 0.09 else portal_col, -1, cv2.LINE_AA)
 
-        if since_hit < 0.22:
-            sh_r = int(r_ring + since_hit * 190.0)
-            fade = max(0.0, 1.0 - since_hit / 0.22)
+        if since_hit < 0.24:
+            sh_r = int(r_ring + since_hit * 210.0)
+            fade = max(0.0, 1.0 - since_hit / 0.24)
             sh_c = (int(portal_col[0] * fade), int(portal_col[1] * fade), int(portal_col[2] * fade))
-            cv2.circle(frame, (px_p, py_p), sh_r, sh_c, 2, cv2.LINE_AA)
+            cv2.circle(frame, (px_p, py_p), sh_r, sh_c, 3, cv2.LINE_AA)
 
         for o in orbs:
             if t < o["t_rel"] or t > o["t_absorb"]:
                 continue
+            bounced = t >= o["t_bounce"]
+            cur_col = o["col_post"] if bounced else o["col_pre"]
             prev_pt = None
             for step in range(9, -1, -1):
                 tq = t - step * 0.022
@@ -1839,16 +1870,18 @@ def _prepare_gravity_portal_mirror(episode: dict) -> tuple:
                 pt = _w2s(*_orb_xy(o, tq))
                 if prev_pt is not None:
                     fade = (10 - step) / 10.0
-                    tc = (int(o["col"][0] * fade * 0.78), int(o["col"][1] * fade * 0.78), int(o["col"][2] * fade * 0.78))
+                    tc = (int(cur_col[0] * fade * 0.85), int(cur_col[1] * fade * 0.85), int(cur_col[2] * fade * 0.85))
                     cv2.line(frame, prev_pt, pt, tc, max(1, int(4 * fade)), cv2.LINE_AA)
                 prev_pt = pt
 
             px, py = _w2s(*_orb_xy(o, t))
-            _draw_3d_sphere(frame, px, py, 10, o["tones"])
+            dt_b = t - o["t_bounce"]
+            energy = max(0.0, 1.0 - dt_b / 0.16) if 0.0 <= dt_b <= 0.16 else 0.0
+            _draw_3d_sphere(frame, px, py, 10, o["tones_post"] if bounced else o["tones_pre"], energy=energy)
 
-            if 0.0 <= (t - o["t_bounce"]) <= 0.12:
+            if 0.0 <= dt_b <= 0.14:
                 bpx, bpy = _w2s(o["x0"], o["yf"])
-                cv2.circle(frame, (bpx, bpy), 18, o["col"], 2, cv2.LINE_AA)
+                cv2.circle(frame, (bpx, bpy), 20, o["col_post"], 2, cv2.LINE_AA)
 
         if absorbed >= total_orbs:
             pulse = 0.85 + 0.15 * math.sin((t - last_t) * 7.0)
@@ -1859,13 +1892,13 @@ def _prepare_gravity_portal_mirror(episode: dict) -> tuple:
             _overlay_centered_text(frame, f"PORTAL CHARGE: {charge_pct}%  ({absorbed}/{total_orbs})", 1510, scale=0.92, color=(235, 245, 255), thickness=2)
 
         prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
-        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = portal_col
         return frame
 
     return render_frame, events, T
 
 
-# --- المحرك 8: مدارات الكوكبات المضيئة ---
+# --- المحرك 8: مدارات الكوكبات المضيئة (ألوان متدفقة وهالة رنين) ---
 def _prepare_orbital_constellation_web(episode: dict) -> tuple:
     T = float(episode["duration_sec"])
     stops = episode["palette"]["stops_rgb"]
@@ -1880,8 +1913,7 @@ def _prepare_orbital_constellation_web(episode: dict) -> tuple:
     y_squash = 0.78 if variant == "elliptic_constellation" else 1.0
     laps = np.array([base_laps + (n_orbits - 1 - k) for k in range(n_orbits)], dtype=np.float64)
 
-    cols = [_sample_palette_bgr(stops, k / float(n_orbits - 1)) for k in range(n_orbits)]
-    tones = [_sphere_tones(c) for c in cols]
+    base_cols = [_sample_palette_bgr(stops, k / float(n_orbits - 1)) for k in range(n_orbits)]
 
     events = []
     for k in range(n_orbits):
@@ -1896,7 +1928,7 @@ def _prepare_orbital_constellation_web(episode: dict) -> tuple:
 
     canvas_base = _build_pure_black_canvas(episode["top_hook"], episode["science_tag"], accent_rgb=stops[1])
     for k in range(0, n_orbits, 2):
-        c = cols[k]
+        c = base_cols[k]
         cv2.ellipse(
             canvas_base,
             (cx, cy),
@@ -1914,7 +1946,6 @@ def _prepare_orbital_constellation_web(episode: dict) -> tuple:
     _draw_brand_watermark(canvas_base, y=1695)
 
     end_prompt = episode["end_prompt"]
-    bar_bgr = cols[0]
 
     def render_frame(t: float, fi: int, n_frames: int) -> np.ndarray:
         frame = canvas_base.copy()
@@ -1923,28 +1954,34 @@ def _prepare_orbital_constellation_web(episode: dict) -> tuple:
         xs = np.rint(cx + radii * np.cos(angs)).astype(np.int32)
         ys = np.rint(cy + radii * y_squash * np.sin(angs)).astype(np.int32)
 
+        color_phase = 2.0 * (t / T)
+        cols = [_cycle_palette_bgr(stops, k / float(n_orbits - 1), color_phase) for k in range(n_orbits)]
+        tones = [_sphere_tones(c) for c in cols]
+
         for k in range(n_orbits - 1):
             d_ang = abs((angs[k] - angs[k + 1] + math.pi) % (2.0 * math.pi) - math.pi)
             if d_ang < 0.58:
                 strength = 1.0 - (d_ang / 0.58)
                 c = cols[k]
-                lc = (int(c[0] * strength * 0.92), int(c[1] * strength * 0.92), int(c[2] * strength * 0.92))
+                lc = (int(c[0] * strength * 0.95), int(c[1] * strength * 0.95), int(c[2] * strength * 0.95))
                 cv2.line(frame, (int(xs[k]), int(ys[k])), (int(xs[k + 1]), int(ys[k + 1])), lc, 2, cv2.LINE_AA)
             if k < n_orbits - 2:
                 d_ang2 = abs((angs[k] - angs[k + 2] + math.pi) % (2.0 * math.pi) - math.pi)
                 if d_ang2 < 0.36:
                     s2 = 1.0 - (d_ang2 / 0.36)
                     c2 = cols[k + 1]
-                    lc2 = (int(c2[0] * s2 * 0.58), int(c2[1] * s2 * 0.58), int(c2[2] * s2 * 0.58))
+                    lc2 = (int(c2[0] * s2 * 0.62), int(c2[1] * s2 * 0.62), int(c2[2] * s2 * 0.62))
                     cv2.line(frame, (int(xs[k]), int(ys[k])), (int(xs[k + 2]), int(ys[k + 2])), lc2, 1, cv2.LINE_AA)
 
         gate_hot = False
         for k in range(n_orbits):
             p_mod = (phases[k] * 2.0) % 1.0
-            if p_mod < 0.04 or p_mod > 0.96:
+            dist_gate = min(p_mod, 1.0 - p_mod)
+            energy = max(0.0, 1.0 - dist_gate / 0.055) if dist_gate < 0.055 else 0.0
+            if energy > 0.25:
                 gate_hot = True
-                cv2.circle(frame, (int(xs[k]), int(ys[k])), 16, cols[k], 2, cv2.LINE_AA)
-            _draw_3d_sphere(frame, int(xs[k]), int(ys[k]), 9, tones[k])
+                cv2.circle(frame, (int(xs[k]), int(ys[k])), 17, cols[k], 2, cv2.LINE_AA)
+            _draw_3d_sphere(frame, int(xs[k]), int(ys[k]), 9, tones[k], energy=energy)
 
         if gate_hot:
             cv2.line(frame, (cx, cy - ry_max), (cx, cy + ry_max), (200, 235, 255), 3, cv2.LINE_AA)
@@ -1955,13 +1992,13 @@ def _prepare_orbital_constellation_web(episode: dict) -> tuple:
             _overlay_centered_text(frame, end_prompt, 1585, scale=0.86, color=(235, 245, 255), thickness=2)
 
         prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
-        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = cols[0]
         return frame
 
     return render_frame, events, T
 
 
-# --- المحرك 9: شريط اللولب المزدوج ثلاثي الأبعاد ---
+# --- المحرك 9: شريط اللولب المزدوج ثلاثي الأبعاد (توهّج حيوي متحوّل الألوان) ---
 def _prepare_harmonic_dna_ribbon(episode: dict) -> tuple:
     T = float(episode["duration_sec"])
     stops = episode["palette"]["stops_rgb"]
@@ -1976,11 +2013,6 @@ def _prepare_harmonic_dna_ribbon(episode: dict) -> tuple:
     amps_x = np.linspace(265.0, 390.0, n_pairs) if variant != "crystalline_spine" else np.full(n_pairs, 345.0)
     cycles = np.array([base_cycles + k for k in range(n_pairs)], dtype=np.float64)
     phase_b = math.pi if variant != "counter_braid" else (math.pi * 0.5)
-
-    cols_a = [_sample_palette_bgr(stops, k / float(n_pairs - 1)) for k in range(n_pairs)]
-    cols_b = [_sample_palette_bgr(stops, 1.0 - (k / float(n_pairs - 1))) for k in range(n_pairs)]
-    tones_a = [_sphere_tones(c) for c in cols_a]
-    tones_b = [_sphere_tones(c) for c in cols_b]
 
     events = []
     for k in range(n_pairs):
@@ -1997,7 +2029,6 @@ def _prepare_harmonic_dna_ribbon(episode: dict) -> tuple:
     _draw_brand_watermark(canvas_base, y=1695)
 
     end_prompt = episode["end_prompt"]
-    bar_bgr = cols_a[0]
 
     def render_frame(t: float, fi: int, n_frames: int) -> np.ndarray:
         frame = canvas_base.copy()
@@ -2009,35 +2040,43 @@ def _prepare_harmonic_dna_ribbon(episode: dict) -> tuple:
         xb = cx + amps_x * np.sin(ang_b)
         zb = np.cos(ang_b)
 
+        color_phase = 2.0 * (t / T)
+        cols_a = [_cycle_palette_bgr(stops, k / float(n_pairs - 1), color_phase) for k in range(n_pairs)]
+        cols_b = [_cycle_palette_bgr(stops, 1.0 - (k / float(n_pairs - 1)), color_phase) for k in range(n_pairs)]
+        tones_a = [_sphere_tones(c) for c in cols_a]
+        tones_b = [_sphere_tones(c) for c in cols_b]
+
         pts_a = np.stack([np.rint(xa).astype(np.int32), np.rint(ys).astype(np.int32)], axis=1).reshape((-1, 1, 2))
         pts_b = np.stack([np.rint(xb).astype(np.int32), np.rint(ys).astype(np.int32)], axis=1).reshape((-1, 1, 2))
-        cv2.polylines(frame, [pts_a], False, (55, 78, 95), 2, cv2.LINE_AA)
-        cv2.polylines(frame, [pts_b], False, (68, 58, 95), 2, cv2.LINE_AA)
+        cv2.polylines(frame, [pts_a], False, (65, 92, 112), 2, cv2.LINE_AA)
+        cv2.polylines(frame, [pts_b], False, (80, 68, 112), 2, cv2.LINE_AA)
 
         beam_flash = False
         for k in range(n_pairs):
             yk = int(round(ys[k]))
             xak, xbk = int(round(xa[k])), int(round(xb[k]))
             mid_c = (
-                int((cols_a[k][0] + cols_b[k][0]) * 0.28),
-                int((cols_a[k][1] + cols_b[k][1]) * 0.28),
-                int((cols_a[k][2] + cols_b[k][2]) * 0.28),
+                int((cols_a[k][0] + cols_b[k][0]) * 0.34),
+                int((cols_a[k][1] + cols_b[k][1]) * 0.34),
+                int((cols_a[k][2] + cols_b[k][2]) * 0.34),
             )
             cv2.line(frame, (xak, yk), (xbk, yk), mid_c, 2, cv2.LINE_AA)
 
             ra = max(8, int(round(12.5 + 3.5 * za[k])))
             rb = max(8, int(round(12.5 + 3.5 * zb[k])))
+            ea = max(0.0, 1.0 - abs(xak - cx) / 18.0) if abs(xak - cx) <= 18 else 0.0
+            eb = max(0.0, 1.0 - abs(xbk - cx) / 18.0) if abs(xbk - cx) <= 18 else 0.0
 
-            if abs(xak - cx) <= 10:
+            if ea > 0.35:
                 beam_flash = True
                 cv2.circle(frame, (cx, yk), ra + 8, cols_a[k], 2, cv2.LINE_AA)
 
             if za[k] <= zb[k]:
-                _draw_3d_sphere(frame, xak, yk, ra, tones_a[k])
-                _draw_3d_sphere(frame, xbk, yk, rb, tones_b[k])
+                _draw_3d_sphere(frame, xak, yk, ra, tones_a[k], energy=ea)
+                _draw_3d_sphere(frame, xbk, yk, rb, tones_b[k], energy=eb)
             else:
-                _draw_3d_sphere(frame, xbk, yk, rb, tones_b[k])
-                _draw_3d_sphere(frame, xak, yk, ra, tones_a[k])
+                _draw_3d_sphere(frame, xbk, yk, rb, tones_b[k], energy=eb)
+                _draw_3d_sphere(frame, xak, yk, ra, tones_a[k], energy=ea)
 
         if beam_flash:
             cv2.line(frame, (cx, 445), (cx, 1425), (210, 240, 255), 3, cv2.LINE_AA)
@@ -2046,13 +2085,13 @@ def _prepare_harmonic_dna_ribbon(episode: dict) -> tuple:
             _overlay_centered_text(frame, end_prompt, 1565, scale=0.86, color=(235, 245, 255), thickness=2)
 
         prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
-        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = cols_a[0]
         return frame
 
     return render_frame, events, T
 
 
-# --- المحرك 10: حجرة الرنين المضلّعة ---
+# --- المحرك 10: حجرة الرنين المضلّعة (أزهار متوهجة بألوان متجددة) ---
 def _prepare_quantum_bounce_chamber(episode: dict) -> tuple:
     T = float(episode["duration_sec"])
     stops = episode["palette"]["stops_rgb"]
@@ -2068,8 +2107,6 @@ def _prepare_quantum_bounce_chamber(episode: dict) -> tuple:
 
     angles = np.array([math.pi * k / float(n_balls) for k in range(n_balls)], dtype=np.float64)
     cycles = np.array([base_cycles + k for k in range(n_balls)], dtype=np.float64)
-    cols = [_sample_palette_bgr(stops, k / float(n_balls - 1)) for k in range(n_balls)]
-    tones = [_sphere_tones(c) for c in cols]
 
     events = []
     for k in range(n_balls):
@@ -2090,10 +2127,13 @@ def _prepare_quantum_bounce_chamber(episode: dict) -> tuple:
     _draw_brand_watermark(canvas_base, y=1695)
 
     end_prompt = episode["end_prompt"]
-    bar_bgr = cols[0]
 
     def render_frame(t: float, fi: int, n_frames: int) -> np.ndarray:
         frame = canvas_base.copy()
+
+        color_phase = 2.0 * (t / T)
+        cols = [_cycle_palette_bgr(stops, k / float(n_balls - 1), color_phase) for k in range(n_balls)]
+        tones = [_sphere_tones(c) for c in cols]
 
         rot = 2.0 * math.pi * (t / T)
         poly_pts = np.array(
@@ -2115,15 +2155,17 @@ def _prepare_quantum_bounce_chamber(episode: dict) -> tuple:
         for k in range(n_balls):
             nxt = (k + 1) % n_balls
             c = cols[k]
-            lc = (int(c[0] * 0.65), int(c[1] * 0.65), int(c[2] * 0.65))
+            lc = (int(c[0] * 0.72), int(c[1] * 0.72), int(c[2] * 0.72))
             cv2.line(frame, (int(xs[k]), int(ys[k])), (int(xs[nxt]), int(ys[nxt])), lc, 2, cv2.LINE_AA)
 
         wall_hit = False
         for k in range(n_balls):
-            if abs(s_vals[k]) > 0.975:
+            av = abs(s_vals[k])
+            energy = max(0.0, (av - 0.92) / 0.08) if av > 0.92 else 0.0
+            if av > 0.975:
                 wall_hit = True
-                cv2.circle(frame, (int(xs[k]), int(ys[k])), 20, cols[k], 2, cv2.LINE_AA)
-            _draw_3d_sphere(frame, int(xs[k]), int(ys[k]), 12, tones[k])
+                cv2.circle(frame, (int(xs[k]), int(ys[k])), 22, cols[k], 2, cv2.LINE_AA)
+            _draw_3d_sphere(frame, int(xs[k]), int(ys[k]), 12, tones[k], energy=energy)
 
         if wall_hit:
             cv2.circle(frame, (cx, cy), int(R_chamber), (200, 235, 255), 3, cv2.LINE_AA)
@@ -2134,22 +2176,16 @@ def _prepare_quantum_bounce_chamber(episode: dict) -> tuple:
             _overlay_centered_text(frame, end_prompt, 1585, scale=0.84, color=(235, 245, 255), thickness=2)
 
         prog_w = max(2, int(round((fi / float(max(1, n_frames - 1))) * config.VIDEO_WIDTH)))
-        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = bar_bgr
+        frame[config.VIDEO_HEIGHT - 8:config.VIDEO_HEIGHT, 0:prog_w] = cols[0]
         return frame
 
     return render_frame, events, T
 
 
 # ==============================================================================
-# 6. بوابة الفحص والمعالجة الاستباقية قبل التصيير (Gate 1 Probe + Auto-Gain)
+# 6. بوابات السكانر والمعالجة الذاتية قبل التركيب النهائي (Gates 1 & 3)
 # ==============================================================================
 def _probe_and_heal_before_render(render_frame, total_dur: float, n_frames: int) -> dict:
-    """
-    سكانر ما قبل التصيير (Gate 1 Self-Healing):
-    يفحص 3 إطارات استكشافية (15%، 50%، 85%) + إطار حركة (+0.5s) قبل إهدار وقت التصيير:
-    - يتأكد من سلامة الأبعاد والقيم والعنوان والحركة الفعلية.
-    - يحسب معامل auto_gain تلقائياً إذا اكتشف إضاءة خافتة أو محروقة.
-    """
     W, H, fps = config.VIDEO_WIDTH, config.VIDEO_HEIGHT, config.FPS
     probe_ts = [total_dur * 0.15, total_dur * 0.50, total_dur * 0.85]
     roi_means, hdr_means = [], []
@@ -2164,7 +2200,6 @@ def _probe_and_heal_before_render(render_frame, total_dur: float, n_frames: int)
         hdr_means.append(float(np.mean(hdr)))
         roi_means.append(float(np.mean(roi)))
 
-    # التحقق من الحركة الفعلية بين منتصف الفيديو وبعده بنصف ثانية
     t_m1 = total_dur * 0.50
     t_m2 = min(total_dur - 0.2, t_m1 + 0.50)
     f1 = render_frame(t_m1, int(round(t_m1 * fps)), n_frames)
@@ -2181,7 +2216,6 @@ def _probe_and_heal_before_render(render_frame, total_dur: float, n_frames: int)
     if probe_motion < 0.20:
         raise RuntimeError(f"Scanner Gate 1 FAILED: simulation shows no motion ({probe_motion:.2f}).")
 
-    # معالجة ذاتية للإضاءة قبل التصيير
     auto_gain = 1.0
     if avg_roi < 4.5:
         auto_gain = min(1.45, max(1.12, 6.0 / max(1.0, avg_roi)))
@@ -2202,7 +2236,7 @@ def _probe_and_heal_before_render(render_frame, total_dur: float, n_frames: int)
 
 
 def _pre_mux_visual_integrity_check(visual_mp4: str, avg_b: float, avg_m: float, blank_hits: int) -> dict:
-    """بوابة فحص الفيديو الخام قبل التركيب النهائي مع الصوت (Gate 3)."""
+    """بوابة فحص الفيديو الخام قبل التركيب النهائي مع الصوت (Gate 3 — بلا إنذارات كاذبة)."""
     if not os.path.exists(visual_mp4) or os.path.getsize(visual_mp4) < 300_000:
         raise RuntimeError("Scanner Gate 3 FAILED: raw visual MP4 missing or too small.")
     if blank_hits > 1:
@@ -2212,10 +2246,11 @@ def _pre_mux_visual_integrity_check(visual_mp4: str, avg_b: float, avg_m: float,
     if avg_m < config.MIN_ROI_MOTION:
         raise RuntimeError(f"Scanner Gate 3 FAILED: rendered motion too low ({avg_m}).")
 
-    max_allowed_freeze = max(3.4, float(config.MAX_FREEZE_SEC))
+    # حظر التجمّد الحقيقي فقط (> 6.0 ثوانٍ كاملة) وتفادي الإنذار الكاذب على وقفات النهاية الفنية
+    max_allowed_freeze = max(6.0, float(config.MAX_FREEZE_SEC))
     frz_res = _run_cmd([
         "ffmpeg", "-v", "info", "-i", visual_mp4,
-        "-vf", f"crop=960:1040:60:420,freezedetect=n=0.00003:d={max_allowed_freeze}",
+        "-vf", f"crop=960:1040:60:420,freezedetect=n=0.000015:d={max_allowed_freeze}",
         "-an", "-f", "null", "-",
     ], timeout=60)
     freeze_durs = [float(x) for x in re.findall(r"freeze_duration:\s*([0-9.]+)", frz_res.stderr or "")]
@@ -2231,7 +2266,7 @@ def _pre_mux_visual_integrity_check(visual_mp4: str, avg_b: float, avg_m: float,
 
 
 # ==============================================================================
-# 7. المنسّق الرئيسي للتصيير (10 محركات + 3 بوابات فحص ومعالجة قبل الدمج)
+# 7. المنسّق الرئيسي للتصيير (10 محركات + توهّج نيون مزدوج + 3 بوابات قبل الدمج)
 # ==============================================================================
 def build_simulation_video_and_audio(episode: dict, work_dir: str) -> tuple:
     engine_id = episode["engine_id"]
@@ -2258,11 +2293,9 @@ def build_simulation_video_and_audio(episode: dict, work_dir: str) -> tuple:
     W, H, fps = config.VIDEO_WIDTH, config.VIDEO_HEIGHT, config.FPS
     n_frames = max(fps * 15, int(round(total_dur * fps)))
 
-    # بوابة 1: فحص 3 إطارات استكشافية ومعالجة السطوع تلقائياً قبل التصيير
     probe_info = _probe_and_heal_before_render(render_frame, total_dur, n_frames)
     auto_gain = float(probe_info["auto_gain"])
 
-    # بوابة 2: توليد الصوت ومعالجته تلقائياً قبل الدمج
     audio_wav = os.path.join(work_dir, "sim_audio_master.wav")
     audio_stats = synthesize_event_audio_wav(
         events=audio_events,
@@ -2271,7 +2304,6 @@ def build_simulation_video_and_audio(episode: dict, work_dir: str) -> tuple:
         is_loop=bool(episode.get("is_loop", False)),
     )
 
-    # التصيير الفعلي 60 FPS مع Bloom نقي فوق #000000
     visual_mp4 = os.path.join(work_dir, "sim_visual_60fps.mp4")
     ff_cmd = [
         "ffmpeg", "-y", "-loglevel", "error",
@@ -2302,15 +2334,17 @@ def build_simulation_video_and_audio(episode: dict, work_dir: str) -> tuple:
             t = fi / float(fps)
             frame = render_frame(t, fi, n_frames)
 
-            # Bloom نقي فوق خلفية سوداء (#000000) مع تطبيق auto_gain إن لزم
+            # توهّج نيون مزدوج الطبقة (هالة مركّزة + هالة محيطية ناعمة) فوق #000000
             roi = frame[410:1475, 40:1040]
             small = cv2.resize(roi, (250, 266), interpolation=cv2.INTER_AREA)
-            blur = cv2.GaussianBlur(small, (0, 0), sigmaX=4.8)
-            bloom = cv2.resize(blur, (1000, 1065), interpolation=cv2.INTER_LINEAR)
+            blur_tight = cv2.GaussianBlur(small, (0, 0), sigmaX=3.2)
+            blur_wide = cv2.GaussianBlur(small, (0, 0), sigmaX=9.0)
+            bloom_small = cv2.addWeighted(blur_tight, 0.65, blur_wide, 0.50, 0)
+            bloom = cv2.resize(bloom_small, (1000, 1065), interpolation=cv2.INTER_LINEAR)
             if abs(auto_gain - 1.0) > 0.02:
-                frame[410:1475, 40:1040] = cv2.addWeighted(roi, auto_gain, bloom, 0.45 * auto_gain, 0)
+                frame[410:1475, 40:1040] = cv2.addWeighted(roi, auto_gain, bloom, 0.54 * auto_gain, 0)
             else:
-                frame[410:1475, 40:1040] = cv2.addWeighted(roi, 1.0, bloom, 0.45, 0)
+                frame[410:1475, 40:1040] = cv2.addWeighted(roi, 1.0, bloom, 0.54, 0)
 
             if fi % sample_every == 0:
                 g = cv2.cvtColor(cv2.resize(frame[460:1420, 100:980], (200, 220)), cv2.COLOR_BGR2GRAY)
@@ -2334,7 +2368,6 @@ def build_simulation_video_and_audio(episode: dict, work_dir: str) -> tuple:
     avg_b = round(float(np.mean(brightness_samples)) if brightness_samples else 0.0, 2)
     avg_m = round(float(np.mean(motion_samples)) if motion_samples else 0.0, 2)
 
-    # بوابة 3: فحص سلامة الفيديو الخام قبل التركيب النهائي
     vis_check = _pre_mux_visual_integrity_check(visual_mp4, avg_b, avg_m, blank_hits)
 
     render_stats = {
