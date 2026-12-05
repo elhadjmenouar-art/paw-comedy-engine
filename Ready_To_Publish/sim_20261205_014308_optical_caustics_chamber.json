@@ -1,0 +1,63 @@
+{
+  "filename": "sim_20261205_014308_optical_caustics_chamber.mp4",
+  "created_at": "2026-12-05 01:43 UTC",
+  "mode": "original_generative_physics_v2",
+  "engine_id": "optical_caustics_chamber",
+  "engine_name": "Optical Caustics Ray Chamber",
+  "science_tag": "OPTICAL CAUSTICS  |  1 TO 1,000 RAYS",
+  "variant": "dual_laser_cusp",
+  "combo_key": "optical_caustics_chamber|dual_laser_cusp|crimson_violet",
+  "palette_id": "crimson_violet",
+  "instrument": "crystal_bell",
+  "scale_id": "f_lydian_pent",
+  "is_loop": false,
+  "title": "Pure optics coded from scratch",
+  "hook_banner": "Pure optics coded from scratch",
+  "description": "Escalating waves of 1, 10, 100, and 1,000 simulated light rays reflect inside a curved optical mirror chamber, blending additively to sculpt luminous mathematical caustic curves.\n\nLab Concept: Optical Caustics Ray Chamber (OPTICAL CAUSTICS  |  1 TO 1,000 RAYS)\n100% original Python physics simulation & synthesized audio — zero reused footage.\n\nNotice how 1,000 straight rays naturally curve into a razor-sharp caustic of light! Should CortexLab try 2,500 rays next?\n\n@CortexLabYT\n#shorts #physics #maths #satisfying #simulation #generativeart",
+  "pinned_comment": "Notice how 1,000 straight rays naturally curve into a razor-sharp caustic of light! Should CortexLab try 2,500 rays next?",
+  "optimal_publish_utc": "2026-12-05T14:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "source_platform": "cortexlab_procedural_engine_v2",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 28.95,
+  "topic_fingerprint": "optical_caustics_chamber_dual_laser_cusp_crimson_violet_f_lydian_pent_695023",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "optical_caustics_chamber",
+    "variant": "dual_laser_cusp",
+    "palette_id": "crimson_violet",
+    "fps": 60,
+    "frames": 1737,
+    "duration_sec": 28.95,
+    "avg_roi_brightness": 23.56,
+    "avg_roi_motion": 8.84,
+    "audio_events": 206,
+    "probe_info": {
+      "probe_header_b": 17.35,
+      "probe_roi_b": 11.56,
+      "probe_motion": 9.29,
+      "auto_gain": 1.0
+    },
+    "audio_healed": [
+      "duration_aligned(29.03s->28.95s)"
+    ],
+    "pre_mux_visual": {
+      "blank_samples": 0,
+      "max_freeze_sec": 0.0
+    }
+  },
+  "qa_report": {
+    "duration_sec": 28.95,
+    "ftyp_ok": true,
+    "mean_volume_db": -19.4,
+    "max_volume_db": -1.5,
+    "final_header_brightness": 17.2,
+    "final_center_brightness": 19.81,
+    "final_center_motion": 8.36
+  }
+}
