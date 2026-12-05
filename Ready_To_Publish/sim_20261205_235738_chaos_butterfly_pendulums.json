@@ -1,0 +1,63 @@
+{
+  "filename": "sim_20261205_235738_chaos_butterfly_pendulums.mp4",
+  "created_at": "2026-12-05 23:57 UTC",
+  "mode": "original_generative_physics_v2",
+  "engine_id": "chaos_butterfly_pendulums",
+  "engine_name": "Butterfly Effect Double Pendulum",
+  "science_tag": "CHAOS THEORY  |  0.0002 DEG SPREAD",
+  "variant": "symmetric_split",
+  "combo_key": "chaos_butterfly_pendulums|symmetric_split|amber_teal",
+  "palette_id": "amber_teal",
+  "instrument": "kalimba",
+  "scale_id": "f_lydian_pent",
+  "is_loop": false,
+  "title": "When order explodes into pure chaos",
+  "hook_banner": "When order explodes into pure chaos",
+  "description": "60 double pendulums begin separated by just 0.0002 degrees, swinging as one unified body before exponential Lyapunov chaos splits them into a luminous rainbow cascade.\n\nLab Concept: Butterfly Effect Double Pendulum (CHAOS THEORY  |  0.0002 DEG SPREAD)\n100% original Python physics simulation & synthesized audio — zero reused footage.\n\nReal RK4 Lagrangian physics coded from scratch. Should we test a triple pendulum next?\n\n@CortexLabYT\n#shorts #physics #maths #satisfying #simulation #generativeart",
+  "pinned_comment": "Real RK4 Lagrangian physics coded from scratch. Should we test a triple pendulum next?",
+  "optimal_publish_utc": "2026-12-06T18:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "source_platform": "cortexlab_procedural_engine_v2",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 30.5,
+  "topic_fingerprint": "chaos_butterfly_pendulums_symmetric_split_amber_teal_f_lydian_pent_589481",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "chaos_butterfly_pendulums",
+    "variant": "symmetric_split",
+    "palette_id": "amber_teal",
+    "fps": 60,
+    "frames": 1830,
+    "duration_sec": 30.5,
+    "avg_roi_brightness": 14.26,
+    "avg_roi_motion": 15.58,
+    "audio_events": 768,
+    "probe_info": {
+      "probe_header_b": 20.97,
+      "probe_roi_b": 8.44,
+      "probe_motion": 13.79,
+      "auto_gain": 1.0
+    },
+    "audio_healed": [
+      "duration_aligned(30.58s->30.50s)"
+    ],
+    "pre_mux_visual": {
+      "blank_samples": 0,
+      "max_freeze_sec": 0.0
+    }
+  },
+  "qa_report": {
+    "duration_sec": 30.5,
+    "ftyp_ok": true,
+    "mean_volume_db": -18.1,
+    "max_volume_db": -1.5,
+    "final_header_brightness": 20.8,
+    "final_center_brightness": 12.08,
+    "final_center_motion": 13.31
+  }
+}

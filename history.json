@@ -80,5 +80,20 @@
     "optimal_publish_utc": "2026-12-06T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "ellipse_focal_convergence_vertical_whisper_dome_cyber_mint_violet_d_major_pent_452646"
+  },
+  {
+    "date": "2026-12-05",
+    "filename": "sim_20261205_235738_chaos_butterfly_pendulums.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "chaos_butterfly_pendulums",
+    "variant": "symmetric_split",
+    "palette_id": "amber_teal",
+    "instrument": "kalimba",
+    "scale_id": "f_lydian_pent",
+    "combo_key": "chaos_butterfly_pendulums|symmetric_split|amber_teal",
+    "title": "When order explodes into pure chaos",
+    "optimal_publish_utc": "2026-12-06T18:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "chaos_butterfly_pendulums_symmetric_split_amber_teal_f_lydian_pent_589481"
   }
 ]
