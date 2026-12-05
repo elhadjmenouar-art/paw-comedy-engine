@@ -65,5 +65,20 @@
     "optimal_publish_utc": "2026-12-05T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "optical_caustics_chamber_dual_laser_cusp_crimson_violet_f_lydian_pent_695023"
+  },
+  {
+    "date": "2026-12-05",
+    "filename": "sim_20261205_233530_ellipse_focal_convergence.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "ellipse_focal_convergence",
+    "variant": "vertical_whisper_dome",
+    "palette_id": "cyber_mint_violet",
+    "instrument": "marimba",
+    "scale_id": "d_major_pent",
+    "combo_key": "ellipse_focal_convergence|vertical_whisper_dome|cyber_mint_violet",
+    "title": "Watch the ellipse reflection law",
+    "optimal_publish_utc": "2026-12-06T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "ellipse_focal_convergence_vertical_whisper_dome_cyber_mint_violet_d_major_pent_452646"
   }
 ]
