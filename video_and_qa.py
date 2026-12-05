@@ -12,6 +12,14 @@ import config
 import brain_and_research as brain
 import media_engine as media
 
+# محركات مستقرّة 100% ومجربة تُستخدم كشبكة أمان مضمونة في المحاولة الثالثة فقط عند الحاجة
+_ROCK_SOLID_FALLBACKS = {
+    "harmonic_hex_prism",
+    "harmonic_dna_ribbon",
+    "quantum_bounce_chamber",
+    "orbital_constellation_web",
+}
+
 
 def run_cmd(cmd: list, step_name: str, check: bool = True) -> subprocess.CompletedProcess:
     res = subprocess.run(cmd, capture_output=True, text=True)
@@ -37,7 +45,6 @@ def _effective_min_brightness() -> float:
 
 
 def _check_mp4_ftyp_signature(video_path: str) -> bool:
-    """يتحقق من بصمة MP4 الثنائية (ftyp) المطابقة لفحص Stage 2 / Buffer."""
     if not os.path.exists(video_path) or os.path.getsize(video_path) < 400_000:
         return False
     with open(video_path, "rb") as f:
@@ -99,7 +106,6 @@ def _opencv_final_scan(video_path: str, duration: float) -> tuple:
 
 
 def qa_scan_final_video(video_path: str, episode: dict, render_stats: dict) -> tuple:
-    """بوابة التوقيع النهائي بعد الدمج (Gate 4): تضمن توافق 100% مع YouTube وBuffer."""
     report = {}
 
     if not _check_mp4_ftyp_signature(video_path):
@@ -163,6 +169,10 @@ def qa_scan_final_video(video_path: str, episode: dict, render_stats: dict) -> t
 
 
 def produce_and_queue_video(run_idx: int, exclude_engine_ids: set) -> tuple:
+    """
+    يُرجع دائماً (success: bool, chosen_engine_id: str, reason: str)
+    حتى عند وقوع أي خطأ داخلي، لضمان استبعاد المحرك المتعثر فوراً في المحاولة التالية.
+    """
     work_dir = os.path.join(config.WORK_DIR, f"sim_{run_idx}")
     if os.path.exists(work_dir):
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -170,19 +180,16 @@ def produce_and_queue_video(run_idx: int, exclude_engine_ids: set) -> tuple:
 
     chosen_engine_id = ""
     try:
-        print(f"\n=== Producing CortexLab v2 60FPS Scientific Short #{run_idx} ===")
+        print(f"\n=== Producing CortexLab v2.1 60FPS Scientific Short #{run_idx} ===")
 
-        # التخطيط بذاكرة صارمة ضد التكرار
         episode = brain.create_audited_episode(exclude_engine_ids=exclude_engine_ids)
-        chosen_engine_id = episode["engine_id"]
+        chosen_engine_id = str(episode.get("engine_id") or "")
 
-        # البوابات 1 و2 و3: فحص ومعالجة تلقائية للصورة والصوت قبل التركيب النهائي
         visual_mp4, audio_wav, total_dur, render_stats = media.build_simulation_video_and_audio(
             episode=episode,
             work_dir=work_dir,
         )
 
-        # التركيب النهائي النظيف بعد اجتياز جميع فحوصات ما قبل الدمج
         candidate_mp4 = os.path.join(work_dir, "candidate_final.mp4")
         run_cmd([
             "ffmpeg", "-y",
@@ -196,11 +203,10 @@ def produce_and_queue_video(run_idx: int, exclude_engine_ids: set) -> tuple:
             candidate_mp4,
         ], "mux_final_simulation")
 
-        # بوابة 4: التوقيع النهائي الشامل (ftyp + ffprobe + OpenCV) قبل الحفظ في الطابور
         passed, qa_result = qa_scan_final_video(candidate_mp4, episode, render_stats)
         if not passed:
             print(f"[Scanner Gate 4] BLOCKED VIDEO: {qa_result}")
-            return False, chosen_engine_id
+            return False, chosen_engine_id, str(qa_result)
 
         os.makedirs(config.QUEUE_DIR, exist_ok=True)
         ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -246,7 +252,9 @@ def produce_and_queue_video(run_idx: int, exclude_engine_ids: set) -> tuple:
             f"[Queue] SAVED 60FPS LAB SHORT: {queued_mp4} | "
             f"Engine='{episode['engine_id']}' ({episode['variant']}) | NextPeak='{episode['optimal_publish_utc']}'"
         )
-        return True, chosen_engine_id
+        return True, chosen_engine_id, "ok"
+    except Exception as e:
+        return False, chosen_engine_id, str(e)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -266,28 +274,39 @@ def main():
     to_produce = min(config.VIDEOS_PER_RUN, config.MAX_QUEUE_SIZE - existing)
     print(f"[Pipeline] Queue status: {existing}/{config.MAX_QUEUE_SIZE}. Target this run: {to_produce} video(s).")
 
+    all_engine_ids = {str(e.get("id") or "") for e in config.SPEC.get("engines", []) if e.get("id")}
     produced = 0
+
     for i in range(1, to_produce + 1):
         success = False
         failed_engines = set()
         for attempt in range(1, 4):
-            try:
-                ok, eng_id = produce_and_queue_video(i, exclude_engine_ids=failed_engines)
-                if ok:
-                    produced += 1
-                    success = True
-                    break
-                if eng_id:
-                    failed_engines.add(eng_id)
-                print(f"[Pipeline] Candidate #{i} blocked by QA Scanner (attempt {attempt}/3); retrying with fresh engine...")
-            except Exception as e:
-                print(f"[Pipeline] Candidate #{i} error (attempt {attempt}/3): {e}")
+            exclude_now = set(failed_engines)
+            # في المحاولة الثالثة فقط: الانتقال تلقائياً إلى شبكة الأمان المضمونة لمنع أي توقف يومي
+            if attempt == 3:
+                non_fallback = all_engine_ids - _ROCK_SOLID_FALLBACKS
+                if _ROCK_SOLID_FALLBACKS - failed_engines:
+                    exclude_now |= non_fallback
+                    print(f"[Pipeline] Attempt 3/3 engaging Zero-Fail fallback pool...")
+
+            ok, eng_id, reason = produce_and_queue_video(i, exclude_engine_ids=exclude_now)
+            if ok:
+                produced += 1
+                success = True
+                break
+
+            if eng_id:
+                failed_engines.add(eng_id)
+            print(
+                f"[Pipeline] Candidate #{i} failed on '{eng_id or 'unknown'}' "
+                f"(attempt {attempt}/3): {reason} | Switching to fresh engine..."
+            )
 
         if not success:
             print(f"[Pipeline] Could not produce a QA-approved video for slot #{i} after 3 attempts.")
 
     shutil.rmtree(config.WORK_DIR, ignore_errors=True)
-    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} CortexLab v2 Short(s) queued ===")
+    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} CortexLab v2.1 Short(s) queued ===")
 
     if produced == 0:
         raise RuntimeError("Stage 1 failed to queue any QA-approved video.")
