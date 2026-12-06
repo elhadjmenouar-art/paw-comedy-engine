@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-06T11:32:06Z",
-  "ai_source": "local_fallback",
+  "updated_at_utc": "2026-12-06T11:35:04Z",
+  "ai_source": "groq:openai/gpt-oss-20b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
     "quantum_bounce_chamber",
@@ -16,7 +16,7 @@
     "plasma_lime"
   ],
   "best_hour_utc": 22,
-  "title_guidance": "Lead with crisp numbers or concrete geometry contrast in under 36 chars (e.g. '1,000 rays', '375 orbs').",
+  "title_guidance": "Use short, action oriented titles with a clear benefit, e.g., 'Watch 397 Spheres Turn Chaos into Order!'",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
