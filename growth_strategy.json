@@ -1,5 +1,6 @@
 {
-  "updated_at_utc": "2026-12-06T11:13:54Z",
+  "updated_at_utc": "2026-12-06T11:32:06Z",
+  "ai_source": "local_fallback",
   "ypp_diversity_guard": true,
   "boosted_engines": [
     "quantum_bounce_chamber",
