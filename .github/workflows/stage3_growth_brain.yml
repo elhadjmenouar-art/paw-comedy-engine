@@ -1,0 +1,50 @@
+name: Stage 3 - Growth Brain & Telegram Coach
+
+on:
+  schedule:
+    # يعمل تلقائياً كل يوم الساعة 23:37 بتوقيت الجزائر (22:37 UTC) بعد موعد النشر
+    - cron: '37 22 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  growth-brain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install lightweight dependencies
+        run: pip install --quiet requests
+
+      - name: Run CortexLab Stage 3 Growth Brain
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python growth_brain.py
+
+      - name: Commit Updated Strategy & Report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add growth_strategy.json growth_report.md
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(stage3): update growth strategy and analytics report"
+            git pull --rebase --autostash origin main
+            git push
+          else
+            echo "No strategy changes to commit."
+          fi
