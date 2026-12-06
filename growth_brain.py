@@ -166,7 +166,6 @@ def fetch_youtube_channel_data(api_key: str, handle: str) -> dict:
                     "engagement_pct": eng_rate,
                 })
 
-    # جلب أحدث التعليقات من آخر 4 فيديوهات (لقراءة تفاعل الجمهور واقتراح ردود بشرية)
     recent_comments = []
     for v in videos[:4]:
         if v["comments_count"] <= 0:
@@ -190,7 +189,6 @@ def fetch_youtube_channel_data(api_key: str, handle: str) -> dict:
                 top = th.get("snippet", {}).get("topLevelComment", {}).get("snippet", {})
                 author = top.get("authorDisplayName", "Viewer")
                 text = str(top.get("textDisplay", "")).strip()
-                # تجاهل تعليقات صاحب القناة نفسه
                 if clean_handle.lower() in author.lower() or not text:
                     continue
                 recent_comments.append({
@@ -217,7 +215,6 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
     valid_palettes = {p["id"] for p in spec.get("palettes", []) if p.get("id")}
     videos = yt_data.get("videos", [])
 
-    # ربط كل فيديو منشور بسجله في history.json
     enriched = []
     for v in videos:
         best_h = None
@@ -240,7 +237,6 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
     median_views = statistics.median(views_list) if views_list else 0.0
     avg_views = round(sum(views_list) / float(len(views_list)), 1) if views_list else 0.0
 
-    # تجميع أداء المحركات والألوان وساعات النشر
     engine_perf = {}
     palette_perf = {}
     hour_perf = {}
@@ -274,7 +270,6 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
         reverse=True,
     )
 
-    # تحديد المحركات الفائزة (بحد أقصى 3 لحماية التنوع وقبول YPP)
     boosted_engines = [
         e["engine_id"]
         for e in engine_ranking
@@ -293,14 +288,12 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
         if p["avg_views"] >= max(200.0, median_views * 0.9)
     ][:3]
 
-    # تحديد الفيديوهات الناجحة والمتعثرة (التي مر عليها >= 36 ساعة ومشاهداتها منخفضة)
     top_videos = sorted(enriched, key=lambda x: x["views"], reverse=True)[:3]
     underperforming = [
         v for v in enriched
         if v["age_hours"] >= 36.0 and v["views"] < max(150, int(median_views * 0.35))
     ][:2]
 
-    # فحص صحة خط الإنتاج والأعطال (Watchdog)
     queued_mp4s = sorted(glob.glob(os.path.join(QUEUE_DIR, "*.mp4"))) if os.path.isdir(QUEUE_DIR) else []
     queue_count = len(queued_mp4s)
     alerts = []
@@ -343,8 +336,56 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
 
 
 # ==============================================================================
-# 3. العقل الترويجي الذكي عبر Groq (تشخيص + تعليق مثبّت + ردود + استطلاع Posts)
+# 3. العقل الترويجي الذكي عبر Groq (تشخيص واضح + إعادة محاولة آمنة بلا فشل صامت)
 # ==============================================================================
+def _call_groq_json(groq_key: str, prompt: str) -> tuple:
+    headers = {
+        "Authorization": f"Bearer {groq_key}",
+        "Content-Type": "application/json",
+    }
+    models = ("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+
+    for model_name in models:
+        for use_json_mode in (True, False):
+            payload = {
+                "model": model_name,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.72,
+            }
+            if use_json_mode:
+                payload["response_format"] = {"type": "json_object"}
+
+            try:
+                r = requests.post(GROQ_CHAT_URL, headers=headers, json=payload, timeout=25)
+                if r.status_code != 200:
+                    err_snippet = (r.text or "").replace("\n", " ")[:180]
+                    print(
+                        f"[Stage 3 Groq] HTTP {r.status_code} ({model_name}, json_mode={use_json_mode}): {err_snippet}",
+                        flush=True,
+                    )
+                    # إذا كان المفتاح غير صالح أو الحصة ممتلئة، لا داعي لإعادة المحاولة بدون json_mode
+                    if r.status_code in (401, 403, 429):
+                        break
+                    continue
+
+                raw = r.json()["choices"][0]["message"]["content"]
+                s, e = raw.find("{"), raw.rfind("}")
+                if s == -1 or e <= s:
+                    print(f"[Stage 3 Groq] No JSON object found in response ({model_name}).", flush=True)
+                    continue
+
+                parsed = json.loads(raw[s:e + 1], strict=False)
+                if isinstance(parsed, dict):
+                    return parsed, model_name
+            except Exception as ex:
+                print(
+                    f"[Stage 3 Groq] Exception ({model_name}, json_mode={use_json_mode}): {str(ex)[:140]}",
+                    flush=True,
+                )
+
+    return None, ""
+
+
 def generate_growth_coaching(yt_data: dict, analysis: dict, spec: dict) -> dict:
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     latest_v = analysis["enriched_videos"][0] if analysis["enriched_videos"] else None
@@ -352,8 +393,8 @@ def generate_growth_coaching(yt_data: dict, analysis: dict, spec: dict) -> dict:
     under_v = analysis["underperforming"][0] if analysis["underperforming"] else None
     comments = yt_data.get("recent_comments", [])
 
-    # بديل محلي مضمون 100% في حال تعذر Groq
     fallback = {
+        "ai_source": "local_fallback",
         "diagnosis_ar": (
             f"متوسط مشاهدات القناة حالياً {analysis['avg_views']} مشاهدة. "
             + (
@@ -377,11 +418,7 @@ def generate_growth_coaching(yt_data: dict, analysis: dict, spec: dict) -> dict:
                 "500 Orbs Ellipse Reflection",
             ],
         },
-        "rescue_title_en": (
-            f"Watch pure math bend 3D waves #shorts"
-            if under_v
-            else ""
-        ),
+        "rescue_title_en": "Watch pure math bend 3D waves #shorts" if under_v else "",
         "suggested_replies": [
             {
                 "author": c["author"],
@@ -393,6 +430,7 @@ def generate_growth_coaching(yt_data: dict, analysis: dict, spec: dict) -> dict:
     }
 
     if not groq_key:
+        print("[Stage 3 Groq] GROQ_API_KEY is empty; using local fallback.", flush=True)
         return fallback
 
     compact_context = {
@@ -421,7 +459,7 @@ def generate_growth_coaching(yt_data: dict, analysis: dict, spec: dict) -> dict:
         "You are the YouTube Shorts Growth Strategist for 'CortexLab' (@CortexLabYT), "
         "a 100% original Python physics & math visual simulation channel.\n"
         f"Live Analytics Data:\n{json.dumps(compact_context, ensure_ascii=False)}\n\n"
-        "Return ONLY valid JSON with these exact keys:\n"
+        "Return ONLY a single valid JSON object (no markdown fences) with these exact keys:\n"
         "{\n"
         '  "diagnosis_ar": "2 to 3 crisp, practical Arabic sentences analyzing what succeeded, why any video stalled, and what Stage 1 should optimize next.",\n'
         '  "title_guidance_en": "1 short English instruction (max 140 chars) for Stage 1 to write higher-retention titles based on top winners.",\n'
@@ -436,65 +474,41 @@ def generate_growth_coaching(yt_data: dict, analysis: dict, spec: dict) -> dict:
         "Strict rules: 100% YPP-safe, zero spam, natural scientific curiosity."
     )
 
-    headers = {
-        "Authorization": f"Bearer {groq_key}",
-        "Content-Type": "application/json",
-    }
-    for model_name in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
-        try:
-            r = requests.post(
-                GROQ_CHAT_URL,
-                headers=headers,
-                json={
-                    "model": model_name,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.72,
-                    "response_format": {"type": "json_object"},
-                },
-                timeout=25,
-            )
-            if r.status_code != 200:
-                continue
-            raw = r.json()["choices"][0]["message"]["content"]
-            s, e = raw.find("{"), raw.rfind("}")
-            if s == -1 or e <= s:
-                continue
-            parsed = json.loads(raw[s:e + 1])
+    parsed, used_model = _call_groq_json(groq_key, prompt)
+    if not parsed:
+        print("[Stage 3 Brain] Falling back to local coaching bank.", flush=True)
+        return fallback
 
-            # دمج آمن مع البديل المحلي حتى لا ينقص أي حقل
-            out = dict(fallback)
-            if str(parsed.get("diagnosis_ar") or "").strip():
-                out["diagnosis_ar"] = str(parsed["diagnosis_ar"]).strip()[:450]
-            if str(parsed.get("title_guidance_en") or "").strip():
-                out["title_guidance_en"] = re.sub(r"[^\x20-\x7E]", " ", str(parsed["title_guidance_en"])).strip()[:160]
-            if str(parsed.get("pinned_comment_en") or "").strip():
-                out["pinned_comment_en"] = str(parsed["pinned_comment_en"]).strip()[:160]
-            poll = parsed.get("community_poll")
-            if isinstance(poll, dict) and poll.get("question_en") and isinstance(poll.get("options_en"), list) and len(poll["options_en"]) >= 2:
-                out["community_poll"] = {
-                    "question_en": str(poll["question_en"]).strip()[:110],
-                    "options_en": [str(x).strip()[:55] for x in poll["options_en"][:4]],
-                }
-            if under_v and str(parsed.get("rescue_title_en") or "").strip():
-                out["rescue_title_en"] = str(parsed["rescue_title_en"]).strip()[:60]
-            if isinstance(parsed.get("suggested_replies"), list) and parsed["suggested_replies"]:
-                clean_rep = []
-                for rep in parsed["suggested_replies"][:3]:
-                    if isinstance(rep, dict) and rep.get("reply_en"):
-                        clean_rep.append({
-                            "author": str(rep.get("author", "Viewer"))[:35],
-                            "comment": str(rep.get("comment", ""))[:120],
-                            "reply_en": str(rep.get("reply_en", "")).strip()[:160],
-                        })
-                if clean_rep:
-                    out["suggested_replies"] = clean_rep
+    out = dict(fallback)
+    out["ai_source"] = f"groq:{used_model}"
+    if str(parsed.get("diagnosis_ar") or "").strip():
+        out["diagnosis_ar"] = str(parsed["diagnosis_ar"]).strip()[:450]
+    if str(parsed.get("title_guidance_en") or "").strip():
+        out["title_guidance_en"] = re.sub(r"[^\x20-\x7E]", " ", str(parsed["title_guidance_en"])).strip()[:160]
+    if str(parsed.get("pinned_comment_en") or "").strip():
+        out["pinned_comment_en"] = str(parsed["pinned_comment_en"]).strip()[:160]
+    poll = parsed.get("community_poll")
+    if isinstance(poll, dict) and poll.get("question_en") and isinstance(poll.get("options_en"), list) and len(poll["options_en"]) >= 2:
+        out["community_poll"] = {
+            "question_en": str(poll["question_en"]).strip()[:110],
+            "options_en": [str(x).strip()[:55] for x in poll["options_en"][:4]],
+        }
+    if under_v and str(parsed.get("rescue_title_en") or "").strip():
+        out["rescue_title_en"] = str(parsed["rescue_title_en"]).strip()[:60]
+    if isinstance(parsed.get("suggested_replies"), list) and parsed["suggested_replies"]:
+        clean_rep = []
+        for rep in parsed["suggested_replies"][:3]:
+            if isinstance(rep, dict) and rep.get("reply_en"):
+                clean_rep.append({
+                    "author": str(rep.get("author", "Viewer"))[:35],
+                    "comment": str(rep.get("comment", ""))[:120],
+                    "reply_en": str(rep.get("reply_en", "")).strip()[:160],
+                })
+        if clean_rep:
+            out["suggested_replies"] = clean_rep
 
-            print(f"[Stage 3 Brain] Coaching generated via Groq ({model_name}).")
-            return out
-        except Exception as e:
-            print(f"[Stage 3 Brain] Groq note ({model_name}): {str(e)[:90]}")
-
-    return fallback
+    print(f"[Stage 3 Brain] Coaching generated via Groq ({used_model}).", flush=True)
+    return out
 
 
 # ==============================================================================
@@ -504,6 +518,7 @@ def save_strategy_and_report(yt_data: dict, analysis: dict, coaching: dict):
     now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     strategy = {
         "updated_at_utc": now_iso,
+        "ai_source": coaching.get("ai_source", "local_fallback"),
         "ypp_diversity_guard": True,
         "boosted_engines": analysis["boosted_engines"],
         "watch_engines": analysis["watch_engines"],
@@ -519,10 +534,10 @@ def save_strategy_and_report(yt_data: dict, analysis: dict, coaching: dict):
     with open(STRATEGY_FILE, "w", encoding="utf-8") as f:
         json.dump(strategy, f, indent=2, ensure_ascii=False)
 
-    # حفظ نسخة تقرير نصية داخل المستودع كأرشيف احتياطي
     ch = yt_data.get("channel", {})
     lines = [
         f"# CortexLab Growth Brain Report ({now_iso})",
+        f"- AI Source: {coaching.get('ai_source', 'local_fallback')}",
         f"- Subscribers: {ch.get('subscribers', 0)} | Total Views: {ch.get('total_views', 0)} | Videos: {ch.get('video_count', 0)}",
         f"- Queue (`Ready_To_Publish`): {analysis['queue_count']} video(s)",
         f"- Boosted Engines (sent to Stage 1): {analysis['boosted_engines']}",
@@ -542,7 +557,7 @@ def save_strategy_and_report(yt_data: dict, analysis: dict, coaching: dict):
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
-    print(f"[Stage 3 Brain] Saved {STRATEGY_FILE} and {REPORT_FILE}.")
+    print(f"[Stage 3 Brain] Saved {STRATEGY_FILE} and {REPORT_FILE}.", flush=True)
 
 
 def _esc(text: str) -> str:
@@ -551,11 +566,13 @@ def _esc(text: str) -> str:
 
 def build_telegram_messages(yt_data: dict, analysis: dict, coaching: dict) -> list:
     ch = yt_data.get("channel", {})
-    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    today = now_utc.strftime("%Y-%m-%d")
+    slot_lbl = "المسائي" if now_utc.hour >= 18 else "الصباحي"
     health_badge = "✅ النظام سليم ويعمل بكفاءة" if analysis["health_ok"] else "⚠️ تنبيه يحتاج انتباهك"
 
     parts = [
-        f"🧠 <b>تقرير العقل الذكي — CortexLabYT</b> ({today})",
+        f"🧠 <b>تقرير العقل الذكي ({slot_lbl}) — CortexLabYT</b> ({today})",
         f"📊 <b>الإحصاءات:</b> {ch.get('subscribers', 0)} مشترك | {ch.get('total_views', 0):,} مشاهدة | {ch.get('video_count', 0)} فيديو",
         f"📦 <b>الطابور (Ready_To_Publish):</b> {analysis['queue_count']} فيديو جاهز",
         f"🛡 <b>حالة النظام:</b> {health_badge}",
@@ -594,10 +611,9 @@ def build_telegram_messages(yt_data: dict, analysis: dict, coaching: dict) -> li
     if latest_v:
         parts.append(f"🔗 {latest_v['url']}")
 
-    # إرسال استطلاع تبويب المشاركات (Posts) مرتين أسبوعياً (الأحد والأربعاء) أو عند التشغيل اليدوي
-    weekday = datetime.datetime.now(datetime.timezone.utc).weekday()  # 2=Wed, 6=Sun
+    # إرسال استطلاع تبويب Posts في الفترة المسائية يومي الأحد والأربعاء فقط (أو عند التشغيل اليدوي)
     is_manual = os.getenv("GITHUB_EVENT_NAME", "") == "workflow_dispatch"
-    if weekday in (2, 6) or is_manual:
+    if (now_utc.weekday() in (2, 6) and now_utc.hour >= 18) or is_manual:
         poll = coaching["community_poll"]
         opts_txt = "\n".join([f"{i + 1}) {opt}" for i, opt in enumerate(poll["options_en"])])
         parts.append(
@@ -615,7 +631,6 @@ def build_telegram_messages(yt_data: dict, analysis: dict, coaching: dict) -> li
             )
 
     full_text = "\n".join(parts)
-    # تقسيم آمن إذا تجاوز طول الرسالة 3800 حرف
     chunks, cur = [], ""
     for line in full_text.split("\n"):
         if len(cur) + len(line) + 1 > 3800:
@@ -632,7 +647,7 @@ def send_telegram_report(messages: list):
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
-        print("[Stage 3 Telegram] TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID missing; skipping send.")
+        print("[Stage 3 Telegram] TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID missing; skipping send.", flush=True)
         return
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
@@ -649,15 +664,15 @@ def send_telegram_report(messages: list):
                 timeout=20,
             )
             if r.status_code == 200:
-                print(f"[Stage 3 Telegram] Message {idx}/{len(messages)} delivered successfully.")
+                print(f"[Stage 3 Telegram] Message {idx}/{len(messages)} delivered successfully.", flush=True)
             else:
-                print(f"[Stage 3 Telegram] Delivery warning ({r.status_code}): {r.text[:200]}")
+                print(f"[Stage 3 Telegram] Delivery warning ({r.status_code}): {r.text[:200]}", flush=True)
         except Exception as e:
-            print(f"[Stage 3 Telegram] Send error: {str(e)[:120]}")
+            print(f"[Stage 3 Telegram] Send error: {str(e)[:120]}", flush=True)
 
 
 def main():
-    print("=== Stage 3: CortexLab Growth Brain & Watchdog Starting ===")
+    print("=== Stage 3: CortexLab Growth Brain & Watchdog Starting ===", flush=True)
     spec = _load_json(SPEC_FILE, {})
     history_path = _find_history_path()
     history = _load_json(history_path, [])
@@ -675,7 +690,7 @@ def main():
     msgs = build_telegram_messages(yt_data, analysis, coaching)
     send_telegram_report(msgs)
 
-    print("=== Stage 3 Completed Successfully ===")
+    print("=== Stage 3 Completed Successfully ===", flush=True)
 
 
 if __name__ == "__main__":
