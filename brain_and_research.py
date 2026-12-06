@@ -7,6 +7,7 @@ import requests
 import config
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+STRATEGY_FILE = "growth_strategy.json"
 
 # أولوية عرض المحركات العلمية الأربع الجديدة أولاً إذا لم تُنتج بعد في سجل القناة
 _PRIORITY_NEW_ENGINES = [
@@ -197,6 +198,33 @@ def load_history() -> list:
         return []
 
 
+def _load_growth_strategy() -> dict:
+    """
+    يقرأ توجيهات العقل الذكي (Stage 3) بشكل معزول وآمن 100%.
+    إذا لم يوجد الملف أو كان تالفاً أو قديماً (> 14 يوماً)، يتم تجاهله بصمت دون أي عطل.
+    """
+    if not os.path.exists(STRATEGY_FILE):
+        return {}
+    try:
+        with open(STRATEGY_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return {}
+        upd = str(data.get("updated_at_utc") or "")
+        if upd:
+            dt = datetime.datetime.fromisoformat(upd.replace("Z", "+00:00"))
+            age_days = (datetime.datetime.now(datetime.timezone.utc) - dt).total_seconds() / 86400.0
+            if age_days > 14.0:
+                return {}
+        return {
+            "boosted_engines": [str(x) for x in (data.get("boosted_engines") or [])][:3],
+            "boosted_palettes": [str(x) for x in (data.get("boosted_palettes") or [])][:3],
+            "title_guidance": str(data.get("title_guidance") or "").strip()[:160],
+        }
+    except Exception:
+        return {}
+
+
 def record_episode_history(episode: dict, filename: str):
     history = load_history()
     history.append({
@@ -269,16 +297,23 @@ def _invent_copy_with_groq(
     variant: str,
     palette_name: str,
     used_titles: set,
+    title_guidance: str = "",
 ) -> dict:
     if not config.GROQ_API_KEY:
         return {}
 
     banned = config.SPEC.get("banned_reference_phrases", [])
     recent_list = list(used_titles)[-12:]
+    guidance_line = (
+        f"Analytics performance tip from past winners: {title_guidance}\n"
+        if title_guidance
+        else ""
+    )
     prompt = (
         f"You are the creative science director for the original physics & math art YouTube Shorts channel '{config.CHANNEL_NAME}' ({config.CHANNEL_HANDLE}).\n"
         f"Simulation: {engine['name']} (science: {engine.get('science_tag', '')}, variant: {variant}, colors: {palette_name}, seamless_loop={engine.get('is_loop')}).\n"
         f"Concept: {engine['concept']}\n"
+        f"{guidance_line}"
         f"Already used titles (DO NOT repeat or paraphrase closely): {recent_list}\n"
         f"STRICT ORIGINALITY RULE: NEVER imitate other channels and NEVER use any of these phrases: {banned}.\n"
         "Invent fresh, intriguing, educational-yet-minimalist copy in clean ASCII English (no emojis in top_hook/end_prompt).\n"
@@ -339,17 +374,20 @@ def _invent_copy_with_groq(
     return {}
 
 
-def _pick_fresh_combo(history: list, exclude_engine_ids: set = None) -> tuple:
+def _pick_fresh_combo(history: list, exclude_engine_ids: set = None, strategy: dict = None) -> tuple:
     """
-    ذاكرة صارمة ضد التكرار (Anti-Repetition Memory v2):
-    1) تمنع إعادة أي محرك قبل استكمال جميع المحركات التسعة الأخرى.
+    ذاكرة صارمة ضد التكرار (Anti-Repetition Memory v2 + Stage 3 Guidance):
+    1) تمنع إعادة أي محرك قبل استكمال جميع المحركات التسعة الأخرى (حماية YPP).
     2) تعطي أولوية للمحركات العلمية الجديدة الأربع التي لم تُعرض بعد.
-    3) تمنع تكرار نفس تركيبة (المحرك + النمط + لوحة الألوان) مدى الحياة.
+    3) تستفيد من توجيهات Stage 3 فقط ضمن المحركات والألوان غير المكررة.
     """
     exclude_ids = set(exclude_engine_ids or set())
+    strategy = strategy or {}
+    boosted_eng_ids = set(strategy.get("boosted_engines") or [])
+    boosted_pal_ids = set(strategy.get("boosted_palettes") or [])
+
     all_engines = list(config.SPEC["engines"])
     palettes = list(config.SPEC["palettes"])
-
     eligible = [e for e in all_engines if e["id"] not in exclude_ids] or all_engines
 
     all_seen_engines = {str(h.get("engine_id") or "") for h in history if h.get("engine_id")}
@@ -358,7 +396,6 @@ def _pick_fresh_combo(history: list, exclude_engine_ids: set = None) -> tuple:
         str(h.get("engine_id") or "") for h in history[-recent_window:] if h.get("engine_id")
     ]
 
-    # أولوية للمحركات العلمية الأربع الجديدة التي لم تُنتج بعد على القناة
     unrun_priority = [
         e for e in eligible
         if e["id"] in _PRIORITY_NEW_ENGINES and e["id"] not in all_seen_engines
@@ -371,9 +408,13 @@ def _pick_fresh_combo(history: list, exclude_engine_ids: set = None) -> tuple:
         if not fresh_engines:
             last_eng = str(history[-1].get("engine_id") or "") if history else ""
             fresh_engines = [e for e in eligible if e["id"] != last_eng] or eligible
-        chosen_engine = random.choice(fresh_engines)
+        boosted_fresh = [e for e in fresh_engines if e["id"] in boosted_eng_ids]
+        if boosted_fresh and random.random() < 0.65:
+            chosen_engine = random.choice(boosted_fresh)
+            print(f"[Brain] Stage 3 Boost applied safely (diversity preserved): '{chosen_engine['id']}'.")
+        else:
+            chosen_engine = random.choice(fresh_engines)
 
-    # منع تكرار أي تركيبة (engine_id | variant | palette_id) سابقة
     seen_combos = set()
     for h in history:
         ck = str(h.get("combo_key") or "")
@@ -389,7 +430,6 @@ def _pick_fresh_combo(history: list, exclude_engine_ids: set = None) -> tuple:
     all_vars = list(chosen_engine.get("variants") or ["default"])
     fresh_vars = [v for v in all_vars if v not in prev_variants[-2:]] or all_vars
 
-    # توليد كل التركيبات المتاحة غير المستخدمة سابقاً
     fresh_pairs = []
     for v in fresh_vars:
         for p in palettes:
@@ -407,7 +447,11 @@ def _pick_fresh_combo(history: list, exclude_engine_ids: set = None) -> tuple:
                     fresh_pairs.append((v, p))
 
     if fresh_pairs:
-        chosen_variant, chosen_palette = random.choice(fresh_pairs)
+        boosted_pairs = [vp for vp in fresh_pairs if vp[1]["id"] in boosted_pal_ids]
+        if boosted_pairs and random.random() < 0.60:
+            chosen_variant, chosen_palette = random.choice(boosted_pairs)
+        else:
+            chosen_variant, chosen_palette = random.choice(fresh_pairs)
     else:
         chosen_variant = random.choice(fresh_vars)
         chosen_palette = random.choice([p for p in palettes if p["id"] not in recent_palettes] or palettes)
@@ -418,13 +462,24 @@ def _pick_fresh_combo(history: list, exclude_engine_ids: set = None) -> tuple:
 
 def create_audited_episode(exclude_engine_ids: set = None) -> dict:
     history = load_history()
-    engine, variant, palette, instrument = _pick_fresh_combo(history, exclude_engine_ids=exclude_engine_ids)
+    strategy = _load_growth_strategy()
+    engine, variant, palette, instrument = _pick_fresh_combo(
+        history,
+        exclude_engine_ids=exclude_engine_ids,
+        strategy=strategy,
+    )
 
     seed = random.randint(10000, 999999)
     rng = random.Random(seed)
     used_titles = {str(h.get("title") or "").strip().lower() for h in history if h.get("title")}
 
-    ai_copy = _invent_copy_with_groq(engine, variant, palette["name"], used_titles)
+    ai_copy = _invent_copy_with_groq(
+        engine,
+        variant,
+        palette["name"],
+        used_titles,
+        title_guidance=strategy.get("title_guidance", ""),
+    )
     local_bank = _LOCAL_CREATIVE_COPY.get(engine["id"], _LOCAL_CREATIVE_COPY["harmonic_hex_prism"])
 
     fresh_local_hooks = [h for h in local_bank["hooks"] if h.lower() not in used_titles] or local_bank["hooks"]
