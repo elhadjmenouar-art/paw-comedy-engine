@@ -1,0 +1,30 @@
+{
+  "updated_at_utc": "2026-12-06T11:13:54Z",
+  "ypp_diversity_guard": true,
+  "boosted_engines": [
+    "quantum_bounce_chamber",
+    "harmonic_hex_prism",
+    "fractal_polygon_dive"
+  ],
+  "watch_engines": [
+    "harmonic_dna_ribbon"
+  ],
+  "boosted_palettes": [
+    "arctic_neon",
+    "cortex_emerald_cyan",
+    "plasma_lime"
+  ],
+  "best_hour_utc": 22,
+  "title_guidance": "Lead with crisp numbers or concrete geometry contrast in under 36 chars (e.g. '1,000 rays', '375 orbs').",
+  "channel_snapshot": {
+    "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
+    "title": "CortexLabYT",
+    "subscribers": 4,
+    "total_views": 4197,
+    "video_count": 4
+  },
+  "avg_views": 1058.5,
+  "median_views": 1258.0,
+  "queue_count": 1,
+  "alerts": []
+}
