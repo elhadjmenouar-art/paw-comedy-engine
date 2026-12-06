@@ -8,7 +8,9 @@ import statistics
 import requests
 
 YT_API_BASE = "https://www.googleapis.com/youtube/v3"
-GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_CHAT_URL = f"{GROQ_BASE_URL}/chat/completions"
+GROQ_MODELS_URL = f"{GROQ_BASE_URL}/models"
 
 SPEC_FILE = "channel_spec.json"
 STRATEGY_FILE = "growth_strategy.json"
@@ -336,14 +338,49 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
 
 
 # ==============================================================================
-# 3. العقل الترويجي الذكي عبر Groq (تشخيص واضح + إعادة محاولة آمنة بلا فشل صامت)
+# 3. العقل الترويجي الذكي عبر Groq (اكتشاف تلقائي للنماذج المتاحة + fallback آمن)
 # ==============================================================================
+def _discover_groq_models(headers: dict) -> list:
+    preferred = [
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant",
+        "qwen/qwen3-32b",
+        "moonshotai/kimi-k2-instruct",
+        "gemma2-9b-it",
+    ]
+    discovered = []
+    try:
+        r = requests.get(GROQ_MODELS_URL, headers=headers, timeout=15)
+        if r.status_code == 200:
+            data = r.json().get("data") or []
+            available_ids = [
+                str(m.get("id") or "")
+                for m in data
+                if m.get("id")
+                and "whisper" not in str(m.get("id")).lower()
+                and "guard" not in str(m.get("id")).lower()
+            ]
+            for p in preferred:
+                if p in available_ids and p not in discovered:
+                    discovered.append(p)
+            for aid in available_ids:
+                if aid not in discovered:
+                    discovered.append(aid)
+    except Exception:
+        pass
+
+    for p in preferred:
+        if p not in discovered:
+            discovered.append(p)
+    return discovered[:5]
+
+
 def _call_groq_json(groq_key: str, prompt: str) -> tuple:
     headers = {
         "Authorization": f"Bearer {groq_key}",
         "Content-Type": "application/json",
     }
-    models = ("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+    models = _discover_groq_models(headers)
 
     for model_name in models:
         for use_json_mode in (True, False):
@@ -358,13 +395,14 @@ def _call_groq_json(groq_key: str, prompt: str) -> tuple:
             try:
                 r = requests.post(GROQ_CHAT_URL, headers=headers, json=payload, timeout=25)
                 if r.status_code != 200:
-                    err_snippet = (r.text or "").replace("\n", " ")[:180]
+                    err_snippet = (r.text or "").replace("\n", " ")[:160]
                     print(
                         f"[Stage 3 Groq] HTTP {r.status_code} ({model_name}, json_mode={use_json_mode}): {err_snippet}",
                         flush=True,
                     )
-                    # إذا كان المفتاح غير صالح أو الحصة ممتلئة، لا داعي لإعادة المحاولة بدون json_mode
                     if r.status_code in (401, 403, 429):
+                        return None, ""
+                    if r.status_code == 404:
                         break
                     continue
 
@@ -611,7 +649,6 @@ def build_telegram_messages(yt_data: dict, analysis: dict, coaching: dict) -> li
     if latest_v:
         parts.append(f"🔗 {latest_v['url']}")
 
-    # إرسال استطلاع تبويب Posts في الفترة المسائية يومي الأحد والأربعاء فقط (أو عند التشغيل اليدوي)
     is_manual = os.getenv("GITHUB_EVENT_NAME", "") == "workflow_dispatch"
     if (now_utc.weekday() in (2, 6) and now_utc.hour >= 18) or is_manual:
         poll = coaching["community_poll"]
