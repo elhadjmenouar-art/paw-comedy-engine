@@ -6,8 +6,60 @@ import re
 import requests
 import config
 
-GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_CHAT_URL = f"{GROQ_BASE_URL}/chat/completions"
+GROQ_MODELS_URL = f"{GROQ_BASE_URL}/models"
 STRATEGY_FILE = "growth_strategy.json"
+
+_BANNED_MODEL_SUBSTRINGS = (
+    "whisper",
+    "guard",
+    "safeguard",
+    "orpheus",
+    "playai",
+    "tts",
+    "stt",
+    "audio",
+    "speech",
+    "vision",
+    "embed",
+    "rerank",
+    "moderation",
+    "compound",
+    "allam",
+    "distil",
+    "gpt-oss-20b",
+)
+
+_PREFERRED_MODELS = (
+    "openai/gpt-oss-120b",
+    "moonshotai/kimi-k2-instruct-0905",
+    "moonshotai/kimi-k2-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "qwen/qwen3-32b",
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
+)
+
+# عبارات تقنية أو مدرسية ترفع نسبة التمرير السريع في YouTube Shorts
+_BANNED_BORING_HOOK_PHRASES = (
+    "coded from scratch",
+    "reflection law",
+    "in python",
+    "python simulation",
+    "tutorial",
+    "equation",
+    "formula",
+    "algorithm",
+    "demonstration",
+    "math lesson",
+    "physics law",
+    "underperforming_video",
+    "pinned comment",
+    "top_hook",
+    "end_prompt",
+)
 
 # أولوية عرض المحركات العلمية الأربع الجديدة أولاً إذا لم تُنتج بعد في سجل القناة
 _PRIORITY_NEW_ENGINES = [
@@ -17,82 +69,82 @@ _PRIORITY_NEW_ENGINES = [
     "growth_resonance_arena",
 ]
 
-# بنك إبداعي محلي أصلي 100% لجميع المحركات العشرة لقناة CortexLab
+# بنك عناوين أرقام وفضول بصري عالي الاحتفاظ لجميع المحركات العشرة
 _LOCAL_CREATIVE_COPY = {
     "optical_caustics_chamber": {
         "hooks": [
-            "1,000 rays inside a crystal mirror",
-            "Watch light carve pure geometry",
-            "From 1 ray to 1,000 glowing beams",
-            "Pure optics coded from scratch",
+            "1,000 rays trapped in one mirror",
+            "Watch 1,000 beams carve pure light",
+            "1 ray turns into 1,000 glowing arcs",
+            "Trapping 1,000 light beams inside glass",
         ],
         "end_prompts": [
             "Did you expect that light shape?",
-            "Try 2,500 rays in the next lab?",
+            "Try 2,500 rays in the next test?",
             "Which bounce looked sharpest?",
         ],
         "comments": [
-            "Notice how 1,000 straight rays naturally curve into a razor-sharp caustic of light! Should CortexLab try 2,500 rays next?",
-            "100% real optical reflection math coded in Python. Which mirror shape should we test next?",
+            "Notice how 1,000 straight rays naturally curve into a razor-sharp shape of light! Should we try 2,500 rays next?",
+            "Watch the glow sharpen as the ray count climbs — which mirror shape should CortexLab test next?",
         ],
     },
     "ellipse_focal_convergence": {
         "hooks": [
-            "Every bounce meets one exact spot",
-            "375 orbs. One mathematical target.",
-            "Watch the ellipse reflection law",
-            "Why whispering galleries really work",
+            "375 orbs hit the exact same spot",
+            "Every bounce meets one tiny target",
+            "375 paths. One impossible collision.",
+            "Watch 375 orbs lock onto one dot",
         ],
         "end_prompts": [
-            "Notice they arrive at the exact instant?",
-            "Should we test 500 orbs next?",
-            "Pure geometry. Zero missed targets.",
+            "Notice they hit at the exact instant?",
+            "Should we launch 500 orbs next?",
+            "375 paths. Zero missed targets.",
         ],
         "comments": [
-            "No matter which direction an orb leaves Focus 1, every single one hits Focus 2 at the exact same millisecond! Did you know this law?",
-            "Every bounce plays a live note before all orbs collide at the second focus. What geometric law should CortexLab prove next?",
+            "Every orb fires in a different direction, yet all 375 collide at the exact same millisecond! Did you spot the second focus?",
+            "Each bounce plays a live note before every orb meets at one point. Try 500 orbs next?",
         ],
     },
     "chaos_butterfly_pendulums": {
         "hooks": [
-            "0.0002 degrees apart. Watch chaos.",
-            "60 pendulums. One tiny difference.",
-            "When order explodes into pure chaos",
-            "The Butterfly Effect in real math",
+            "60 pendulums split in 4 seconds",
+            "0.0002 degrees apart. Watch them snap.",
+            "60 twins turn into total chaos",
+            "One tiny shift breaks all 60 apart",
         ],
         "end_prompts": [
-            "At what second did chaos break out?",
-            "Should we simulate 120 pendulums next?",
-            "Tiny change. Massive difference.",
+            "At what second did they break apart?",
+            "Should we run 120 pendulums next?",
+            "Tiny shift. Massive explosion.",
         ],
         "comments": [
             "All 60 double pendulums start just 0.0002 degrees apart — comment the exact second you saw them split!",
-            "Real RK4 Lagrangian physics coded from scratch. Should we test a triple pendulum next?",
+            "Watch how identical swings suddenly explode apart. Should CortexLab test 120 pendulums next?",
         ],
     },
     "growth_resonance_arena": {
         "hooks": [
             "Every bounce makes it grow faster",
-            "Can it reach 100% chamber fill?",
-            "Watch the pitch climb every impact",
-            "Real gravity inside a crystal arena",
+            "Can it reach 100% arena fill?",
+            "Watch the speed climb every impact",
+            "One orb growing until zero space left",
         ],
         "end_prompts": [
             "Did the final speedup satisfy you?",
-            "Which chamber next: Triangle or 12-gon?",
-            "100% fill. Pure elastic physics.",
+            "Next arena: Triangle or 12-gon?",
+            "100% fill. Zero room left.",
         ],
         "comments": [
-            "Each elastic bounce expands the orb and raises the musical pitch until the entire crystal arena fills! Which polygon next?",
-            "Watch how the rhythm accelerates as the remaining space shrinks. Drop your favorite timestamp below!",
+            "Every bounce grows the orb and raises the musical pitch until the whole arena fills! Which shape next?",
+            "Watch how fast the rhythm climbs as the space shrinks. Drop your favorite second below!",
         ],
     },
     "harmonic_hex_prism": {
         "hooks": [
             "397 spheres. Watch chaos dissolve.",
-            "Harmonic physics inside a hex crystal",
-            "Watch pure math build a melody",
-            "Chaos becomes crystal order",
+            "397 glowing orbs snapping into sync",
+            "Watch 397 spheres build a melody",
+            "397 dots lock into crystal order",
         ],
         "end_prompts": [
             "Spot the exact sync moment?",
@@ -100,88 +152,88 @@ _LOCAL_CREATIVE_COPY = {
             "Which wave phase felt cleanest?",
         ],
         "comments": [
-            "At what second did the hex pattern look most hypnotic to you?",
-            "397 spheres, pure harmonic math, zero edits. What geometry should CortexLab build next?",
+            "At what second did the 397 spheres lock in cleanest for you?",
+            "397 spheres, pure harmonic rhythm, seamless loop. What shape should CortexLab build next?",
         ],
     },
     "fractal_polygon_dive": {
         "hooks": [
-            "Diving inside rotating geometry",
-            "Wait for the full fractal reveal",
-            "Every corner plays a crystal note",
             "Watch the zoom-out at the end",
+            "Diving inside rotating neon layers",
+            "Wait for the full fractal reveal",
+            "Every corner rings a crystal note",
         ],
         "end_prompts": [
-            "Should we dive even deeper next?",
-            "Which polygon layer looked sharpest?",
+            "Should we dive twice as deep next?",
+            "Which layer looked sharpest?",
         ],
         "comments": [
             "Should CortexLab push the next fractal dive twice as deep? Drop YES or NO!",
-            "That reverse zoom-out hits different. Which color palette should we code next?",
+            "That reverse zoom-out hits different. Which color palette should we run next?",
         ],
     },
     "gravity_portal_mirror": {
         "hooks": [
-            "Charging the portal with pure math",
-            "One curved mirror. 100% accuracy.",
-            "Real gravity. Zero wasted bounces.",
+            "One curved mirror. 100% portal hits.",
+            "Charging the portal to 100% nonstop",
+            "Zero missed shots into one portal",
             "Wait until the portal hits 100%",
         ],
         "end_prompts": [
-            "Did you catch how the mirror bends?",
+            "Did you catch how the mirror aims?",
             "Next portal target: 100 or 150 orbs?",
         ],
         "comments": [
-            "The reflector curve is solved by a differential equation so every drop hits the portal. Try 120 orbs next?",
-            "Real gravity, elastic bounces, 100% charge. What physics puzzle should we simulate next?",
+            "Notice how the mirror curve steers every single falling orb right into the portal! Try 120 orbs next?",
+            "100% charge with zero wasted bounces. What gravity puzzle should we test next?",
         ],
     },
     "orbital_constellation_web": {
         "hooks": [
-            "Orbits weaving live constellations",
-            "Watch the hidden star geometry appear",
-            "24 orbits. One harmonic mandala.",
-            "Wait for the halfway constellation",
+            "24 orbits weaving a hidden star",
+            "Watch the halfway mandala appear",
+            "24 glowing paths. One secret shape.",
+            "Wait for the halfway star lock",
         ],
         "end_prompts": [
             "Did you catch the halfway mandala?",
-            "Which constellation shape appeared?",
+            "Which star shape appeared to you?",
         ],
         "comments": [
             "Did you catch the hidden mandala right at the halfway mark? Drop the timestamp!",
-            "Pure orbital resonance in a seamless loop. How many orbits should we test next?",
+            "24 orbits locked in a seamless loop. Should we test 36 orbits next?",
         ],
     },
     "harmonic_dna_ribbon": {
         "hooks": [
-            "48 spheres weaving a 3D helix",
-            "Watch the twin wave lock back in",
-            "Pure harmonic motion in 3D",
-            "Chaos twists into a crystal spine",
+            "48 glowing orbs twist into 3D order",
+            "Watch 48 spheres braid a live helix",
+            "48 orbs snap from chaos to twin waves",
+            "Wait for the 3D helix lock-in",
         ],
         "end_prompts": [
-            "Did you see the double helix form?",
+            "Did you see the double helix lock?",
             "Seamless loop. Watch it again.",
         ],
         "comments": [
-            "Which wave phase looked best — the double helix or the triple braid?",
-            "48 spheres linked by pure math. What 3D wave should CortexLab invent next?",
+            "Which phase looked cleanest — the double helix or the triple braid?",
+            "48 glowing orbs twisting in 3D harmony. What wave should CortexLab build next?",
         ],
     },
     "quantum_bounce_chamber": {
         "hooks": [
             "Straight lines creating pure curves",
-            "14 chords inside a resonance chamber",
-            "Watch the neon mandala bloom",
-            "Every wall flash is a live note",
+            "14 bouncing orbs blooming into flowers",
+            "Watch straight paths draw neon curves",
+            "14 chords ringing inside one chamber",
         ],
         "end_prompts": [
-            "Notice every ball moves in a straight line?",
-            "Which chamber shape next: 6, 8, or 12 sides?",
+            "Notice every ball moves straight?",
+            "Next chamber: 6, 8, or 12 sides?",
         ],
         "comments": [
             "Every single ball moves strictly in a straight line — yet together they draw blooming flowers! Did you notice?",
-            "Which resonance chamber should we code next: Triangle, Pentagon, or 12-sided?",
+            "Which chamber should we build next: Triangle, Pentagon, or 12-sided?",
         ],
     },
 }
@@ -198,10 +250,14 @@ def load_history() -> list:
         return []
 
 
+def _has_arabic(text: str) -> bool:
+    return bool(re.search(r"[\u0600-\u06FF]", str(text or "")))
+
+
 def _load_growth_strategy() -> dict:
     """
     يقرأ توجيهات العقل الذكي (Stage 3) بشكل معزول وآمن 100%.
-    إذا لم يوجد الملف أو كان تالفاً أو قديماً (> 14 يوماً)، يتم تجاهله بصمت دون أي عطل.
+    يرفض تلقائياً أي نص غير صالح أو قديم (> 14 يوماً) حتى لا يتعطل Stage 1 أبداً.
     """
     if not os.path.exists(STRATEGY_FILE):
         return {}
@@ -216,10 +272,16 @@ def _load_growth_strategy() -> dict:
             age_days = (datetime.datetime.now(datetime.timezone.utc) - dt).total_seconds() / 86400.0
             if age_days > 14.0:
                 return {}
+
+        raw_guidance = str(data.get("title_guidance") or "").strip()[:160]
+        if _has_arabic(raw_guidance) or any(b in raw_guidance.lower() for b in _BANNED_BORING_HOOK_PHRASES):
+            raw_guidance = ""
+
         return {
             "boosted_engines": [str(x) for x in (data.get("boosted_engines") or [])][:3],
+            "watch_engines": [str(x) for x in (data.get("watch_engines") or [])][:4],
             "boosted_palettes": [str(x) for x in (data.get("boosted_palettes") or [])][:3],
-            "title_guidance": str(data.get("title_guidance") or "").strip()[:160],
+            "title_guidance": raw_guidance,
         }
     except Exception:
         return {}
@@ -292,6 +354,41 @@ def _is_original_text(text: str) -> bool:
     return not any(b in low for b in banned)
 
 
+def _is_high_retention_hook(hook: str) -> bool:
+    s = _clean_ascii(hook, 42)
+    low = s.lower()
+    words = s.split()
+    if len(words) < 3 or len(words) > 8 or len(s) < 14:
+        return False
+    if not _is_original_text(s):
+        return False
+    if any(b in low for b in _BANNED_BORING_HOOK_PHRASES):
+        return False
+    return True
+
+
+def _discover_groq_models(headers: dict) -> list:
+    discovered = []
+    try:
+        r = requests.get(GROQ_MODELS_URL, headers=headers, timeout=12)
+        if r.status_code == 200:
+            available = []
+            for m in (r.json().get("data") or []):
+                mid = str(m.get("id") or "").strip()
+                low = mid.lower()
+                if mid and not any(bad in low for bad in _BANNED_MODEL_SUBSTRINGS):
+                    available.append(mid)
+            for pref in _PREFERRED_MODELS:
+                if pref in available and pref not in discovered:
+                    discovered.append(pref)
+            for mid in available:
+                if mid not in discovered:
+                    discovered.append(mid)
+    except Exception:
+        pass
+    return (discovered or list(_PREFERRED_MODELS))[:4]
+
+
 def _invent_copy_with_groq(
     engine: dict,
     variant: str,
@@ -305,51 +402,64 @@ def _invent_copy_with_groq(
     banned = config.SPEC.get("banned_reference_phrases", [])
     recent_list = list(used_titles)[-12:]
     guidance_line = (
-        f"Analytics performance tip from past winners: {title_guidance}\n"
+        f"Performance tip from channel analytics: {title_guidance}\n"
         if title_guidance
         else ""
     )
-    prompt = (
-        f"You are the creative science director for the original physics & math art YouTube Shorts channel '{config.CHANNEL_NAME}' ({config.CHANNEL_HANDLE}).\n"
+
+    system_msg = (
+        f"You are the creative director for the visual physics YouTube Shorts channel '{config.CHANNEL_NAME}' ({config.CHANNEL_HANDLE}).\n"
+        "Return ONLY one valid JSON object with keys: top_hook, end_prompt, pinned_comment, description_lead.\n"
+        "CRITICAL RULES:\n"
+        "- Clean ASCII English only (no emojis in top_hook/end_prompt, no markdown).\n"
+        "- top_hook: 4 to 6 punchy words (max 36 chars) using concrete numbers or instant visual curiosity (like '397 spheres. Watch chaos dissolve.' or 'Straight lines creating pure curves').\n"
+        "- NEVER use boring coding or textbook phrases like 'coded from scratch', 'reflection law', 'in Python', 'equation', 'formula', or 'tutorial' in top_hook.\n"
+        "- end_prompt: 4 to 7 crisp words (max 40 chars) encouraging a replay or timestamp comment.\n"
+        "- pinned_comment: 1 short natural English question (max 140 chars) about the visual moment.\n"
+        "- description_lead: 2 short original sentences explaining the real physics/math beauty shown.\n"
+        f"- NEVER use any of these phrases: {banned}."
+    )
+
+    user_msg = (
         f"Simulation: {engine['name']} (science: {engine.get('science_tag', '')}, variant: {variant}, colors: {palette_name}, seamless_loop={engine.get('is_loop')}).\n"
         f"Concept: {engine['concept']}\n"
         f"{guidance_line}"
-        f"Already used titles (DO NOT repeat or paraphrase closely): {recent_list}\n"
-        f"STRICT ORIGINALITY RULE: NEVER imitate other channels and NEVER use any of these phrases: {banned}.\n"
-        "Invent fresh, intriguing, educational-yet-minimalist copy in clean ASCII English (no emojis in top_hook/end_prompt).\n"
-        "Return ONLY valid JSON:\n"
-        "{\n"
-        '  "top_hook": "4 to 6 crisp words (max 36 chars) sparking instant curiosity",\n'
-        '  "end_prompt": "4 to 7 crisp words (max 40 chars) encouraging a replay or comment",\n'
-        '  "pinned_comment": "1 short friendly question asking viewers about the science moment or next simulation",\n'
-        '  "description_lead": "2 short original educational sentences explaining the physics/math law behind this simulation"\n'
-        "}"
+        f"Do NOT repeat or closely paraphrase these already-used titles: {recent_list}"
     )
 
     headers = {
         "Authorization": f"Bearer {config.GROQ_API_KEY}",
         "Content-Type": "application/json",
     }
-    for model_name in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+    for model_name in _discover_groq_models(headers):
         try:
             resp = requests.post(
                 GROQ_CHAT_URL,
                 headers=headers,
                 json={
                     "model": model_name,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.88,
+                    "messages": [
+                        {"role": "system", "content": system_msg},
+                        {"role": "user", "content": user_msg},
+                    ],
+                    "temperature": 0.82,
+                    "max_tokens": 450,
                     "response_format": {"type": "json_object"},
                 },
                 timeout=20,
             )
             if resp.status_code != 200:
                 continue
-            raw = resp.json()["choices"][0]["message"]["content"]
+            raw = re.sub(
+                r"<think>.*?</think>",
+                "",
+                resp.json()["choices"][0]["message"]["content"],
+                flags=re.S | re.I,
+            )
             s, e = raw.find("{"), raw.rfind("}")
             if s == -1 or e <= s:
                 continue
-            parsed = json.loads(raw[s:e + 1])
+            parsed = json.loads(raw[s:e + 1], strict=False)
 
             top_hook = _clean_ascii(parsed.get("top_hook"), 38)
             end_prompt = _clean_ascii(parsed.get("end_prompt"), 42)
@@ -357,12 +467,13 @@ def _invent_copy_with_groq(
             lead = _clean_ascii(parsed.get("description_lead"), 260)
 
             if (
-                len(top_hook.split()) >= 3
+                _is_high_retention_hook(top_hook)
                 and len(end_prompt.split()) >= 3
+                and len(pinned.split()) >= 5
                 and top_hook.lower() not in used_titles
                 and _is_original_text(f"{top_hook} {end_prompt} {pinned} {lead}")
             ):
-                print(f"[Brain] Invented original scientific copy via Groq ({model_name}).")
+                print(f"[Brain] Invented high-retention copy via Groq ({model_name}).")
                 return {
                     "top_hook": top_hook,
                     "end_prompt": end_prompt,
@@ -377,13 +488,14 @@ def _invent_copy_with_groq(
 def _pick_fresh_combo(history: list, exclude_engine_ids: set = None, strategy: dict = None) -> tuple:
     """
     ذاكرة صارمة ضد التكرار (Anti-Repetition Memory v2 + Stage 3 Guidance):
-    1) تمنع إعادة أي محرك قبل استكمال جميع المحركات التسعة الأخرى (حماية YPP).
-    2) تعطي أولوية للمحركات العلمية الجديدة الأربع التي لم تُعرض بعد.
-    3) تستفيد من توجيهات Stage 3 فقط ضمن المحركات والألوان غير المكررة.
+    1) تمنع إعادة أي محرك قبل استكمال بقية المحركات (حماية YPP).
+    2) تعطي أولوية للمحركات العلمية الجديدة التي لم تُعرض بعد.
+    3) تستفيد من توجيهات Stage 3 (تعزيز الفائزين وتأجيل المتعثرين مؤقتاً) دون كسر التنوع.
     """
     exclude_ids = set(exclude_engine_ids or set())
     strategy = strategy or {}
     boosted_eng_ids = set(strategy.get("boosted_engines") or [])
+    watch_eng_ids = set(strategy.get("watch_engines") or [])
     boosted_pal_ids = set(strategy.get("boosted_palettes") or [])
 
     all_engines = list(config.SPEC["engines"])
@@ -408,12 +520,16 @@ def _pick_fresh_combo(history: list, exclude_engine_ids: set = None, strategy: d
         if not fresh_engines:
             last_eng = str(history[-1].get("engine_id") or "") if history else ""
             fresh_engines = [e for e in eligible if e["id"] != last_eng] or eligible
-        boosted_fresh = [e for e in fresh_engines if e["id"] in boosted_eng_ids]
-        if boosted_fresh and random.random() < 0.65:
+
+        non_watch_fresh = [e for e in fresh_engines if e["id"] not in watch_eng_ids]
+        candidate_pool = non_watch_fresh or fresh_engines
+
+        boosted_fresh = [e for e in candidate_pool if e["id"] in boosted_eng_ids]
+        if boosted_fresh and random.random() < 0.70:
             chosen_engine = random.choice(boosted_fresh)
             print(f"[Brain] Stage 3 Boost applied safely (diversity preserved): '{chosen_engine['id']}'.")
         else:
-            chosen_engine = random.choice(fresh_engines)
+            chosen_engine = random.choice(candidate_pool)
 
     seen_combos = set()
     for h in history:
@@ -482,7 +598,10 @@ def create_audited_episode(exclude_engine_ids: set = None) -> dict:
     )
     local_bank = _LOCAL_CREATIVE_COPY.get(engine["id"], _LOCAL_CREATIVE_COPY["harmonic_hex_prism"])
 
-    fresh_local_hooks = [h for h in local_bank["hooks"] if h.lower() not in used_titles] or local_bank["hooks"]
+    fresh_local_hooks = [
+        h for h in local_bank["hooks"]
+        if h.lower() not in used_titles and _is_high_retention_hook(h)
+    ] or local_bank["hooks"]
     top_hook = ai_copy.get("top_hook") or rng.choice(fresh_local_hooks)
     end_prompt = ai_copy.get("end_prompt") or rng.choice(local_bank["end_prompts"])
     pinned_comment = ai_copy.get("pinned_comment") or rng.choice(local_bank["comments"])
