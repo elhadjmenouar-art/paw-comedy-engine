@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-07T03:29:14Z",
-  "ai_source": "groq:allam-2-7b",
+  "updated_at_utc": "2026-12-07T18:23:44Z",
+  "ai_source": "groq:openai/gpt-oss-120b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
     "quantum_bounce_chamber",
@@ -8,9 +8,10 @@
     "fractal_polygon_dive"
   ],
   "watch_engines": [
-    "harmonic_dna_ribbon",
     "optical_caustics_chamber",
-    "ellipse_focal_convergence"
+    "harmonic_dna_ribbon",
+    "ellipse_focal_convergence",
+    "chaos_butterfly_pendulums"
   ],
   "boosted_palettes": [
     "arctic_neon",
@@ -18,16 +19,19 @@
     "plasma_lime"
   ],
   "best_hour_utc": 22,
-  "title_guidance": ".",
+  "hours_since_last_publish": 4.4,
+  "published_last_24h": 1,
+  "cooldown_recommended": false,
+  "title_guidance": "Craft punchy titles with numbers & vivid visual hooks, avoid school or coding jargon, keep under 5 words.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
-    "subscribers": 6,
-    "total_views": 4237,
-    "video_count": 5
+    "subscribers": 7,
+    "total_views": 4314,
+    "video_count": 7
   },
-  "avg_views": 721.0,
-  "median_views": 627.0,
+  "avg_views": 627.7,
+  "median_views": 32,
   "queue_count": 1,
   "alerts": []
 }
