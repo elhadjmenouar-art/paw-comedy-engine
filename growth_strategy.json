@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-06T11:35:04Z",
-  "ai_source": "groq:openai/gpt-oss-20b",
+  "updated_at_utc": "2026-12-07T03:29:14Z",
+  "ai_source": "groq:allam-2-7b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
     "quantum_bounce_chamber",
@@ -8,7 +8,9 @@
     "fractal_polygon_dive"
   ],
   "watch_engines": [
-    "harmonic_dna_ribbon"
+    "harmonic_dna_ribbon",
+    "optical_caustics_chamber",
+    "ellipse_focal_convergence"
   ],
   "boosted_palettes": [
     "arctic_neon",
@@ -16,16 +18,16 @@
     "plasma_lime"
   ],
   "best_hour_utc": 22,
-  "title_guidance": "Use short, action oriented titles with a clear benefit, e.g., 'Watch 397 Spheres Turn Chaos into Order!'",
+  "title_guidance": ".",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
-    "subscribers": 4,
-    "total_views": 4197,
-    "video_count": 4
+    "subscribers": 6,
+    "total_views": 4237,
+    "video_count": 5
   },
-  "avg_views": 1058.5,
-  "median_views": 1258.0,
+  "avg_views": 721.0,
+  "median_views": 627.0,
   "queue_count": 1,
   "alerts": []
 }
