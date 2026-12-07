@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-07T18:23:44Z",
-  "ai_source": "groq:openai/gpt-oss-120b",
+  "updated_at_utc": "2026-12-07T23:49:46Z",
+  "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
     "quantum_bounce_chamber",
@@ -19,19 +19,19 @@
     "plasma_lime"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 4.4,
+  "hours_since_last_publish": 9.8,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Craft punchy titles with numbers & vivid visual hooks, avoid school or coding jargon, keep under 5 words.",
+  "title_guidance": "Use visual contrast and specific numbers (e.g., '100 Lines') to promise a satisfying transformation without using coding or math terms.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 7,
-    "total_views": 4314,
+    "total_views": 4362,
     "video_count": 7
   },
-  "avg_views": 627.7,
-  "median_views": 32,
+  "avg_views": 628.9,
+  "median_views": 33,
   "queue_count": 1,
   "alerts": []
 }
