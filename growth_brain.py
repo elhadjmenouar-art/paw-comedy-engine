@@ -17,6 +17,77 @@ STRATEGY_FILE = "growth_strategy.json"
 REPORT_FILE = "growth_report.md"
 QUEUE_DIR = "Ready_To_Publish"
 
+_BANNED_MODEL_SUBSTRINGS = (
+    "whisper",
+    "guard",
+    "safeguard",
+    "orpheus",
+    "playai",
+    "tts",
+    "stt",
+    "audio",
+    "speech",
+    "vision",
+    "embed",
+    "rerank",
+    "moderation",
+    "compound",
+    "allam",
+    "distil",
+    "gpt-oss-20b",
+)
+
+_PREFERRED_MODELS = (
+    "openai/gpt-oss-120b",
+    "moonshotai/kimi-k2-instruct-0905",
+    "moonshotai/kimi-k2-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "qwen/qwen3-32b",
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
+)
+
+_PROMPT_LEAK_MARKERS = (
+    "underperforming_video",
+    "pinned_comment",
+    "pinned comment",
+    "title_guidance",
+    "diagnosis_ar",
+    "community_poll",
+    "rescue_title",
+    "suggested_replies",
+    "max 130",
+    "max 140",
+    "max 95",
+    "max 50",
+    "max 45",
+    "option 1",
+    "return only",
+    "valid json",
+    "what stage 1 should",
+    "higher-retention titles based on",
+    "short warm human",
+    "ماكس",
+    "كعلامات",
+    "غير فارغ",
+    "تقترح عنوان",
+    "تحليل قصير باللغة العربية",
+    "أسئلة جذابة باللغة",
+    "لوضعها كعلامات",
+    "رد دافئ وإنساني",
+)
+
+_BORING_TITLE_PHRASES = (
+    "coded from scratch",
+    "reflection law",
+    "in python",
+    "tutorial",
+    "equation",
+    "formula",
+    "algorithm",
+)
+
 
 def _load_json(path: str, default):
     if not os.path.exists(path):
@@ -58,6 +129,29 @@ def _parse_iso_dt(iso_str: str):
         return datetime.datetime.fromisoformat(str(iso_str).replace("Z", "+00:00"))
     except Exception:
         return None
+
+
+def _has_arabic(text: str) -> bool:
+    return bool(re.search(r"[\u0600-\u06FF]", str(text or "")))
+
+
+def _has_prompt_leak(text: str) -> bool:
+    low = str(text or "").lower()
+    return any(m in low for m in _PROMPT_LEAK_MARKERS)
+
+
+def _is_clean_english(text: str, min_words: int = 3, max_len: int = 165) -> bool:
+    s = str(text or "").strip()
+    if not s or len(s) > max_len or _has_arabic(s) or _has_prompt_leak(s):
+        return False
+    ascii_words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", s)
+    return len(ascii_words) >= min_words
+
+
+def _strip_thinking_tags(raw: str) -> str:
+    txt = str(raw or "")
+    txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S | re.I)
+    return txt.strip()
 
 
 # ==============================================================================
@@ -168,8 +262,10 @@ def fetch_youtube_channel_data(api_key: str, handle: str) -> dict:
                     "engagement_pct": eng_rate,
                 })
 
+    videos.sort(key=lambda x: x["age_hours"])
+
     recent_comments = []
-    for v in videos[:4]:
+    for v in videos[:5]:
         if v["comments_count"] <= 0:
             continue
         try:
@@ -210,7 +306,7 @@ def fetch_youtube_channel_data(api_key: str, handle: str) -> dict:
 
 
 # ==============================================================================
-# 2. التحليل العلمي وربط الفيديوهات بذاكرة المحركات + فحص الأعطال (Watchdog)
+# 2. التحليل العلمي وربط الفيديوهات بذاكرة المحركات + فحص الأعطال والتكدّس
 # ==============================================================================
 def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> dict:
     valid_engines = {e["id"]: e for e in spec.get("engines", []) if e.get("id")}
@@ -275,43 +371,56 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
     boosted_engines = [
         e["engine_id"]
         for e in engine_ranking
-        if e["avg_views"] >= max(200.0, median_views * 0.9)
+        if e["avg_views"] >= max(250.0, median_views * 0.9)
     ][:3]
 
     watch_engines = [
         e["engine_id"]
         for e in engine_ranking
         if e["avg_views"] < max(120.0, median_views * 0.35)
-    ][:3]
+    ][:4]
 
     boosted_palettes = [
         p["palette_id"]
         for p in palette_ranking
-        if p["avg_views"] >= max(200.0, median_views * 0.9)
+        if p["avg_views"] >= max(250.0, median_views * 0.9)
     ][:3]
 
     top_videos = sorted(enriched, key=lambda x: x["views"], reverse=True)[:3]
     underperforming = [
         v for v in enriched
-        if v["age_hours"] >= 36.0 and v["views"] < max(150, int(median_views * 0.35))
-    ][:2]
+        if v["age_hours"] >= 30.0 and v["views"] < max(120, int(median_views * 0.35))
+    ][:3]
 
+    # فحص تكدّس النشر (Cooldown) وحالة الطابور
     queued_mp4s = sorted(glob.glob(os.path.join(QUEUE_DIR, "*.mp4"))) if os.path.isdir(QUEUE_DIR) else []
     queue_count = len(queued_mp4s)
     alerts = []
 
+    hours_since_last_publish = round(enriched[0]["age_hours"], 1) if enriched else None
+    published_last_24h = sum(1 for v in enriched if v["age_hours"] <= 24.0)
+    recent_stalled_streak = sum(1 for v in enriched[:3] if v["views"] < 100 and v["age_hours"] >= 12.0)
+    cooldown_recommended = (published_last_24h >= 2) or (recent_stalled_streak >= 3)
+
     if yt_data.get("error"):
         alerts.append(f"تعذر قراءة بيانات يوتيوب: {yt_data['error']}")
+    if published_last_24h >= 2:
+        alerts.append(
+            f"رصد تكدّس نشر ({published_last_24h} فيديوهات خلال 24 ساعة) — التزم بفيديو واحد يومياً دون تشغيل يدوي لتفادي تهدئة Shorts."
+        )
+    elif recent_stalled_streak >= 3:
+        alerts.append(
+            "آخر 3 فيديوهات توقفت دون 100 مشاهدة — القناة في تهدئة خوارزمية مؤقتة؛ حافظ على فيديو واحد يومياً فقط دون حذف أي فيديو."
+        )
+
     if queue_count == 0:
         alerts.append("مجلد Ready_To_Publish فارغ حالياً — راجع سجل Stage 1 للتأكد من عدم تعثر الإنتاج.")
-    elif queue_count >= 3:
+    elif queue_count >= 4:
         alerts.append(f"مجلد Ready_To_Publish ممتلئ ({queue_count} فيديوهات) — راجع سجل Stage 2 للتأكد من سحب Buffer.")
 
-    if enriched:
-        newest_age = min(v["age_hours"] for v in enriched)
-        if newest_age > 54.0:
-            alerts.append(f"مرّ {int(newest_age)} ساعة منذ آخر فيديو منشور على يوتيوب — تحقق من جدولة Stage 2 وBuffer.")
-    elif not yt_data.get("error"):
+    if enriched and hours_since_last_publish is not None and hours_since_last_publish > 54.0:
+        alerts.append(f"مرّ {int(hours_since_last_publish)} ساعة منذ آخر فيديو منشور على يوتيوب — تحقق من جدولة Stage 2 وBuffer.")
+    elif not enriched and not yt_data.get("error"):
         alerts.append("لم يتم العثور على فيديوهات منشورة على القناة بعد.")
 
     best_hour_utc = None
@@ -330,6 +439,9 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
         "top_videos": top_videos,
         "underperforming": underperforming,
         "best_hour_utc": best_hour_utc,
+        "hours_since_last_publish": hours_since_last_publish,
+        "published_last_24h": published_last_24h,
+        "cooldown_recommended": cooldown_recommended,
         "queue_count": queue_count,
         "queued_files": [os.path.basename(p) for p in queued_mp4s],
         "alerts": alerts,
@@ -338,44 +450,79 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
 
 
 # ==============================================================================
-# 3. العقل الترويجي الذكي عبر Groq (اكتشاف تلقائي للنماذج المتاحة + fallback آمن)
+# 3. العقل الترويجي الذكي عبر Groq + بوابة فحص جودة صارمة (Anti-Hallucination)
 # ==============================================================================
 def _discover_groq_models(headers: dict) -> list:
-    preferred = [
-        "llama-3.3-70b-versatile",
-        "llama-3.1-8b-instant",
-        "qwen/qwen3-32b",
-        "moonshotai/kimi-k2-instruct",
-        "gemma2-9b-it",
-    ]
     discovered = []
     try:
         r = requests.get(GROQ_MODELS_URL, headers=headers, timeout=15)
         if r.status_code == 200:
             data = r.json().get("data") or []
-            available_ids = [
-                str(m.get("id") or "")
-                for m in data
-                if m.get("id")
-                and "whisper" not in str(m.get("id")).lower()
-                and "guard" not in str(m.get("id")).lower()
-            ]
-            for p in preferred:
-                if p in available_ids and p not in discovered:
-                    discovered.append(p)
-            for aid in available_ids:
-                if aid not in discovered:
-                    discovered.append(aid)
-    except Exception:
-        pass
+            available = []
+            for m in data:
+                mid = str(m.get("id") or "").strip()
+                low = mid.lower()
+                if not mid:
+                    continue
+                if any(bad in low for bad in _BANNED_MODEL_SUBSTRINGS):
+                    continue
+                available.append(mid)
 
-    for p in preferred:
-        if p not in discovered:
-            discovered.append(p)
+            for pref in _PREFERRED_MODELS:
+                if pref in available and pref not in discovered:
+                    discovered.append(pref)
+            for mid in available:
+                if mid not in discovered:
+                    discovered.append(mid)
+    except Exception as ex:
+        print(f"[Stage 3 Groq] Model discovery warning: {str(ex)[:110]}", flush=True)
+
+    if not discovered:
+        discovered = list(_PREFERRED_MODELS[:4])
+    print(f"[Stage 3 Groq] Candidate chat models: {discovered[:5]}", flush=True)
     return discovered[:5]
 
 
-def _call_groq_json(groq_key: str, prompt: str) -> tuple:
+def _validate_coaching_payload(parsed: dict, has_underperforming: bool) -> tuple:
+    if not isinstance(parsed, dict):
+        return False, "response is not a JSON object"
+
+    diag = str(parsed.get("diagnosis_ar") or "").strip()
+    if len(diag) < 35 or not _has_arabic(diag) or _has_prompt_leak(diag):
+        return False, "diagnosis_ar failed Arabic/anti-leak check"
+
+    guidance = str(parsed.get("title_guidance_en") or "").strip()
+    if not _is_clean_english(guidance, min_words=4, max_len=165):
+        return False, "title_guidance_en failed clean-English check"
+
+    pinned = str(parsed.get("pinned_comment_en") or "").strip()
+    if not _is_clean_english(pinned, min_words=5, max_len=165):
+        return False, "pinned_comment_en failed clean-English check"
+
+    poll = parsed.get("community_poll")
+    if not isinstance(poll, dict):
+        return False, "community_poll missing"
+    q_en = str(poll.get("question_en") or "").strip()
+    opts = poll.get("options_en")
+    if not _is_clean_english(q_en, min_words=4, max_len=115) or not isinstance(opts, list) or len(opts) < 2:
+        return False, "community_poll failed clean-English check"
+    for opt in opts[:4]:
+        if not _is_clean_english(str(opt), min_words=2, max_len=55):
+            return False, "community_poll option failed clean-English check"
+
+    if has_underperforming:
+        rescue = str(parsed.get("rescue_title_en") or "").strip()
+        low_r = rescue.lower()
+        if (
+            not _is_clean_english(rescue, min_words=3, max_len=58)
+            or any(b in low_r for b in _BORING_TITLE_PHRASES)
+        ):
+            return False, "rescue_title_en failed quality check"
+
+    return True, "ok"
+
+
+def _call_groq_validated(groq_key: str, system_msg: str, user_msg: str, has_underperforming: bool) -> tuple:
     headers = {
         "Authorization": f"Bearer {groq_key}",
         "Content-Type": "application/json",
@@ -386,35 +533,44 @@ def _call_groq_json(groq_key: str, prompt: str) -> tuple:
         for use_json_mode in (True, False):
             payload = {
                 "model": model_name,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.72,
+                "messages": [
+                    {"role": "system", "content": system_msg},
+                    {"role": "user", "content": user_msg},
+                ],
+                "temperature": 0.65,
+                "max_tokens": 900,
             }
             if use_json_mode:
                 payload["response_format"] = {"type": "json_object"}
 
             try:
-                r = requests.post(GROQ_CHAT_URL, headers=headers, json=payload, timeout=25)
+                r = requests.post(GROQ_CHAT_URL, headers=headers, json=payload, timeout=28)
                 if r.status_code != 200:
-                    err_snippet = (r.text or "").replace("\n", " ")[:160]
+                    err_snippet = (r.text or "").replace("\n", " ")[:150]
                     print(
                         f"[Stage 3 Groq] HTTP {r.status_code} ({model_name}, json_mode={use_json_mode}): {err_snippet}",
                         flush=True,
                     )
                     if r.status_code in (401, 403, 429):
                         return None, ""
-                    if r.status_code == 404:
+                    if r.status_code in (400, 404) and not use_json_mode:
                         break
                     continue
 
-                raw = r.json()["choices"][0]["message"]["content"]
+                raw = _strip_thinking_tags(r.json()["choices"][0]["message"]["content"])
                 s, e = raw.find("{"), raw.rfind("}")
                 if s == -1 or e <= s:
-                    print(f"[Stage 3 Groq] No JSON object found in response ({model_name}).", flush=True)
+                    print(f"[Stage 3 Groq] No JSON found in output ({model_name}).", flush=True)
                     continue
 
                 parsed = json.loads(raw[s:e + 1], strict=False)
-                if isinstance(parsed, dict):
+                ok, reason = _validate_coaching_payload(parsed, has_underperforming)
+                if ok:
                     return parsed, model_name
+                print(
+                    f"[Stage 3 Quality Gate] Rejected {model_name} (json_mode={use_json_mode}): {reason}",
+                    flush=True,
+                )
             except Exception as ex:
                 print(
                     f"[Stage 3 Groq] Exception ({model_name}, json_mode={use_json_mode}): {str(ex)[:140]}",
@@ -424,49 +580,84 @@ def _call_groq_json(groq_key: str, prompt: str) -> tuple:
     return None, ""
 
 
-def generate_growth_coaching(yt_data: dict, analysis: dict, spec: dict) -> dict:
-    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+def _build_local_fallback(analysis: dict, comments: list) -> dict:
+    day_idx = datetime.datetime.now(datetime.timezone.utc).toordinal()
     latest_v = analysis["enriched_videos"][0] if analysis["enriched_videos"] else None
     top_v = analysis["top_videos"][0] if analysis["top_videos"] else None
     under_v = analysis["underperforming"][0] if analysis["underperforming"] else None
-    comments = yt_data.get("recent_comments", [])
 
-    fallback = {
-        "ai_source": "local_fallback",
-        "diagnosis_ar": (
-            f"متوسط مشاهدات القناة حالياً {analysis['avg_views']} مشاهدة. "
-            + (
-                f"أقوى فيديو أداءً هو '{top_v['title']}' بـ {top_v['views']:,} مشاهدة."
-                if top_v
-                else "القناة في مرحلة التأسيس؛ الاستمرارية اليومية وتنويع المحركات هما المفتاح الآن."
-            )
-        ),
-        "title_guidance_en": "Lead with crisp numbers or concrete geometry contrast in under 36 chars (e.g. '1,000 rays', '375 orbs').",
-        "pinned_comment_en": (
-            "At what exact second did the pattern lock into place for you? Drop the timestamp below!"
-            if not latest_v
-            else f"Which moment in '{latest_v['title'][:32]}' looked most satisfying to you? Drop the timestamp!"
-        ),
-        "community_poll": {
-            "question_en": "Which CortexLab physics simulation should we code next?",
+    if analysis["cooldown_recommended"]:
+        diag = (
+            f"أقوى فيديوهاتك حققت {top_v['views']:,} مشاهدة ({top_v['engine_id']}) بفضل العناوين البصرية الواضحة، "
+            "بينما هبطت آخر الفيديوهات بسبب تكدّس النشر وضعف بعض العناوين التقنية. "
+            "تم توجيه Stage 1 لاعتماد عناوين أرقام وفضول بصري فقط مع الالتزام بفيديو واحد يومياً لتجاوز التهدئة."
+            if top_v
+            else "تم رصد تكدّس نشر مؤقت؛ التزم بفيديو واحد يومياً وسيواصل Stage 1 التركيز على العناوين البصرية السريعة."
+        )
+    else:
+        diag = (
+            f"متوسط مشاهدات القناة حالياً {analysis['avg_views']} مشاهدة، ويتصدر فيديو '{top_v['title']}' بـ {top_v['views']:,} مشاهدة. "
+            "يواصل Stage 1 تعزيز أنماط المحركات الأنجح مع حماية التنوع ومنع العناوين المدرسية لرفع نسبة البقاء."
+            if top_v
+            else "القناة في مرحلة التأسيس؛ الاستمرارية اليومية بفيديو واحد وعناوين الأرقام الواضحة هي المفتاح الآن."
+        )
+
+    pinned_bank = [
+        "At what exact second did the pattern lock into place for you? Drop the timestamp!",
+        "Did you expect the motion to converge like that? Tell us which second hit best!",
+        "Which visual moment looked cleanest to you — the start or the final reveal?",
+    ]
+    rescue_bank = [
+        "1,000 light beams trapped in one circle",
+        "Watch 48 glowing orbs twist into 3D order",
+        "375 orbs hit the exact same spot",
+    ]
+    poll_bank = [
+        {
+            "question_en": "Which visual physics challenge should we run next?",
             "options_en": [
-                "2,500 Optical Laser Caustics",
-                "Triple Chaos Pendulum",
-                "Fibonacci Spiral Galaxy",
-                "500 Orbs Ellipse Reflection",
+                "2,500 Glowing Laser Reflections",
+                "120 Chaos Double Pendulums",
+                "500 Orbs One Focal Point",
+                "Hex Crystal 500 Spheres",
             ],
         },
-        "rescue_title_en": "Watch pure math bend 3D waves #shorts" if under_v else "",
+        {
+            "question_en": "Which Shorts style do you enjoy watching most?",
+            "options_en": [
+                "Seamless Hypnotic Loops",
+                "Chaos Exploding From Order",
+                "Glowing Light Reflections",
+                "Growing Orb Arena Speedup",
+            ],
+        },
+    ]
+
+    return {
+        "ai_source": "local_fallback",
+        "diagnosis_ar": diag,
+        "title_guidance_en": "Lead with exact numbers and visual curiosity under 36 chars; never use tech or school words.",
+        "pinned_comment_en": pinned_bank[day_idx % len(pinned_bank)],
+        "community_poll": poll_bank[day_idx % len(poll_bank)],
+        "rescue_title_en": rescue_bank[day_idx % len(rescue_bank)] if under_v else "",
         "suggested_replies": [
             {
                 "author": c["author"],
                 "comment": c["text"],
-                "reply_en": "Thanks for watching! We code every simulation from scratch in Python — what physics law should we test next?",
+                "reply_en": "Glad you caught that! Which visual physics challenge should we run next on CortexLab?",
             }
             for c in comments[:3]
         ],
     }
 
+
+def generate_growth_coaching(yt_data: dict, analysis: dict, spec: dict) -> dict:
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    latest_v = analysis["enriched_videos"][0] if analysis["enriched_videos"] else None
+    under_v = analysis["underperforming"][0] if analysis["underperforming"] else None
+    comments = yt_data.get("recent_comments", [])
+
+    fallback = _build_local_fallback(analysis, comments)
     if not groq_key:
         print("[Stage 3 Groq] GROQ_API_KEY is empty; using local fallback.", flush=True)
         return fallback
@@ -475,6 +666,8 @@ def generate_growth_coaching(yt_data: dict, analysis: dict, spec: dict) -> dict:
         "channel": yt_data.get("channel", {}),
         "avg_views": analysis["avg_views"],
         "median_views": analysis["median_views"],
+        "published_last_24h": analysis["published_last_24h"],
+        "cooldown_recommended": analysis["cooldown_recommended"],
         "top_videos": [
             {"title": v["title"], "views": v["views"], "engine": v["engine_id"], "likes": v["likes"]}
             for v in analysis["top_videos"]
@@ -489,63 +682,77 @@ def generate_growth_coaching(yt_data: dict, analysis: dict, spec: dict) -> dict:
             if under_v
             else None
         ),
-        "engine_ranking": analysis["engine_ranking"][:5],
+        "engine_ranking": analysis["engine_ranking"][:6],
         "recent_viewer_comments": comments[:3],
     }
 
-    prompt = (
-        "You are the YouTube Shorts Growth Strategist for 'CortexLab' (@CortexLabYT), "
-        "a 100% original Python physics & math visual simulation channel.\n"
-        f"Live Analytics Data:\n{json.dumps(compact_context, ensure_ascii=False)}\n\n"
-        "Return ONLY a single valid JSON object (no markdown fences) with these exact keys:\n"
-        "{\n"
-        '  "diagnosis_ar": "2 to 3 crisp, practical Arabic sentences analyzing what succeeded, why any video stalled, and what Stage 1 should optimize next.",\n'
-        '  "title_guidance_en": "1 short English instruction (max 140 chars) for Stage 1 to write higher-retention titles based on top winners.",\n'
-        '  "pinned_comment_en": "1 short engaging English question (max 135 chars) to pin on the latest video to boost comments & loop watch-time.",\n'
-        '  "community_poll": {\n'
-        '    "question_en": "Short intriguing English poll question for YouTube Posts tab (max 95 chars)",\n'
-        '    "options_en": ["Option 1 (max 45 chars)", "Option 2", "Option 3", "Option 4"]\n'
-        '  },\n'
-        '  "rescue_title_en": "If underperforming_video is not null, suggest 1 stronger curiosity-driven English Shorts title (max 50 chars), else empty string",\n'
-        '  "suggested_replies": [{"author": "...", "comment": "...", "reply_en": "Short warm human English reply (max 130 chars)"}]\n'
-        "}\n"
-        "Strict rules: 100% YPP-safe, zero spam, natural scientific curiosity."
+    system_msg = (
+        "You are a senior YouTube Shorts Growth Strategist for CortexLab (@CortexLabYT), "
+        "a visual physics and geometry simulation channel.\n"
+        "You MUST respond with ONE valid JSON object only, with NO markdown fences and NO extra text.\n"
+        "CRITICAL RULE: Write REAL finished analysis and copy based on the numbers given. "
+        "NEVER echo, paraphrase, or translate these instructions into the JSON values.\n"
+        "Required JSON keys:\n"
+        "- diagnosis_ar: 2 to 3 concrete sentences in natural Arabic referencing the actual channel view numbers, "
+        "winning engines, why stalled videos dropped, and what Stage 1 should prioritize.\n"
+        "- title_guidance_en: 1 concise English rule (under 140 chars) for Stage 1 to write punchy visual-curiosity titles with numbers and zero school/coding jargon.\n"
+        "- pinned_comment_en: 1 natural English question (under 135 chars) tailored to latest_video to spark comments and replays.\n"
+        "- community_poll: object with question_en (English, under 95 chars) and options_en (array of 4 short English choices, each under 45 chars).\n"
+        "- rescue_title_en: if underperforming_video is present, 1 punchy visual English Shorts title (under 46 chars, no coding/school words); otherwise empty string.\n"
+        "- suggested_replies: array of objects {author, comment, reply_en} with short warm natural English replies (under 130 chars) for each item in recent_viewer_comments."
     )
 
-    parsed, used_model = _call_groq_json(groq_key, prompt)
+    user_msg = (
+        "Analyze this live CortexLabYT performance snapshot and produce the JSON strategy object:\n"
+        + json.dumps(compact_context, ensure_ascii=False)
+    )
+
+    parsed, used_model = _call_groq_validated(
+        groq_key,
+        system_msg,
+        user_msg,
+        has_underperforming=bool(under_v),
+    )
     if not parsed:
-        print("[Stage 3 Brain] Falling back to local coaching bank.", flush=True)
+        print("[Stage 3 Brain] All Groq models failed Quality Gate; using verified local coaching bank.", flush=True)
         return fallback
 
     out = dict(fallback)
     out["ai_source"] = f"groq:{used_model}"
-    if str(parsed.get("diagnosis_ar") or "").strip():
-        out["diagnosis_ar"] = str(parsed["diagnosis_ar"]).strip()[:450]
-    if str(parsed.get("title_guidance_en") or "").strip():
-        out["title_guidance_en"] = re.sub(r"[^\x20-\x7E]", " ", str(parsed["title_guidance_en"])).strip()[:160]
-    if str(parsed.get("pinned_comment_en") or "").strip():
-        out["pinned_comment_en"] = str(parsed["pinned_comment_en"]).strip()[:160]
-    poll = parsed.get("community_poll")
-    if isinstance(poll, dict) and poll.get("question_en") and isinstance(poll.get("options_en"), list) and len(poll["options_en"]) >= 2:
-        out["community_poll"] = {
-            "question_en": str(poll["question_en"]).strip()[:110],
-            "options_en": [str(x).strip()[:55] for x in poll["options_en"][:4]],
-        }
-    if under_v and str(parsed.get("rescue_title_en") or "").strip():
-        out["rescue_title_en"] = str(parsed["rescue_title_en"]).strip()[:60]
-    if isinstance(parsed.get("suggested_replies"), list) and parsed["suggested_replies"]:
+    out["diagnosis_ar"] = str(parsed["diagnosis_ar"]).strip()[:450]
+    out["title_guidance_en"] = re.sub(r"[^\x20-\x7E]", " ", str(parsed["title_guidance_en"])).strip()[:160]
+    out["pinned_comment_en"] = re.sub(r"[^\x20-\x7E]", " ", str(parsed["pinned_comment_en"])).strip()[:160]
+
+    poll = parsed["community_poll"]
+    out["community_poll"] = {
+        "question_en": re.sub(r"[^\x20-\x7E]", " ", str(poll["question_en"])).strip()[:110],
+        "options_en": [
+            re.sub(r"[^\x20-\x7E]", " ", str(x)).strip()[:52]
+            for x in poll["options_en"][:4]
+        ],
+    }
+
+    if under_v:
+        out["rescue_title_en"] = re.sub(r"[^\x20-\x7E]", " ", str(parsed.get("rescue_title_en") or "")).strip()[:56]
+    else:
+        out["rescue_title_en"] = ""
+
+    raw_reps = parsed.get("suggested_replies")
+    if isinstance(raw_reps, list) and raw_reps:
         clean_rep = []
-        for rep in parsed["suggested_replies"][:3]:
-            if isinstance(rep, dict) and rep.get("reply_en"):
-                clean_rep.append({
-                    "author": str(rep.get("author", "Viewer"))[:35],
-                    "comment": str(rep.get("comment", ""))[:120],
-                    "reply_en": str(rep.get("reply_en", "")).strip()[:160],
-                })
+        for rep in raw_reps[:3]:
+            if isinstance(rep, dict):
+                r_en = str(rep.get("reply_en") or "").strip()
+                if _is_clean_english(r_en, min_words=4, max_len=160):
+                    clean_rep.append({
+                        "author": str(rep.get("author", "Viewer"))[:35],
+                        "comment": str(rep.get("comment", ""))[:120],
+                        "reply_en": re.sub(r"[^\x20-\x7E]", " ", r_en).strip()[:155],
+                    })
         if clean_rep:
             out["suggested_replies"] = clean_rep
 
-    print(f"[Stage 3 Brain] Coaching generated via Groq ({used_model}).", flush=True)
+    print(f"[Stage 3 Brain] Verified coaching generated via Groq ({used_model}).", flush=True)
     return out
 
 
@@ -562,6 +769,9 @@ def save_strategy_and_report(yt_data: dict, analysis: dict, coaching: dict):
         "watch_engines": analysis["watch_engines"],
         "boosted_palettes": analysis["boosted_palettes"],
         "best_hour_utc": analysis["best_hour_utc"],
+        "hours_since_last_publish": analysis["hours_since_last_publish"],
+        "published_last_24h": analysis["published_last_24h"],
+        "cooldown_recommended": analysis["cooldown_recommended"],
         "title_guidance": coaching["title_guidance_en"],
         "channel_snapshot": yt_data.get("channel", {}),
         "avg_views": analysis["avg_views"],
@@ -578,12 +788,16 @@ def save_strategy_and_report(yt_data: dict, analysis: dict, coaching: dict):
         f"- AI Source: {coaching.get('ai_source', 'local_fallback')}",
         f"- Subscribers: {ch.get('subscribers', 0)} | Total Views: {ch.get('total_views', 0)} | Videos: {ch.get('video_count', 0)}",
         f"- Queue (`Ready_To_Publish`): {analysis['queue_count']} video(s)",
+        f"- Published in Last 24h: {analysis['published_last_24h']} | Cooldown Recommended: {analysis['cooldown_recommended']}",
         f"- Boosted Engines (sent to Stage 1): {analysis['boosted_engines']}",
         f"- Watch Engines: {analysis['watch_engines']}",
         f"- Alerts: {analysis['alerts'] or 'None (All Healthy)'}",
         "",
         "## Diagnosis",
         coaching["diagnosis_ar"],
+        "",
+        "## Title Guidance for Stage 1",
+        coaching["title_guidance_en"],
         "",
         "## Ready Pinned Comment",
         coaching["pinned_comment_en"],
@@ -617,7 +831,7 @@ def build_telegram_messages(yt_data: dict, analysis: dict, coaching: dict) -> li
     ]
 
     if analysis["alerts"]:
-        parts.append("\n🚨 <b>تنبيهات الأعطال:</b>")
+        parts.append("\n🚨 <b>تنبيهات الأعطال والتكدّس:</b>")
         for al in analysis["alerts"]:
             parts.append(f"• {_esc(al)}")
 
@@ -639,6 +853,8 @@ def build_telegram_messages(yt_data: dict, analysis: dict, coaching: dict) -> li
     parts.append(f"\n🎯 <b>تشخيص العقل وتوجيه Stage 1:</b>\n{_esc(coaching['diagnosis_ar'])}")
     if analysis["boosted_engines"]:
         parts.append(f"🚀 <b>المحركات المعزَّزة (مع حماية التنوع):</b> <code>{_esc(', '.join(analysis['boosted_engines']))}</code>")
+    if analysis["watch_engines"]:
+        parts.append(f"🔎 <b>محركات تحت المراقبة والتحسين:</b> <code>{_esc(', '.join(analysis['watch_engines']))}</code>")
 
     latest_v = analysis["enriched_videos"][0] if analysis["enriched_videos"] else None
     latest_lbl = f" ({_esc(latest_v['title'][:36])})" if latest_v else ""
