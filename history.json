@@ -95,5 +95,20 @@
     "optimal_publish_utc": "2026-12-06T18:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "chaos_butterfly_pendulums_symmetric_split_amber_teal_f_lydian_pent_589481"
+  },
+  {
+    "date": "2026-12-07",
+    "filename": "sim_20261207_000343_growth_resonance_arena.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "growth_resonance_arena",
+    "variant": "hex_expanding_core",
+    "palette_id": "arctic_neon",
+    "instrument": "tactile_pop",
+    "scale_id": "e_minor_pent",
+    "combo_key": "growth_resonance_arena|hex_expanding_core|arctic_neon",
+    "title": "Real gravity inside a crystal arena",
+    "optimal_publish_utc": "2026-12-07T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "growth_resonance_arena_hex_expanding_core_arctic_neon_e_minor_pent_214223"
   }
 ]
