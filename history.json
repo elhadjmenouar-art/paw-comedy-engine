@@ -110,5 +110,20 @@
     "optimal_publish_utc": "2026-12-07T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "growth_resonance_arena_hex_expanding_core_arctic_neon_e_minor_pent_214223"
+  },
+  {
+    "date": "2026-12-08",
+    "filename": "sim_20261208_060346_orbital_constellation_web.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "orbital_constellation_web",
+    "variant": "dual_beam_web",
+    "palette_id": "plasma_lime",
+    "instrument": "crystal_bell",
+    "scale_id": "e_minor_pent",
+    "combo_key": "orbital_constellation_web|dual_beam_web|plasma_lime",
+    "title": "24 orbits. Pure harmonic resonance.",
+    "optimal_publish_utc": "2026-12-08T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "orbital_constellation_web_dual_beam_web_plasma_lime_e_minor_pent_546262"
   }
 ]
