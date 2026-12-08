@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-07T23:49:46Z",
+  "updated_at_utc": "2026-12-08T07:40:51Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -19,19 +19,21 @@
     "plasma_lime"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 9.8,
+  "hours_since_last_publish": 17.6,
   "published_last_24h": 1,
-  "cooldown_recommended": false,
-  "title_guidance": "Use visual contrast and specific numbers (e.g., '100 Lines') to promise a satisfying transformation without using coding or math terms.",
+  "cooldown_recommended": true,
+  "title_guidance": "Use concrete numbers and strong visual verbs like 'dissolve' or 'explode' to promise a specific visual transformation in under 8 words.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 7,
-    "total_views": 4362,
+    "total_views": 4388,
     "video_count": 7
   },
-  "avg_views": 628.9,
-  "median_views": 33,
+  "avg_views": 629.7,
+  "median_views": 39,
   "queue_count": 1,
-  "alerts": []
+  "alerts": [
+    "آخر 3 فيديوهات توقفت دون 100 مشاهدة — القناة في تهدئة خوارزمية مؤقتة؛ حافظ على فيديو واحد يومياً فقط دون حذف أي فيديو."
+  ]
 }
