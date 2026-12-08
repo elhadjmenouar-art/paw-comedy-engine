@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-08T07:40:51Z",
+  "updated_at_utc": "2026-12-08T21:57:07Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -9,31 +9,29 @@
   ],
   "watch_engines": [
     "optical_caustics_chamber",
-    "harmonic_dna_ribbon",
     "ellipse_focal_convergence",
+    "harmonic_dna_ribbon",
     "chaos_butterfly_pendulums"
   ],
   "boosted_palettes": [
-    "arctic_neon",
     "cortex_emerald_cyan",
-    "plasma_lime"
+    "plasma_lime",
+    "arctic_neon"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 17.6,
+  "hours_since_last_publish": 7.9,
   "published_last_24h": 1,
-  "cooldown_recommended": true,
-  "title_guidance": "Use concrete numbers and strong visual verbs like 'dissolve' or 'explode' to promise a specific visual transformation in under 8 words.",
+  "cooldown_recommended": false,
+  "title_guidance": "Use specific counts and visual verbs like 'Watch' or 'See' to create curiosity without using math or coding terms.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
-    "subscribers": 7,
-    "total_views": 4388,
-    "video_count": 7
+    "subscribers": 8,
+    "total_views": 4410,
+    "video_count": 8
   },
-  "avg_views": 629.7,
-  "median_views": 39,
+  "avg_views": 606.2,
+  "median_views": 236.5,
   "queue_count": 1,
-  "alerts": [
-    "آخر 3 فيديوهات توقفت دون 100 مشاهدة — القناة في تهدئة خوارزمية مؤقتة؛ حافظ على فيديو واحد يومياً فقط دون حذف أي فيديو."
-  ]
+  "alerts": []
 }
