@@ -125,5 +125,20 @@
     "optimal_publish_utc": "2026-12-08T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "orbital_constellation_web_dual_beam_web_plasma_lime_e_minor_pent_546262"
+  },
+  {
+    "date": "2026-12-09",
+    "filename": "sim_20261209_033353_gravity_portal_mirror.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "gravity_portal_mirror",
+    "variant": "mirror_cascade",
+    "palette_id": "cobalt_rose",
+    "instrument": "portal_chime",
+    "scale_id": "c_major_pent",
+    "combo_key": "gravity_portal_mirror|mirror_cascade|cobalt_rose",
+    "title": "150 orbs charge the portal.",
+    "optimal_publish_utc": "2026-12-09T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "gravity_portal_mirror_mirror_cascade_cobalt_rose_c_major_pent_527268"
   }
 ]
