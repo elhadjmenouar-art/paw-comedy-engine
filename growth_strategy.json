@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-08T21:57:07Z",
+  "updated_at_utc": "2026-12-09T06:44:46Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -14,24 +14,24 @@
     "chaos_butterfly_pendulums"
   ],
   "boosted_palettes": [
+    "arctic_neon",
     "cortex_emerald_cyan",
-    "plasma_lime",
-    "arctic_neon"
+    "plasma_lime"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 7.9,
+  "hours_since_last_publish": 16.7,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use specific counts and visual verbs like 'Watch' or 'See' to create curiosity without using math or coding terms.",
+  "title_guidance": "Use specific counts and visual outcomes (e.g., 500 dots) to promise a satisfying geometric transformation in under 10 words.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 8,
-    "total_views": 4410,
+    "total_views": 4967,
     "video_count": 8
   },
-  "avg_views": 606.2,
-  "median_views": 236.5,
+  "avg_views": 664.9,
+  "median_views": 469.0,
   "queue_count": 1,
   "alerts": []
 }
