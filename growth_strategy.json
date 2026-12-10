@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-10T00:54:53Z",
+  "updated_at_utc": "2026-12-10T10:23:37Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -19,19 +19,19 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 10.9,
+  "hours_since_last_publish": 20.3,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use specific counts + visual result (e.g., '100 Lines') to trigger curiosity without technical terms.",
+  "title_guidance": "Use high-contrast numbers and visual paradoxes (e.g., '1 Line vs 100 Orbits') to trigger curiosity without coding terms.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
-    "subscribers": 10,
-    "total_views": 5536,
+    "subscribers": 11,
+    "total_views": 7282,
     "video_count": 9
   },
-  "avg_views": 820.9,
-  "median_views": 1104,
+  "avg_views": 856.1,
+  "median_views": 1111,
   "queue_count": 1,
   "alerts": []
 }
