@@ -1,11 +1,11 @@
 {
-  "updated_at_utc": "2026-12-09T06:44:46Z",
+  "updated_at_utc": "2026-12-10T00:54:53Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
+    "orbital_constellation_web",
     "quantum_bounce_chamber",
-    "harmonic_hex_prism",
-    "fractal_polygon_dive"
+    "harmonic_hex_prism"
   ],
   "watch_engines": [
     "optical_caustics_chamber",
@@ -14,24 +14,24 @@
     "chaos_butterfly_pendulums"
   ],
   "boosted_palettes": [
+    "plasma_lime",
     "arctic_neon",
-    "cortex_emerald_cyan",
-    "plasma_lime"
+    "cortex_emerald_cyan"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 16.7,
+  "hours_since_last_publish": 10.9,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use specific counts and visual outcomes (e.g., 500 dots) to promise a satisfying geometric transformation in under 10 words.",
+  "title_guidance": "Use specific counts + visual result (e.g., '100 Lines') to trigger curiosity without technical terms.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
-    "subscribers": 8,
-    "total_views": 4967,
-    "video_count": 8
+    "subscribers": 10,
+    "total_views": 5536,
+    "video_count": 9
   },
-  "avg_views": 664.9,
-  "median_views": 469.0,
+  "avg_views": 820.9,
+  "median_views": 1104,
   "queue_count": 1,
   "alerts": []
 }
