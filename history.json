@@ -140,5 +140,20 @@
     "optimal_publish_utc": "2026-12-09T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "gravity_portal_mirror_mirror_cascade_cobalt_rose_c_major_pent_527268"
+  },
+  {
+    "date": "2026-12-10",
+    "filename": "sim_20261210_073116_harmonic_hex_prism.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "harmonic_hex_prism",
+    "variant": "axial_wave",
+    "palette_id": "cyber_mint_violet",
+    "instrument": "marimba",
+    "scale_id": "d_major_pent",
+    "combo_key": "harmonic_hex_prism|axial_wave|cyber_mint_violet",
+    "title": "397 spheres. Hex wave collapse.",
+    "optimal_publish_utc": "2026-12-10T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "harmonic_hex_prism_axial_wave_cyber_mint_violet_d_major_pent_989266"
   }
 ]

@@ -1,0 +1,63 @@
+{
+  "filename": "sim_20261210_073116_harmonic_hex_prism.mp4",
+  "created_at": "2026-12-10 07:31 UTC",
+  "mode": "original_generative_physics_v2",
+  "engine_id": "harmonic_hex_prism",
+  "engine_name": "3D Hexagonal Crystal Lattice",
+  "science_tag": "3D HARMONIC POLYRHYTHM  |  397 SPHERES",
+  "variant": "axial_wave",
+  "combo_key": "harmonic_hex_prism|axial_wave|cyber_mint_violet",
+  "palette_id": "cyber_mint_violet",
+  "instrument": "marimba",
+  "scale_id": "d_major_pent",
+  "is_loop": true,
+  "title": "397 spheres. Hex wave collapse.",
+  "hook_banner": "397 spheres. Hex wave collapse.",
+  "description": "Axial waves force 397 orbs into a perfect hexagonal prism. Watch geometric order emerge from rhythmic displacement.\n\nLab Concept: 3D Hexagonal Crystal Lattice (3D HARMONIC POLYRHYTHM  |  397 SPHERES)\n100% original Python physics simulation & synthesized audio — zero reused footage.\n\nDoes the violet pulse sync with the sphere count?\n\n@CortexLabYT\n#shorts #physics #maths #satisfying #simulation #generativeart",
+  "pinned_comment": "Does the violet pulse sync with the sphere count?",
+  "optimal_publish_utc": "2026-12-10T14:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "source_platform": "cortexlab_procedural_engine_v2",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 34.0,
+  "topic_fingerprint": "harmonic_hex_prism_axial_wave_cyber_mint_violet_d_major_pent_989266",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "harmonic_hex_prism",
+    "variant": "axial_wave",
+    "palette_id": "cyber_mint_violet",
+    "fps": 60,
+    "frames": 2040,
+    "duration_sec": 34.0,
+    "avg_roi_brightness": 46.04,
+    "avg_roi_motion": 35.63,
+    "audio_events": 312,
+    "probe_info": {
+      "probe_header_b": 18.19,
+      "probe_roi_b": 27.78,
+      "probe_motion": 35.87,
+      "auto_gain": 1.0
+    },
+    "audio_healed": [
+      "duration_aligned(34.08s->34.00s)"
+    ],
+    "pre_mux_visual": {
+      "blank_samples": 0,
+      "max_freeze_sec": 0.0
+    }
+  },
+  "qa_report": {
+    "duration_sec": 34.0,
+    "ftyp_ok": true,
+    "mean_volume_db": -16.8,
+    "max_volume_db": -0.6,
+    "final_header_brightness": 18.03,
+    "final_center_brightness": 40.93,
+    "final_center_motion": 30.86
+  }
+}
