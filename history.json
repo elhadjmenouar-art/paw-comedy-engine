@@ -155,5 +155,20 @@
     "optimal_publish_utc": "2026-12-10T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "harmonic_hex_prism_axial_wave_cyber_mint_violet_d_major_pent_989266"
+  },
+  {
+    "date": "2026-12-11",
+    "filename": "sim_20261211_090606_fractal_polygon_dive.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "fractal_polygon_dive",
+    "variant": "harmonic_lattice",
+    "palette_id": "amber_teal",
+    "instrument": "kalimba",
+    "scale_id": "e_minor_pent",
+    "combo_key": "fractal_polygon_dive|harmonic_lattice|amber_teal",
+    "title": "9 layers. Infinite dive.",
+    "optimal_publish_utc": "2026-12-11T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "fractal_polygon_dive_harmonic_lattice_amber_teal_e_minor_pent_662083"
   }
 ]
