@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-11T03:27:07Z",
+  "updated_at_utc": "2026-12-11T11:34:43Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -19,10 +19,10 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 13.4,
+  "hours_since_last_publish": 21.5,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use specific counts and visual outcomes (e.g., '100 lines') to drive curiosity without technical terms.",
+  "title_guidance": "Use specific numbers and visual outcomes (e.g., '100 lines make 1 shape') to spark curiosity; avoid physics terms.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
@@ -30,8 +30,8 @@
     "total_views": 8673,
     "video_count": 10
   },
-  "avg_views": 878.3,
-  "median_views": 653.0,
+  "avg_views": 893.3,
+  "median_views": 656.0,
   "queue_count": 1,
   "alerts": []
 }
