@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-12T03:23:10Z",
+  "updated_at_utc": "2026-12-12T11:51:55Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -9,8 +9,8 @@
   ],
   "watch_engines": [
     "optical_caustics_chamber",
-    "ellipse_focal_convergence",
     "harmonic_dna_ribbon",
+    "ellipse_focal_convergence",
     "chaos_butterfly_pendulums"
   ],
   "boosted_palettes": [
@@ -19,19 +19,19 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 13.4,
+  "hours_since_last_publish": 21.8,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use specific counts and visual verbs; avoid physics terms; focus on the scale of the motion.",
+  "title_guidance": "Lead with a specific object count and a high-contrast visual action verb; avoid physics terms or coding references.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
-    "subscribers": 16,
-    "total_views": 8984,
+    "subscribers": 17,
+    "total_views": 10439,
     "video_count": 11
   },
-  "avg_views": 955.5,
-  "median_views": 1196,
+  "avg_views": 970.4,
+  "median_views": 1219,
   "queue_count": 1,
   "alerts": []
 }
