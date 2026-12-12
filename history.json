@@ -170,5 +170,20 @@
     "optimal_publish_utc": "2026-12-11T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "fractal_polygon_dive_harmonic_lattice_amber_teal_e_minor_pent_662083"
+  },
+  {
+    "date": "2026-12-12",
+    "filename": "sim_20261212_092029_quantum_bounce_chamber.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "quantum_bounce_chamber",
+    "variant": "hex_chamber",
+    "palette_id": "cortex_emerald_cyan",
+    "instrument": "marimba",
+    "scale_id": "d_major_pent",
+    "combo_key": "quantum_bounce_chamber|hex_chamber|cortex_emerald_cyan",
+    "title": "14 chords bloom pure geometry.",
+    "optimal_publish_utc": "2026-12-12T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "quantum_bounce_chamber_hex_chamber_cortex_emerald_cyan_d_major_pent_940857"
   }
 ]
