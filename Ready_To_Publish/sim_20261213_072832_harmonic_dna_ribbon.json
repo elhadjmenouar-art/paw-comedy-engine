@@ -1,0 +1,63 @@
+{
+  "filename": "sim_20261213_072832_harmonic_dna_ribbon.mp4",
+  "created_at": "2026-12-13 07:28 UTC",
+  "mode": "original_generative_physics_v2",
+  "engine_id": "harmonic_dna_ribbon",
+  "engine_name": "3D Dual-Strand Harmonic Ribbon",
+  "science_tag": "3D PHASE-SHIFTED STANDING WAVE",
+  "variant": "twin_helix",
+  "combo_key": "harmonic_dna_ribbon|twin_helix|plasma_lime",
+  "palette_id": "plasma_lime",
+  "instrument": "kalimba",
+  "scale_id": "d_major_pent",
+  "is_loop": true,
+  "title": "48 orbs twist into double helix",
+  "hook_banner": "48 orbs twist into double helix",
+  "description": "Two parallel waves lock into a stable helical structure through precise phase shifting. This seamless loop reveals the hidden symmetry of 3D standing waves.\n\nLab Concept: 3D Dual-Strand Harmonic Ribbon (3D PHASE-SHIFTED STANDING WAVE)\n100% original Python physics simulation & synthesized audio — zero reused footage.\n\nDid you notice the exact moment the strands swap their phase?\n\n@CortexLabYT\n#shorts #physics #maths #satisfying #simulation #generativeart",
+  "pinned_comment": "Did you notice the exact moment the strands swap their phase?",
+  "optimal_publish_utc": "2026-12-13T14:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "source_platform": "cortexlab_procedural_engine_v2",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 33.0,
+  "topic_fingerprint": "harmonic_dna_ribbon_twin_helix_plasma_lime_d_major_pent_331478",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "harmonic_dna_ribbon",
+    "variant": "twin_helix",
+    "palette_id": "plasma_lime",
+    "fps": 60,
+    "frames": 1980,
+    "duration_sec": 33.0,
+    "avg_roi_brightness": 20.76,
+    "avg_roi_motion": 20.48,
+    "audio_events": 936,
+    "probe_info": {
+      "probe_header_b": 17.67,
+      "probe_roi_b": 9.76,
+      "probe_motion": 22.27,
+      "auto_gain": 1.0
+    },
+    "audio_healed": [
+      "duration_aligned(33.08s->33.00s)"
+    ],
+    "pre_mux_visual": {
+      "blank_samples": 0,
+      "max_freeze_sec": 0.0
+    }
+  },
+  "qa_report": {
+    "duration_sec": 33.0,
+    "ftyp_ok": true,
+    "mean_volume_db": -16.4,
+    "max_volume_db": -1.5,
+    "final_header_brightness": 17.53,
+    "final_center_brightness": 18.9,
+    "final_center_motion": 20.14
+  }
+}

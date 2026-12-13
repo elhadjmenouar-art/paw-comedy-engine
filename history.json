@@ -185,5 +185,20 @@
     "optimal_publish_utc": "2026-12-12T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "quantum_bounce_chamber_hex_chamber_cortex_emerald_cyan_d_major_pent_940857"
+  },
+  {
+    "date": "2026-12-13",
+    "filename": "sim_20261213_072832_harmonic_dna_ribbon.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "harmonic_dna_ribbon",
+    "variant": "twin_helix",
+    "palette_id": "plasma_lime",
+    "instrument": "kalimba",
+    "scale_id": "d_major_pent",
+    "combo_key": "harmonic_dna_ribbon|twin_helix|plasma_lime",
+    "title": "48 orbs twist into double helix",
+    "optimal_publish_utc": "2026-12-13T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "harmonic_dna_ribbon_twin_helix_plasma_lime_d_major_pent_331478"
   }
 ]
