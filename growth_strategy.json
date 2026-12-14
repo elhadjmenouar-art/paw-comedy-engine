@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-14T01:55:10Z",
+  "updated_at_utc": "2026-12-14T09:59:16Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -18,19 +18,19 @@
     "arctic_neon"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 11.9,
+  "hours_since_last_publish": 20.0,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use numbers + visual mystery (e.g., '7 Lines Make 1 Circle') to trigger curiosity without jargon.",
+  "title_guidance": "Lead with a specific count + visual phenomenon (e.g., '30 orbits') to trigger curiosity; avoid physics terms.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 19,
-    "total_views": 12012,
+    "total_views": 12068,
     "video_count": 13
   },
-  "avg_views": 928.9,
-  "median_views": 1150,
+  "avg_views": 932.2,
+  "median_views": 1158,
   "queue_count": 1,
   "alerts": []
 }
