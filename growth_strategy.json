@@ -1,11 +1,11 @@
 {
-  "updated_at_utc": "2026-12-13T09:40:17Z",
+  "updated_at_utc": "2026-12-14T01:55:10Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
     "orbital_constellation_web",
-    "quantum_bounce_chamber",
-    "growth_resonance_arena"
+    "growth_resonance_arena",
+    "harmonic_hex_prism"
   ],
   "watch_engines": [
     "optical_caustics_chamber",
@@ -15,23 +15,22 @@
   ],
   "boosted_palettes": [
     "plasma_lime",
-    "arctic_neon",
-    "cortex_emerald_cyan"
+    "arctic_neon"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 19.6,
+  "hours_since_last_publish": 11.9,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use specific counts (e.g., 100) and visual outcomes (e.g., collapse) for instant curiosity.",
+  "title_guidance": "Use numbers + visual mystery (e.g., '7 Lines Make 1 Circle') to trigger curiosity without jargon.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 19,
-    "total_views": 11882,
-    "video_count": 12
+    "total_views": 12012,
+    "video_count": 13
   },
-  "avg_views": 999.0,
-  "median_views": 1191.5,
+  "avg_views": 928.9,
+  "median_views": 1150,
   "queue_count": 1,
   "alerts": []
 }
