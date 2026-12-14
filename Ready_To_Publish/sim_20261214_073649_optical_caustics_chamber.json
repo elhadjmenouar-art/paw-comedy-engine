@@ -1,0 +1,63 @@
+{
+  "filename": "sim_20261214_073649_optical_caustics_chamber.mp4",
+  "created_at": "2026-12-14 07:36 UTC",
+  "mode": "original_generative_physics_v2",
+  "engine_id": "optical_caustics_chamber",
+  "engine_name": "Optical Caustics Ray Chamber",
+  "science_tag": "OPTICAL CAUSTICS  |  1 TO 1,000 RAYS",
+  "variant": "nephroid_mirror",
+  "combo_key": "optical_caustics_chamber|nephroid_mirror|cobalt_rose",
+  "palette_id": "cobalt_rose",
+  "instrument": "kalimba",
+  "scale_id": "a_minor_pent",
+  "is_loop": false,
+  "title": "1000 rays. One bright cusp.",
+  "hook_banner": "1000 rays. One bright cusp.",
+  "description": "Light rays bounce inside a curved mirror to form a nephroid caustic. As ray count rises, the faint mathematical curve resolves into a sharp, glowing shape.\n\nLab Concept: Optical Caustics Ray Chamber (OPTICAL CAUSTICS  |  1 TO 1,000 RAYS)\n100% original Python physics simulation & synthesized audio — zero reused footage.\n\nDoes the inner curve look like a kidney bean or a tear drop to you?\n\n@CortexLabYT\n#shorts #physics #maths #satisfying #simulation #generativeart",
+  "pinned_comment": "Does the inner curve look like a kidney bean or a tear drop to you?",
+  "optimal_publish_utc": "2026-12-14T14:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "source_platform": "cortexlab_procedural_engine_v2",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 28.95,
+  "topic_fingerprint": "optical_caustics_chamber_nephroid_mirror_cobalt_rose_a_minor_pent_754572",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "optical_caustics_chamber",
+    "variant": "nephroid_mirror",
+    "palette_id": "cobalt_rose",
+    "fps": 60,
+    "frames": 1737,
+    "duration_sec": 28.95,
+    "avg_roi_brightness": 21.46,
+    "avg_roi_motion": 8.5,
+    "audio_events": 206,
+    "probe_info": {
+      "probe_header_b": 15.65,
+      "probe_roi_b": 10.76,
+      "probe_motion": 9.64,
+      "auto_gain": 1.0
+    },
+    "audio_healed": [
+      "duration_aligned(29.03s->28.95s)"
+    ],
+    "pre_mux_visual": {
+      "blank_samples": 0,
+      "max_freeze_sec": 0.0
+    }
+  },
+  "qa_report": {
+    "duration_sec": 28.95,
+    "ftyp_ok": true,
+    "mean_volume_db": -19.1,
+    "max_volume_db": -1.5,
+    "final_header_brightness": 15.51,
+    "final_center_brightness": 18.12,
+    "final_center_motion": 8.27
+  }
+}

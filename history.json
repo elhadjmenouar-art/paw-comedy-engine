@@ -200,5 +200,20 @@
     "optimal_publish_utc": "2026-12-13T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "harmonic_dna_ribbon_twin_helix_plasma_lime_d_major_pent_331478"
+  },
+  {
+    "date": "2026-12-14",
+    "filename": "sim_20261214_073649_optical_caustics_chamber.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "optical_caustics_chamber",
+    "variant": "nephroid_mirror",
+    "palette_id": "cobalt_rose",
+    "instrument": "kalimba",
+    "scale_id": "a_minor_pent",
+    "combo_key": "optical_caustics_chamber|nephroid_mirror|cobalt_rose",
+    "title": "1000 rays. One bright cusp.",
+    "optimal_publish_utc": "2026-12-14T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "optical_caustics_chamber_nephroid_mirror_cobalt_rose_a_minor_pent_754572"
   }
 ]
