@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-15T07:40:32Z",
-  "ai_source": "groq:qwen/qwen3.8-27b",
+  "updated_at_utc": "2026-12-15T16:01:11Z",
+  "ai_source": "local_fallback",
   "ypp_diversity_guard": true,
   "boosted_engines": [
     "orbital_constellation_web",
@@ -18,18 +18,18 @@
     "arctic_neon"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 17.6,
-  "published_last_24h": 1,
+  "hours_since_last_publish": 26.0,
+  "published_last_24h": 0,
   "cooldown_recommended": false,
-  "title_guidance": "Use high-contrast numbers + visual verbs (e.g., 24 Orbits) to trigger curiosity without technical jargon.",
+  "title_guidance": "Lead with exact numbers and visual curiosity under 36 chars; never use tech or school words.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 20,
-    "total_views": 12125,
+    "total_views": 13567,
     "video_count": 14
   },
-  "avg_views": 974.2,
+  "avg_views": 977.7,
   "median_views": 1210.0,
   "queue_count": 1,
   "alerts": []
