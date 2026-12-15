@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-14T09:59:16Z",
+  "updated_at_utc": "2026-12-15T07:40:32Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -9,28 +9,28 @@
   ],
   "watch_engines": [
     "optical_caustics_chamber",
-    "harmonic_dna_ribbon",
     "ellipse_focal_convergence",
-    "chaos_butterfly_pendulums"
+    "chaos_butterfly_pendulums",
+    "gravity_portal_mirror"
   ],
   "boosted_palettes": [
     "plasma_lime",
     "arctic_neon"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 20.0,
+  "hours_since_last_publish": 17.6,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Lead with a specific count + visual phenomenon (e.g., '30 orbits') to trigger curiosity; avoid physics terms.",
+  "title_guidance": "Use high-contrast numbers + visual verbs (e.g., 24 Orbits) to trigger curiosity without technical jargon.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
-    "subscribers": 19,
-    "total_views": 12068,
-    "video_count": 13
+    "subscribers": 20,
+    "total_views": 12125,
+    "video_count": 14
   },
-  "avg_views": 932.2,
-  "median_views": 1158,
+  "avg_views": 974.2,
+  "median_views": 1210.0,
   "queue_count": 1,
   "alerts": []
 }
