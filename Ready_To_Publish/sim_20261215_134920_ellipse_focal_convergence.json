@@ -1,0 +1,63 @@
+{
+  "filename": "sim_20261215_134920_ellipse_focal_convergence.mp4",
+  "created_at": "2026-12-15 13:49 UTC",
+  "mode": "original_generative_physics_v2",
+  "engine_id": "ellipse_focal_convergence",
+  "engine_name": "Ellipse Focus Reflection Lab",
+  "science_tag": "ELLIPSE REFLECTION LAW  |  F1 TO F2",
+  "variant": "fibonacci_focal_pulse",
+  "combo_key": "ellipse_focal_convergence|fibonacci_focal_pulse|arctic_neon",
+  "palette_id": "arctic_neon",
+  "instrument": "marimba",
+  "scale_id": "e_minor_pent",
+  "is_loop": false,
+  "title": "72 orbs. One perfect convergence.",
+  "hook_banner": "72 orbs. One perfect convergence.",
+  "description": "Light from one focal point always reflects to the other, regardless of angle. This visual proves that geometry forces perfect timing.\n\nLab Concept: Ellipse Focus Reflection Lab (ELLIPSE REFLECTION LAW  |  F1 TO F2)\n100% original Python physics simulation & synthesized audio — zero reused footage.\n\nDid you notice the pulse arriving at the second focus before the wall faded?\n\n@CortexLabYT\n#shorts #physics #maths #satisfying #simulation #generativeart",
+  "pinned_comment": "Did you notice the pulse arriving at the second focus before the wall faded?",
+  "optimal_publish_utc": "2026-12-15T18:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "source_platform": "cortexlab_procedural_engine_v2",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 26.57,
+  "topic_fingerprint": "ellipse_focal_convergence_fibonacci_focal_pulse_arctic_neon_e_minor_pent_316007",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "ellipse_focal_convergence",
+    "variant": "fibonacci_focal_pulse",
+    "palette_id": "arctic_neon",
+    "fps": 60,
+    "frames": 1594,
+    "duration_sec": 26.57,
+    "avg_roi_brightness": 10.41,
+    "avg_roi_motion": 3.89,
+    "audio_events": 173,
+    "probe_info": {
+      "probe_header_b": 18.53,
+      "probe_roi_b": 5.67,
+      "probe_motion": 3.21,
+      "auto_gain": 1.0
+    },
+    "audio_healed": [
+      "duration_aligned(26.65s->26.57s)"
+    ],
+    "pre_mux_visual": {
+      "blank_samples": 0,
+      "max_freeze_sec": 0.0
+    }
+  },
+  "qa_report": {
+    "duration_sec": 26.57,
+    "ftyp_ok": true,
+    "mean_volume_db": -16.3,
+    "max_volume_db": -1.4,
+    "final_header_brightness": 18.4,
+    "final_center_brightness": 8.81,
+    "final_center_motion": 3.16
+  }
+}

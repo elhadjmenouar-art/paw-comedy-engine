@@ -215,5 +215,20 @@
     "optimal_publish_utc": "2026-12-14T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "optical_caustics_chamber_nephroid_mirror_cobalt_rose_a_minor_pent_754572"
+  },
+  {
+    "date": "2026-12-15",
+    "filename": "sim_20261215_134920_ellipse_focal_convergence.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "ellipse_focal_convergence",
+    "variant": "fibonacci_focal_pulse",
+    "palette_id": "arctic_neon",
+    "instrument": "marimba",
+    "scale_id": "e_minor_pent",
+    "combo_key": "ellipse_focal_convergence|fibonacci_focal_pulse|arctic_neon",
+    "title": "72 orbs. One perfect convergence.",
+    "optimal_publish_utc": "2026-12-15T18:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "ellipse_focal_convergence_fibonacci_focal_pulse_arctic_neon_e_minor_pent_316007"
   }
 ]
