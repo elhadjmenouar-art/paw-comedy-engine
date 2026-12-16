@@ -245,5 +245,20 @@
     "optimal_publish_utc": "2026-12-16T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "chaos_butterfly_pendulums_lyapunov_cascade_cyber_mint_violet_c_major_pent_849588"
+  },
+  {
+    "date": "2026-12-16",
+    "filename": "sim_20261216_235532_growth_resonance_arena.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "growth_resonance_arena",
+    "variant": "octa_resonance_fill",
+    "palette_id": "cortex_emerald_cyan",
+    "instrument": "tactile_pop",
+    "scale_id": "e_minor_pent",
+    "combo_key": "growth_resonance_arena|octa_resonance_fill|cortex_emerald_cyan",
+    "title": "1 orb. 100% crystal fill.",
+    "optimal_publish_utc": "2026-12-17T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "growth_resonance_arena_octa_resonance_fill_cortex_emerald_cyan_e_minor_pent_810389"
   }
 ]
