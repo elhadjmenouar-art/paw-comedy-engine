@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-16T04:45:25Z",
+  "updated_at_utc": "2026-12-16T09:50:45Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -16,20 +16,20 @@
     "plasma_lime",
     "arctic_neon"
   ],
-  "best_hour_utc": 22,
-  "hours_since_last_publish": 10.7,
+  "best_hour_utc": 18,
+  "hours_since_last_publish": 15.8,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use [Big Number] + [Visual Verb] + [Result] format; avoid physics terms, focus on the final shape or light effect.",
+  "title_guidance": "Use high-contrast visual numbers (e.g., '999 Orbs') and zero jargon to create instant visual curiosity.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 21,
-    "total_views": 13682,
+    "total_views": 14823,
     "video_count": 15
   },
-  "avg_views": 995.5,
-  "median_views": 1169,
+  "avg_views": 1008.2,
+  "median_views": 1256,
   "queue_count": 1,
   "alerts": []
 }
