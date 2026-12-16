@@ -230,5 +230,20 @@
     "optimal_publish_utc": "2026-12-15T18:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "ellipse_focal_convergence_fibonacci_focal_pulse_arctic_neon_e_minor_pent_316007"
+  },
+  {
+    "date": "2026-12-16",
+    "filename": "sim_20261216_082820_chaos_butterfly_pendulums.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "chaos_butterfly_pendulums",
+    "variant": "lyapunov_cascade",
+    "palette_id": "cyber_mint_violet",
+    "instrument": "kalimba",
+    "scale_id": "c_major_pent",
+    "combo_key": "chaos_butterfly_pendulums|lyapunov_cascade|cyber_mint_violet",
+    "title": "60 arms. One hairline crack.",
+    "optimal_publish_utc": "2026-12-16T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "chaos_butterfly_pendulums_lyapunov_cascade_cyber_mint_violet_c_major_pent_849588"
   }
 ]
