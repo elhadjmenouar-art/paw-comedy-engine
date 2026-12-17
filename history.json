@@ -260,5 +260,20 @@
     "optimal_publish_utc": "2026-12-17T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "growth_resonance_arena_octa_resonance_fill_cortex_emerald_cyan_e_minor_pent_810389"
+  },
+  {
+    "date": "2026-12-17",
+    "filename": "sim_20261217_215723_orbital_constellation_web.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "orbital_constellation_web",
+    "variant": "quad_gate_mandala",
+    "palette_id": "plasma_lime",
+    "instrument": "kalimba",
+    "scale_id": "a_minor_pent",
+    "combo_key": "orbital_constellation_web|quad_gate_mandala|plasma_lime",
+    "title": "24 rings. Phase snaps.",
+    "optimal_publish_utc": "2026-12-18T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "orbital_constellation_web_quad_gate_mandala_plasma_lime_a_minor_pent_326582"
   }
 ]

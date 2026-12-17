@@ -1,0 +1,63 @@
+{
+  "filename": "sim_20261217_215723_orbital_constellation_web.mp4",
+  "created_at": "2026-12-17 21:57 UTC",
+  "mode": "original_generative_physics_v2",
+  "engine_id": "orbital_constellation_web",
+  "engine_name": "Harmonic Constellation Orbits",
+  "science_tag": "ORBITAL FREQUENCY RESONANCE  |  24 RINGS",
+  "variant": "quad_gate_mandala",
+  "combo_key": "orbital_constellation_web|quad_gate_mandala|plasma_lime",
+  "palette_id": "plasma_lime",
+  "instrument": "kalimba",
+  "scale_id": "a_minor_pent",
+  "is_loop": true,
+  "title": "24 rings. Phase snaps.",
+  "hook_banner": "24 rings. Phase snaps.",
+  "description": "Integer frequency ratios cause these 24 spheres to lock into fleeting geometric patterns. The neon threads trace the exact moments of phase alignment before the system resets seamlessly.\n\nLab Concept: Harmonic Constellation Orbits (ORBITAL FREQUENCY RESONANCE  |  24 RINGS)\n100% original Python physics simulation & synthesized audio — zero reused footage.\n\nWhich ring alignment looks the most fragile before it resets?\n\n@CortexLabYT\n#shorts #physics #maths #satisfying #simulation #generativeart",
+  "pinned_comment": "Which ring alignment looks the most fragile before it resets?",
+  "optimal_publish_utc": "2026-12-18T14:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "source_platform": "cortexlab_procedural_engine_v2",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 33.0,
+  "topic_fingerprint": "orbital_constellation_web_quad_gate_mandala_plasma_lime_a_minor_pent_326582",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "orbital_constellation_web",
+    "variant": "quad_gate_mandala",
+    "palette_id": "plasma_lime",
+    "fps": 60,
+    "frames": 1980,
+    "duration_sec": 33.0,
+    "avg_roi_brightness": 7.51,
+    "avg_roi_motion": 6.1,
+    "audio_events": 936,
+    "probe_info": {
+      "probe_header_b": 13.33,
+      "probe_roi_b": 3.71,
+      "probe_motion": 5.5,
+      "auto_gain": 1.45
+    },
+    "audio_healed": [
+      "duration_aligned(33.08s->33.00s)"
+    ],
+    "pre_mux_visual": {
+      "blank_samples": 0,
+      "max_freeze_sec": 0.0
+    }
+  },
+  "qa_report": {
+    "duration_sec": 33.0,
+    "ftyp_ok": true,
+    "mean_volume_db": -16.3,
+    "max_volume_db": -1.5,
+    "final_header_brightness": 13.22,
+    "final_center_brightness": 6.31,
+    "final_center_motion": 5.7
+  }
+}
