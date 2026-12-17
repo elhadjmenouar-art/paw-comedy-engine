@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-16T19:55:40Z",
+  "updated_at_utc": "2026-12-17T02:23:35Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -17,10 +17,10 @@
     "arctic_neon"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 25.9,
+  "hours_since_last_publish": 32.3,
   "published_last_24h": 0,
   "cooldown_recommended": false,
-  "title_guidance": "Use high-contrast visual numbers (e.g., '1000 Rays') and zero academic jargon to trigger instant curiosity.",
+  "title_guidance": "Use high-contrast numbers + visual transformation (e.g., '1000 Rays') to spark curiosity without jargon.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
@@ -28,8 +28,8 @@
     "total_views": 15163,
     "video_count": 15
   },
-  "avg_views": 1023.1,
-  "median_views": 1258,
+  "avg_views": 1035.2,
+  "median_views": 1259,
   "queue_count": 1,
   "alerts": []
 }
