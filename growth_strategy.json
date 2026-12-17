@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-17T02:23:35Z",
+  "updated_at_utc": "2026-12-17T16:33:53Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -8,8 +8,8 @@
     "harmonic_hex_prism"
   ],
   "watch_engines": [
-    "ellipse_focal_convergence",
     "chaos_butterfly_pendulums",
+    "ellipse_focal_convergence",
     "gravity_portal_mirror"
   ],
   "boosted_palettes": [
@@ -17,19 +17,19 @@
     "arctic_neon"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 32.3,
-  "published_last_24h": 0,
+  "hours_since_last_publish": 2.5,
+  "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use high-contrast numbers + visual transformation (e.g., '1000 Rays') to spark curiosity without jargon.",
+  "title_guidance": "Lead with a specific count and a visual anomaly; avoid physics terms like 'resonance' or 'harmonic'.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 21,
-    "total_views": 15163,
-    "video_count": 15
+    "total_views": 15674,
+    "video_count": 16
   },
-  "avg_views": 1035.2,
-  "median_views": 1259,
+  "avg_views": 1015.2,
+  "median_views": 1217.0,
   "queue_count": 1,
   "alerts": []
 }
