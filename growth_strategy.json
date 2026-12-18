@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-18T01:29:43Z",
-  "ai_source": "local_fallback",
+  "updated_at_utc": "2026-12-18T16:15:10Z",
+  "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
     "orbital_constellation_web",
@@ -16,19 +16,19 @@
     "arctic_neon"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 11.4,
+  "hours_since_last_publish": 1.2,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Lead with exact numbers and visual curiosity under 36 chars; never use tech or school words.",
+  "title_guidance": "Use '[Number] [Object]. [One-Word Visual Result].' format; keep it under 46 chars, no math terms, pure visual curiosity.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 21,
-    "total_views": 15674,
-    "video_count": 16
+    "total_views": 16867,
+    "video_count": 17
   },
-  "avg_views": 1050.4,
-  "median_views": 1219.5,
+  "avg_views": 1021.7,
+  "median_views": 1179,
   "queue_count": 1,
   "alerts": []
 }
