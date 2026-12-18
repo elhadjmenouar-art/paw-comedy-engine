@@ -275,5 +275,20 @@
     "optimal_publish_utc": "2026-12-18T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "orbital_constellation_web_quad_gate_mandala_plasma_lime_a_minor_pent_326582"
+  },
+  {
+    "date": "2026-12-18",
+    "filename": "sim_20261218_214837_gravity_portal_mirror.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "gravity_portal_mirror",
+    "variant": "symmetric_waves",
+    "palette_id": "amber_teal",
+    "instrument": "portal_chime",
+    "scale_id": "d_major_pent",
+    "combo_key": "gravity_portal_mirror|symmetric_waves|amber_teal",
+    "title": "120 orbs. Amber energy beam.",
+    "optimal_publish_utc": "2026-12-19T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "gravity_portal_mirror_symmetric_waves_amber_teal_d_major_pent_803877"
   }
 ]
