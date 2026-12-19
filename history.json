@@ -290,5 +290,20 @@
     "optimal_publish_utc": "2026-12-19T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "gravity_portal_mirror_symmetric_waves_amber_teal_d_major_pent_803877"
+  },
+  {
+    "date": "2026-12-19",
+    "filename": "sim_20261219_210623_harmonic_hex_prism.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "harmonic_hex_prism",
+    "variant": "tri_symmetry",
+    "palette_id": "arctic_neon",
+    "instrument": "marimba",
+    "scale_id": "d_major_pent",
+    "combo_key": "harmonic_hex_prism|tri_symmetry|arctic_neon",
+    "title": "397 Spheres. Hex Harmony.",
+    "optimal_publish_utc": "2026-12-19T22:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "harmonic_hex_prism_tri_symmetry_arctic_neon_d_major_pent_616147"
   }
 ]
