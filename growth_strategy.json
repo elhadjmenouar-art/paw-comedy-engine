@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-19T01:16:32Z",
+  "updated_at_utc": "2026-12-19T15:28:38Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -14,19 +14,19 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 10.2,
-  "published_last_24h": 1,
+  "hours_since_last_publish": 24.4,
+  "published_last_24h": 0,
   "cooldown_recommended": false,
-  "title_guidance": "Use [Number] + [Visual Element] + [Impossible Result] format; e.g., '50 Orbs. One Invisible Loop.'",
+  "title_guidance": "Use 'Number + Visual Phenomenon' format (e.g., '50 Orbs. One Spiral.') with zero technical terms.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
-    "subscribers": 21,
-    "total_views": 16867,
+    "subscribers": 22,
+    "total_views": 18237,
     "video_count": 17
   },
-  "avg_views": 1067.9,
-  "median_views": 1207,
+  "avg_views": 1076.4,
+  "median_views": 1228,
   "queue_count": 1,
   "alerts": []
 }
