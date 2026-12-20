@@ -305,5 +305,20 @@
     "optimal_publish_utc": "2026-12-19T22:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "harmonic_hex_prism_tri_symmetry_arctic_neon_d_major_pent_616147"
+  },
+  {
+    "date": "2026-12-20",
+    "filename": "sim_20261220_212256_fractal_polygon_dive.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "fractal_polygon_dive",
+    "variant": "sacred_spiral",
+    "palette_id": "solar_gold_prism",
+    "instrument": "crystal_bell",
+    "scale_id": "e_minor_pent",
+    "combo_key": "fractal_polygon_dive|sacred_spiral|solar_gold_prism",
+    "title": "9 layers. Infinite gold dive.",
+    "optimal_publish_utc": "2026-12-21T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "fractal_polygon_dive_sacred_spiral_solar_gold_prism_e_minor_pent_543320"
   }
 ]
