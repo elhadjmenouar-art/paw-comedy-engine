@@ -1,10 +1,10 @@
 {
-  "updated_at_utc": "2026-12-19T15:28:38Z",
+  "updated_at_utc": "2026-12-20T00:55:24Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
-    "orbital_constellation_web",
     "optical_caustics_chamber",
+    "orbital_constellation_web",
     "quantum_bounce_chamber"
   ],
   "watch_engines": [],
@@ -14,19 +14,19 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 24.4,
-  "published_last_24h": 0,
+  "hours_since_last_publish": 8.5,
+  "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use 'Number + Visual Phenomenon' format (e.g., '50 Orbs. One Spiral.') with zero technical terms.",
+  "title_guidance": "Use 'Number + Object + Visual Result' format; avoid math terms, focus on the visual surprise.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 22,
     "total_views": 18237,
-    "video_count": 17
+    "video_count": 18
   },
-  "avg_views": 1076.4,
-  "median_views": 1228,
+  "avg_views": 1019.4,
+  "median_views": 1208.0,
   "queue_count": 1,
   "alerts": []
 }
