@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-21T01:15:29Z",
+  "updated_at_utc": "2026-12-21T19:49:10Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -14,19 +14,19 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 32.8,
-  "published_last_24h": 0,
+  "hours_since_last_publish": 5.8,
+  "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use 'Number + Visual Object + Unexpected Result' format; avoid academic terms like 'resonance' or 'harmonic'.",
+  "title_guidance": "Use high-contrast numbers + visual result (e.g., '500 Lines = 1 Smooth Wave') to trigger curiosity without jargon.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
-    "subscribers": 22,
-    "total_views": 18360,
-    "video_count": 18
+    "subscribers": 23,
+    "total_views": 18387,
+    "video_count": 19
   },
-  "avg_views": 1020.7,
-  "median_views": 1215.5,
+  "avg_views": 1032.9,
+  "median_views": 1235,
   "queue_count": 1,
   "alerts": []
 }
