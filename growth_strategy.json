@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-22T03:19:49Z",
+  "updated_at_utc": "2026-12-22T17:33:46Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -14,19 +14,19 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 13.3,
+  "hours_since_last_publish": 3.5,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use high-contrast numbers and visual paradoxes (e.g., '1000 Lines, 1 Curve') to trigger instant curiosity without technical jargon.",
+  "title_guidance": "Use [Number] + [Visual Action] + [Result] format; avoid physics terms, focus on the visual payoff.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 23,
-    "total_views": 18387,
-    "video_count": 19
+    "total_views": 19679,
+    "video_count": 20
   },
-  "avg_views": 1034.9,
-  "median_views": 1263,
+  "avg_views": 1012.3,
+  "median_views": 1223.5,
   "queue_count": 1,
   "alerts": []
 }
