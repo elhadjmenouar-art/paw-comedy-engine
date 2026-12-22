@@ -335,5 +335,20 @@
     "optimal_publish_utc": "2026-12-22T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "quantum_bounce_chamber_octa_chamber_crimson_violet_f_lydian_pent_229524"
+  },
+  {
+    "date": "2026-12-22",
+    "filename": "sim_20261222_225448_harmonic_dna_ribbon.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "harmonic_dna_ribbon",
+    "variant": "crystalline_spine",
+    "palette_id": "cortex_emerald_cyan",
+    "instrument": "marimba",
+    "scale_id": "f_lydian_pent",
+    "combo_key": "harmonic_dna_ribbon|crystalline_spine|cortex_emerald_cyan",
+    "title": "48 spheres. One perfect braid.",
+    "optimal_publish_utc": "2026-12-23T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "harmonic_dna_ribbon_crystalline_spine_cortex_emerald_cyan_f_lydian_pent_598818"
   }
 ]
