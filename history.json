@@ -350,5 +350,20 @@
     "optimal_publish_utc": "2026-12-23T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "harmonic_dna_ribbon_crystalline_spine_cortex_emerald_cyan_f_lydian_pent_598818"
+  },
+  {
+    "date": "2026-12-23",
+    "filename": "sim_20261223_224650_optical_caustics_chamber.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "optical_caustics_chamber",
+    "variant": "cardioid_point_source",
+    "palette_id": "plasma_lime",
+    "instrument": "kalimba",
+    "scale_id": "e_minor_pent",
+    "combo_key": "optical_caustics_chamber|cardioid_point_source|plasma_lime",
+    "title": "1,000 rays. One bright cusp.",
+    "optimal_publish_utc": "2026-12-24T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "optical_caustics_chamber_cardioid_point_source_plasma_lime_e_minor_pent_797359"
   }
 ]
