@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-23T02:17:26Z",
+  "updated_at_utc": "2026-12-23T17:16:14Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -14,19 +14,19 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 12.2,
+  "hours_since_last_publish": 3.2,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Lead with a specific count or scale, end with a visual paradox, and avoid all technical or academic terminology.",
+  "title_guidance": "Use 'Number + Visual Result' format, e.g., '999 Lines. One Solid Sphere.', avoiding technical terms.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
-    "subscribers": 23,
-    "total_views": 19679,
-    "video_count": 20
+    "subscribers": 24,
+    "total_views": 20851,
+    "video_count": 21
   },
-  "avg_views": 1042.7,
-  "median_views": 1224.0,
+  "avg_views": 1047.0,
+  "median_views": 1184,
   "queue_count": 1,
   "alerts": []
 }
