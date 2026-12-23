@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-22T17:33:46Z",
+  "updated_at_utc": "2026-12-23T02:17:26Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -14,10 +14,10 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 3.5,
+  "hours_since_last_publish": 12.2,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use [Number] + [Visual Action] + [Result] format; avoid physics terms, focus on the visual payoff.",
+  "title_guidance": "Lead with a specific count or scale, end with a visual paradox, and avoid all technical or academic terminology.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
@@ -25,8 +25,8 @@
     "total_views": 19679,
     "video_count": 20
   },
-  "avg_views": 1012.3,
-  "median_views": 1223.5,
+  "avg_views": 1042.7,
+  "median_views": 1224.0,
   "queue_count": 1,
   "alerts": []
 }
