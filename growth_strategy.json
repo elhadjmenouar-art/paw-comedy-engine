@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-23T17:16:14Z",
+  "updated_at_utc": "2026-12-24T02:36:33Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -14,18 +14,18 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 3.2,
+  "hours_since_last_publish": 12.6,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use 'Number + Visual Result' format, e.g., '999 Lines. One Solid Sphere.', avoiding technical terms.",
+  "title_guidance": "Use specific numbers and visual outcomes like '50 rays make one star' to drive curiosity without jargon.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
-    "total_views": 20851,
+    "total_views": 20877,
     "video_count": 21
   },
-  "avg_views": 1047.0,
+  "avg_views": 1050.6,
   "median_views": 1184,
   "queue_count": 1,
   "alerts": []
