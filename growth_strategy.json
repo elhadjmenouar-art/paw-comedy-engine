@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-24T02:36:33Z",
+  "updated_at_utc": "2026-12-24T17:16:45Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
@@ -14,19 +14,19 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 12.6,
+  "hours_since_last_publish": 3.2,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use specific numbers and visual outcomes like '50 rays make one star' to drive curiosity without jargon.",
+  "title_guidance": "Use specific object counts + visual result (e.g., \"12 Lines = 1 Vortex\") for pure curiosity.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
-    "total_views": 20877,
-    "video_count": 21
+    "total_views": 22063,
+    "video_count": 22
   },
-  "avg_views": 1050.6,
-  "median_views": 1184,
+  "avg_views": 1058.6,
+  "median_views": 1177.5,
   "queue_count": 1,
   "alerts": []
 }
