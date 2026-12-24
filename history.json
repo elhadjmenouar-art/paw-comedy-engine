@@ -365,5 +365,20 @@
     "optimal_publish_utc": "2026-12-24T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "optical_caustics_chamber_cardioid_point_source_plasma_lime_e_minor_pent_797359"
+  },
+  {
+    "date": "2026-12-24",
+    "filename": "sim_20261224_224003_ellipse_focal_convergence.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "ellipse_focal_convergence",
+    "variant": "twin_focus_exchange",
+    "palette_id": "cobalt_rose",
+    "instrument": "marimba",
+    "scale_id": "e_minor_pent",
+    "combo_key": "ellipse_focal_convergence|twin_focus_exchange|cobalt_rose",
+    "title": "300 orbs. 1 millisecond sync.",
+    "optimal_publish_utc": "2026-12-25T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "ellipse_focal_convergence_twin_focus_exchange_cobalt_rose_e_minor_pent_973253"
   }
 ]
