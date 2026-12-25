@@ -1,32 +1,32 @@
 {
-  "updated_at_utc": "2026-12-25T02:33:36Z",
+  "updated_at_utc": "2026-12-25T17:14:18Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "boosted_engines": [
-    "optical_caustics_chamber",
     "orbital_constellation_web",
-    "quantum_bounce_chamber"
+    "quantum_bounce_chamber",
+    "growth_resonance_arena"
   ],
   "watch_engines": [],
   "boosted_palettes": [
-    "plasma_lime",
     "arctic_neon",
+    "plasma_lime",
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 12.5,
+  "hours_since_last_publish": 3.2,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use 'Number + Object. Single Visual Twist.' format with high-contrast results and zero technical jargon.",
+  "title_guidance": "Use high-contrast numbers and visual outcomes, e.g., '500 lines. One perfect spiral.'",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
-    "total_views": 22108,
-    "video_count": 22
+    "total_views": 23480,
+    "video_count": 23
   },
-  "avg_views": 1067.2,
-  "median_views": 1225.5,
+  "avg_views": 1028.3,
+  "median_views": 1184,
   "queue_count": 1,
   "alerts": []
 }
