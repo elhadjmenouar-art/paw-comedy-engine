@@ -380,5 +380,20 @@
     "optimal_publish_utc": "2026-12-25T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "ellipse_focal_convergence_twin_focus_exchange_cobalt_rose_e_minor_pent_973253"
+  },
+  {
+    "date": "2026-12-25",
+    "filename": "sim_20261225_224118_chaos_butterfly_pendulums.mp4",
+    "mode": "original_generative_physics_v2",
+    "engine_id": "chaos_butterfly_pendulums",
+    "variant": "harmonic_curtain",
+    "palette_id": "arctic_neon",
+    "instrument": "crystal_bell",
+    "scale_id": "g_major_pent",
+    "combo_key": "chaos_butterfly_pendulums|harmonic_curtain|arctic_neon",
+    "title": "60 pendulums. 0.0002 degrees.",
+    "optimal_publish_utc": "2026-12-26T14:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "chaos_butterfly_pendulums_harmonic_curtain_arctic_neon_g_major_pent_913785"
   }
 ]

@@ -1,0 +1,63 @@
+{
+  "filename": "sim_20261225_224118_chaos_butterfly_pendulums.mp4",
+  "created_at": "2026-12-25 22:41 UTC",
+  "mode": "original_generative_physics_v2",
+  "engine_id": "chaos_butterfly_pendulums",
+  "engine_name": "Butterfly Effect Double Pendulum",
+  "science_tag": "CHAOS THEORY  |  0.0002 DEG SPREAD",
+  "variant": "harmonic_curtain",
+  "combo_key": "chaos_butterfly_pendulums|harmonic_curtain|arctic_neon",
+  "palette_id": "arctic_neon",
+  "instrument": "crystal_bell",
+  "scale_id": "g_major_pent",
+  "is_loop": false,
+  "title": "60 pendulums. 0.0002 degrees.",
+  "hook_banner": "60 pendulums. 0.0002 degrees.",
+  "description": "Sixty double pendulums start separated by less than a thousandth of a degree, moving as a single entity. Exponential Lyapunov chaos instantly splits them into a luminous, divergent rainbow.\n\nLab Concept: Butterfly Effect Double Pendulum (CHAOS THEORY  |  0.0002 DEG SPREAD)\n100% original Python physics simulation & synthesized audio — zero reused footage.\n\nAt what second does the unified swing completely break apart?\n\n@CortexLabYT\n#shorts #physics #maths #satisfying #simulation #generativeart",
+  "pinned_comment": "At what second does the unified swing completely break apart?",
+  "optimal_publish_utc": "2026-12-26T14:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "source_platform": "cortexlab_procedural_engine_v2",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 30.5,
+  "topic_fingerprint": "chaos_butterfly_pendulums_harmonic_curtain_arctic_neon_g_major_pent_913785",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "chaos_butterfly_pendulums",
+    "variant": "harmonic_curtain",
+    "palette_id": "arctic_neon",
+    "fps": 60,
+    "frames": 1830,
+    "duration_sec": 30.5,
+    "avg_roi_brightness": 21.36,
+    "avg_roi_motion": 22.27,
+    "audio_events": 693,
+    "probe_info": {
+      "probe_header_b": 18.69,
+      "probe_roi_b": 12.06,
+      "probe_motion": 23.11,
+      "auto_gain": 1.0
+    },
+    "audio_healed": [
+      "duration_aligned(30.58s->30.50s)"
+    ],
+    "pre_mux_visual": {
+      "blank_samples": 0,
+      "max_freeze_sec": 0.0
+    }
+  },
+  "qa_report": {
+    "duration_sec": 30.5,
+    "ftyp_ok": true,
+    "mean_volume_db": -17.1,
+    "max_volume_db": -1.5,
+    "final_header_brightness": 18.54,
+    "final_center_brightness": 19.01,
+    "final_center_motion": 19.35
+  }
+}
