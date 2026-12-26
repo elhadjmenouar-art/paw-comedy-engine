@@ -99,6 +99,8 @@ jobs:
           git add -A Ready_To_Publish
           [ -f quota_state.json ] && git add quota_state.json
           [ -f pipeline_status.json ] && git add pipeline_status.json
+          [ -f pending_post_publish.json ] && git add pending_post_publish.json
+          [ -d pending_thumbnails ] && git add -A pending_thumbnails
           if ! git diff --cached --quiet; then
             git commit -m "chore(stage2): publish Short, set cover, and update state"
             git pull --rebase origin "${GITHUB_REF_NAME}"

@@ -737,7 +737,178 @@ def _esc(text: str) -> str:
     return html.escape(str(text or ""), quote=False)
 
 
-def build_telegram_digest(yt_data: dict, analysis: dict, coaching: dict, retest_res: dict, reply_res: dict) -> list:
+def _attach_playlist_retry(youtube, video_id: str, playlist_title: str) -> tuple:
+    if not playlist_title:
+        return False, "empty playlist_title"
+    if not state_store.can_spend_quota("general_units", 105, safety_margin=500):
+        return False, "quota margin guard"
+    try:
+        resp = youtube.playlists().list(part="snippet", mine=True, maxResults=50).execute()
+        state_store.record_quota_spend("general_units", 1)
+        playlist_id = ""
+        for item in resp.get("items") or []:
+            t = str((item.get("snippet") or {}).get("title") or "").strip().lower()
+            if t == playlist_title.strip().lower():
+                playlist_id = item.get("id", "")
+                break
+        if not playlist_id:
+            created = youtube.playlists().insert(
+                part="snippet,status",
+                body={
+                    "snippet": {
+                        "title": playlist_title[:140],
+                        "description": f"⚛️ Original 60fps physics & math simulations by {config.CHANNEL_HANDLE}.",
+                        "defaultLanguage": config.CHANNEL_LANGUAGE,
+                    },
+                    "status": {"privacyStatus": "public"},
+                },
+            ).execute()
+            state_store.record_quota_spend("general_units", 50)
+            playlist_id = created.get("id", "")
+        if not playlist_id:
+            return False, "empty created playlist id"
+        youtube.playlistItems().insert(
+            part="snippet",
+            body={
+                "snippet": {
+                    "playlistId": playlist_id,
+                    "resourceId": {"kind": "youtube#video", "videoId": video_id},
+                }
+            },
+        ).execute()
+        state_store.record_quota_spend("general_units", 50)
+        return True, ""
+    except Exception as exc:
+        return False, str(exc)[:220]
+
+
+def process_pending_post_publish(youtube) -> dict:
+    """Retry deferred thumbnails.set, playlist attachment, and public-only first comments."""
+    items = state_store.load_pending_post_publish()
+    summary = {"pending": len(items), "thumbs_set": 0, "playlists_attached": 0, "comments_posted": 0, "errors": []}
+    if not items or youtube is None:
+        return summary
+
+    from googleapiclient.errors import HttpError
+    from googleapiclient.http import MediaFileUpload
+
+    remaining = []
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+
+    for entry in items[:10]:
+        vid = str(entry.get("video_id") or "").strip()
+        if not vid:
+            continue
+        attempts = int(entry.get("attempts", 0)) + 1
+        entry["attempts"] = attempts
+        entry["last_attempt_utc"] = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        try:
+            vresp = youtube.videos().list(part="status,processingDetails", id=vid).execute()
+            state_store.record_quota_spend("general_units", 1)
+            vitems = vresp.get("items") or []
+            if not vitems:
+                entry["last_error"] = "video not found via videos.list"
+                if attempts < 4:
+                    remaining.append(entry)
+                continue
+            status_obj = vitems[0].get("status") or {}
+            proc_obj = vitems[0].get("processingDetails") or {}
+            upload_status = str(status_obj.get("uploadStatus") or "")
+            proc_status = str(proc_obj.get("processingStatus") or "")
+            privacy = str(status_obj.get("privacyStatus") or "")
+            is_processed = upload_status == "processed" or proc_status == "succeeded"
+
+            # 1) Retry custom 9:16 thumbnail after video processing finishes
+            if entry.get("need_thumbnail"):
+                tpath = str(entry.get("thumb_path") or os.path.join(config.PENDING_THUMBS_DIR, f"{vid}.jpg"))
+                if not os.path.exists(tpath):
+                    entry["need_thumbnail"] = False
+                    entry["thumbnail_error"] = "pending thumbnail file missing"
+                elif is_processed and state_store.can_spend_quota("general_units", 50, safety_margin=400):
+                    try:
+                        media = MediaFileUpload(tpath, mimetype="image/jpeg", resumable=False)
+                        youtube.thumbnails().set(videoId=vid, media_body=media).execute()
+                        state_store.record_quota_spend("general_units", 50)
+                        entry["need_thumbnail"] = False
+                        entry["thumbnail_error"] = ""
+                        summary["thumbs_set"] += 1
+                        os.remove(tpath)
+                    except HttpError as err:
+                        err_txt = str(err)[:220]
+                        entry["thumbnail_error"] = err_txt
+                        summary["errors"].append(f"thumb({vid}): {err_txt[:90]}")
+                        if err.resp.status == 403 and any(
+                            k in err_txt.lower() for k in ("forbidden", "custom", "verify", "phone", "ineligible")
+                        ):
+                            entry["need_thumbnail"] = False
+                            if os.path.exists(tpath):
+                                os.remove(tpath)
+                            notifier.send_telegram_alert(
+                                "Stage 3 Thumbnail",
+                                f"Custom thumbnail blocked for {vid}",
+                                "Check YouTube Studio > Settings > Channel > Feature eligibility (Intermediate features / phone verification). API error: " + err_txt,
+                            )
+
+            # 2) Retry playlist attachment
+            if entry.get("need_playlist"):
+                pl_ok, pl_err = _attach_playlist_retry(youtube, vid, str(entry.get("playlist_title") or ""))
+                if pl_ok:
+                    entry["need_playlist"] = False
+                    entry["playlist_error"] = ""
+                    summary["playlists_attached"] += 1
+                else:
+                    entry["playlist_error"] = pl_err
+                    summary["errors"].append(f"playlist({vid}): {pl_err[:90]}")
+
+            # 3) Deferred first comment — ONLY once video is actually public
+            if entry.get("need_first_comment") and privacy == "public":
+                cmt_text = str(entry.get("pinned_comment") or "").strip()
+                if cmt_text and state_store.can_spend_quota("general_units", 50, safety_margin=500):
+                    try:
+                        youtube.commentThreads().insert(
+                            part="snippet",
+                            body={
+                                "snippet": {
+                                    "videoId": vid,
+                                    "topLevelComment": {"snippet": {"textOriginal": cmt_text[:300]}},
+                                }
+                            },
+                        ).execute()
+                        state_store.record_quota_spend("general_units", 50)
+                        entry["need_first_comment"] = False
+                        entry["first_comment_error"] = ""
+                        summary["comments_posted"] += 1
+                    except Exception as cex:
+                        err_txt = str(cex)[:220]
+                        entry["first_comment_error"] = err_txt
+                        summary["errors"].append(f"comment({vid}): {err_txt[:90]}")
+        except Exception as exc:
+            err_txt = str(exc)[:220]
+            entry["last_error"] = err_txt
+            summary["errors"].append(f"pending({vid}): {err_txt[:90]}")
+
+        still_open = bool(entry.get("need_thumbnail") or entry.get("need_playlist") or entry.get("need_first_comment"))
+        # Give scheduled first comments extra lifetime until publishAt passes
+        max_att = 12 if entry.get("need_first_comment") else 6
+        if still_open and attempts < max_att:
+            remaining.append(entry)
+
+    # Preserve any overflow entries beyond the 10 checked this run
+    remaining.extend(items[10:])
+    state_store.save_pending_post_publish(remaining)
+    summary["remaining"] = len(remaining)
+    return summary
+
+
+def build_telegram_digest(
+    yt_data: dict,
+    analysis: dict,
+    coaching: dict,
+    retest_res: dict,
+    reply_res: dict,
+    post_pub_res: Optional[dict] = None,
+) -> list:
     ch = yt_data.get("channel", {})
     pstat = state_store.load_json(config.PIPELINE_STATUS_FILE, {})
     s1 = pstat.get("stage1", {}) if isinstance(pstat, dict) else {}
@@ -751,6 +922,8 @@ def build_telegram_digest(yt_data: dict, analysis: dict, coaching: dict, retest_
     s2_line += ")"
 
     all_errors = list(analysis["alerts"]) + list(s1.get("errors") or []) + list(s2.get("errors") or [])
+    if post_pub_res and post_pub_res.get("errors"):
+        all_errors.extend(post_pub_res["errors"][:2])
     best_hr_lbl = f"{analysis['best_hour_utc']:02d}:00" if isinstance(analysis.get("best_hour_utc"), int) else "n/a"
 
     parts = [
@@ -762,6 +935,12 @@ def build_telegram_digest(yt_data: dict, analysis: dict, coaching: dict, retest_
         f"🔋 <b>Quota:</b> {_esc(state_store.format_quota_summary())}",
         f"💬 <b>Replies:</b> {reply_res.get('posted', 0)} posted / {reply_res.get('drafted', 0)} drafted ({reply_res.get('skipped_mode')})",
     ]
+    if post_pub_res and post_pub_res.get("pending", 0) > 0:
+        parts.append(
+            f"🛠 <b>Post-Publish Queue:</b> thumb={post_pub_res.get('thumbs_set', 0)}, "
+            f"pl={post_pub_res.get('playlists_attached', 0)}, cmt={post_pub_res.get('comments_posted', 0)} "
+            f"(left={post_pub_res.get('remaining', 0)})"
+        )
 
     if retest_res.get("status") in ("applied", "draft_ready"):
         lbl = "Retest Applied" if retest_res["status"] == "applied" else "Retest Draft"
@@ -780,7 +959,7 @@ def build_telegram_digest(yt_data: dict, analysis: dict, coaching: dict, retest_
 
 
 def main():
-    print("=== Stage 3: CortexLab Growth Brain v3 Starting ===", flush=True)
+    print("=== Stage 3: CortexLab Growth Brain v3.1 Starting ===", flush=True)
     try:
         spec = state_store.load_json(config.SPEC_FILE, {})
         history = state_store.load_json(config.HISTORY_FILE, [])
@@ -792,7 +971,13 @@ def main():
         analysis = analyze_performance_and_health(yt_data, history, spec)
         coaching = generate_growth_coaching(yt_data, analysis)
 
-        youtube_oauth = _build_oauth_youtube_client() if (config.AUTO_REPLY_COMMENTS or config.AUTO_RETEST_TITLES) else None
+        need_pending = bool(state_store.load_pending_post_publish())
+        youtube_oauth = (
+            _build_oauth_youtube_client()
+            if (need_pending or config.AUTO_REPLY_COMMENTS or config.AUTO_RETEST_TITLES)
+            else None
+        )
+        post_pub_res = process_pending_post_publish(youtube_oauth)
         reply_res = execute_safe_comment_replies(youtube_oauth, coaching.get("suggested_replies", []))
         under_v = analysis["underperforming"][0] if analysis["underperforming"] else None
         retest_res = execute_safe_title_retest(youtube_oauth, under_v, coaching.get("rescue_title_en", ""))
@@ -806,9 +991,10 @@ def main():
                 "alerts_count": len(analysis["alerts"]),
                 "replies": reply_res,
                 "retest": retest_res.get("status"),
+                "post_publish": post_pub_res,
             },
         )
-        for msg in build_telegram_digest(yt_data, analysis, coaching, retest_res, reply_res):
+        for msg in build_telegram_digest(yt_data, analysis, coaching, retest_res, reply_res, post_pub_res):
             notifier.send_telegram_message(msg)
         print("=== Stage 3 Completed Successfully ===", flush=True)
     except Exception as exc:
@@ -818,3 +1004,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

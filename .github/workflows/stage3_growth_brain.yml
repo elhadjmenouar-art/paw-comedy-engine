@@ -61,6 +61,8 @@ jobs:
           [ -f pipeline_status.json ] && git add pipeline_status.json
           [ -f replied_comments.json ] && git add replied_comments.json
           [ -f retest_state.json ] && git add retest_state.json
+          [ -f pending_post_publish.json ] && git add pending_post_publish.json
+          [ -d pending_thumbnails ] && git add -A pending_thumbnails
           if ! git diff --cached --quiet; then
             git commit -m "chore(stage3): update growth strategy, state and digest report"
             git pull --rebase --autostash origin "${GITHUB_REF_NAME}"

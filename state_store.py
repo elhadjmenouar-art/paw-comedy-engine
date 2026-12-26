@@ -79,3 +79,23 @@ def update_pipeline_status(stage: str, payload: dict):
     payload["updated_at_utc"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     data[stage] = payload
     save_json(config.PIPELINE_STATUS_FILE, data)
+
+
+def load_pending_post_publish() -> list:
+    data = load_json(config.PENDING_POST_PUBLISH_FILE, [])
+    return data if isinstance(data, list) else []
+
+
+def save_pending_post_publish(items: list):
+    save_json(config.PENDING_POST_PUBLISH_FILE, items[-30:])
+
+
+def enqueue_pending_post_publish(entry: dict):
+    """Add or update a video's pending thumbnail/playlist/comment tasks (deduped by video_id)."""
+    vid = str(entry.get("video_id") or "").strip()
+    if not vid:
+        return
+    items = [it for it in load_pending_post_publish() if str(it.get("video_id") or "") != vid]
+    items.append(entry)
+    save_pending_post_publish(items)
+

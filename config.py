@@ -64,6 +64,8 @@ QUOTA_STATE_FILE = "quota_state.json"
 PIPELINE_STATUS_FILE = "pipeline_status.json"
 REPLIED_COMMENTS_FILE = "replied_comments.json"
 RETEST_STATE_FILE = "retest_state.json"
+PENDING_POST_PUBLISH_FILE = "pending_post_publish.json"
+PENDING_THUMBS_DIR = "pending_thumbnails"
 
 MAX_QUEUE_SIZE = 3
 VIDEOS_PER_RUN = 1
