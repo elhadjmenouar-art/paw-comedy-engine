@@ -6,5 +6,17 @@
     "thumbnail_ready": true,
     "publish_at_utc": "2026-12-26T18:00:00Z",
     "updated_at_utc": "2026-12-26T01:35:02Z"
+  },
+  "stage3": {
+    "status": "warn",
+    "ai_source": "local_fallback",
+    "alerts_count": 1,
+    "replies": {
+      "drafted": 3,
+      "posted": 0,
+      "skipped_mode": "draft_only"
+    },
+    "retest": "draft_ready",
+    "updated_at_utc": "2026-12-26T02:20:15Z"
   }
 }

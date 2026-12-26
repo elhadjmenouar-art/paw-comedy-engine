@@ -1,32 +1,37 @@
 {
-  "updated_at_utc": "2026-12-25T17:14:18Z",
-  "ai_source": "groq:qwen/qwen3.8-27b",
+  "updated_at_utc": "2026-12-26T02:20:15Z",
+  "ai_source": "local_fallback",
   "ypp_diversity_guard": true,
+  "auto_delete_zero_view_videos": false,
   "boosted_engines": [
     "orbital_constellation_web",
-    "quantum_bounce_chamber",
-    "growth_resonance_arena"
+    "optical_caustics_chamber",
+    "quantum_bounce_chamber"
   ],
   "watch_engines": [],
   "boosted_palettes": [
-    "arctic_neon",
     "plasma_lime",
+    "arctic_neon",
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 3.2,
+  "hours_since_last_publish": 12.3,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use high-contrast numbers and visual outcomes, e.g., '500 lines. One perfect spiral.'",
+  "title_guidance": "Lead with exact simulation count + 3-second visual payoff under 40 chars; zero jargon.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
-    "total_views": 23480,
+    "total_views": 23493,
     "video_count": 23
   },
-  "avg_views": 1028.3,
+  "avg_views": 1028.4,
   "median_views": 1184,
-  "queue_count": 1,
-  "alerts": []
+  "mature_count_48h": 21,
+  "sub_conversion_pct": 0.102,
+  "queue_count": 2,
+  "alerts": [
+    "تحويل الاشتراك منخفض (0.102%) — عزّز السلسلة وخطاف البداية."
+  ]
 }
