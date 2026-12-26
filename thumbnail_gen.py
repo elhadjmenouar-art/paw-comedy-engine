@@ -107,16 +107,18 @@ def generate_shorts_thumbnail(
 
     # Slight contrast boost on the pure-black neon simulation for small mobile grids
     boosted = cv2.convertScaleAbs(frame_bgr, alpha=1.14, beta=4)
+    # Mask original video header/footer cleanly so cover text & watermark never double-overlap
     img = Image.fromarray(cv2.cvtColor(boosted, cv2.COLOR_BGR2RGB)).convert("RGBA")
-
-    # Dark vignette band behind top headline and bottom badge for guaranteed readability
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     odraw = ImageDraw.Draw(overlay)
-    for y in range(0, 440):
-        alpha = int(220 * (1.0 - y / 440.0) ** 1.15)
+    odraw.rectangle([0, 0, W, 425], fill=(0, 0, 0, 255))
+    odraw.rectangle([0, H - 280, W, H], fill=(0, 0, 0, 255))
+    # Soft fade edges into the glowing simulation
+    for y in range(425, 495):
+        alpha = int(200 * (1.0 - (y - 425) / 70.0))
         odraw.line([(0, y), (W, y)], fill=(0, 0, 0, alpha))
-    for y in range(H - 360, H):
-        alpha = int(210 * ((y - (H - 360)) / 360.0) ** 1.2)
+    for y in range(H - 340, H - 280):
+        alpha = int(200 * ((y - (H - 340)) / 60.0))
         odraw.line([(0, y), (W, y)], fill=(0, 0, 0, alpha))
     img = Image.alpha_composite(img, overlay)
     draw = ImageDraw.Draw(img)
