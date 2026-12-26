@@ -8,6 +8,7 @@ Routing order defaults:
 import json
 import os
 import re
+import time
 from typing import Callable, Optional, Tuple
 import requests
 
@@ -41,10 +42,16 @@ _BANNED_MODEL_SUBSTRINGS = (
 _GROQ_PREFERRED_MODELS = (
     "openai/gpt-oss-120b",
     "llama-3.3-70b-versatile",
-    "moonshotai/kimi-k2-instruct-0905",
     "meta-llama/llama-4-maverick-17b-128e-instruct",
-    "qwen/qwen3-32b",
+    "moonshotai/kimi-k2-instruct-0905",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
     "llama-3.1-8b-instant",
+)
+
+# Deprioritized models kept only as last resort (e.g., occasional CJK/Arabic grammar slips)
+_GROQ_DEPRIORITIZED_SUBSTRINGS = (
+    "qwen3.8-27b",
+    "qwen3-32b",
 )
 
 _OPENROUTER_PREFERRED_FREE = (
@@ -177,12 +184,20 @@ def _discover_groq_models(api_key: str) -> list:
             for pref in _GROQ_PREFERRED_MODELS:
                 if pref in available and pref not in discovered:
                     discovered.append(pref)
-            for mid in available:
-                if mid not in discovered:
-                    discovered.append(mid)
+            # Put remaining non-deprioritized models ahead of deprioritized ones
+            rest_good = [
+                m for m in available
+                if m not in discovered and not any(d in m.lower() for d in _GROQ_DEPRIORITIZED_SUBSTRINGS)
+            ]
+            rest_depri = [
+                m for m in available
+                if m not in discovered and any(d in m.lower() for d in _GROQ_DEPRIORITIZED_SUBSTRINGS)
+            ]
+            discovered.extend(rest_good)
+            discovered.extend(rest_depri)
     except Exception:
         pass
-    return (discovered or list(_GROQ_PREFERRED_MODELS))[:3]
+    return (discovered or list(_GROQ_PREFERRED_MODELS))[:5]
 
 
 def _discover_openrouter_free_models(api_key: str) -> list:
@@ -299,9 +314,15 @@ def call_json_llm(
                             f"(json_mode={use_json_mode}): {snippet}",
                             flush=True,
                         )
-                        if resp.status_code in (401, 403, 429):
+                        if resp.status_code in (401, 403):
                             models_exhausted = True
                             break
+                        if resp.status_code == 429:
+                            # Per-model quota limit: switch immediately to the next distinct model
+                            break
+                        if resp.status_code >= 500:
+                            time.sleep(1.5)
+                            continue
                         if resp.status_code in (400, 404) and not use_json_mode:
                             break
                         continue

@@ -44,8 +44,8 @@ def probe_and_heal_before_render(render_frame, total_dur: float, n_frames: int) 
         raise RuntimeError(f"Scanner Gate 1 FAILED: simulation shows no motion ({probe_motion:.2f}).")
 
     auto_gain = 1.0
-    if avg_roi < 4.5:
-        auto_gain = min(1.45, max(1.12, 6.0 / max(1.0, avg_roi)))
+    if avg_roi < 7.5:
+        auto_gain = min(1.55, max(1.12, 8.0 / max(1.0, avg_roi)))
     elif avg_roi > 148.0:
         auto_gain = 0.80
 
