@@ -219,6 +219,7 @@ def _provider_candidates(task: str) -> list:
     openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     nvidia_key = os.getenv("NVIDIA_API_KEY", "").strip()
+    ollama_base = os.getenv("OLLAMA_BASE_URL", "").strip().rstrip("/")
 
     gemini_override = os.getenv("GEMINI_MODEL", "").strip()
     gemini_models = [gemini_override] if gemini_override else list(
@@ -226,6 +227,7 @@ def _provider_candidates(task: str) -> list:
     )
     nvidia_override = os.getenv("NVIDIA_MODEL", "").strip()
     nvidia_models = [nvidia_override] if nvidia_override else list(_NVIDIA_MODELS[:2])
+    ollama_model = os.getenv("OLLAMA_MODEL", "qwen2.5:3b").strip()
 
     registry = {}
     if gemini_key:
@@ -235,17 +237,21 @@ def _provider_candidates(task: str) -> list:
             OPENROUTER_CHAT_URL,
             openrouter_key,
             _discover_openrouter_free_models(openrouter_key),
-            {"HTTP-Referer": "https://github.com/elhadjmenouar-art/paw-comedy-engine", "X-Title": "CortexLabYT"},
+            {"X-Title": "CortexLabYT"},
         )
     if groq_key:
         registry["groq"] = (GROQ_CHAT_URL, groq_key, _discover_groq_models(groq_key), {})
     if nvidia_key:
         registry["nvidia"] = (NVIDIA_CHAT_URL, nvidia_key, nvidia_models, {})
+    if ollama_base:
+        # Zero-API-key open-source local backup (e.g., http://localhost:11434/v1)
+        ollama_url = ollama_base if ollama_base.endswith("/chat/completions") else f"{ollama_base}/chat/completions"
+        registry["ollama"] = (ollama_url, "ollama", [ollama_model], {})
 
     if task == "creative_en":
-        order = ("gemini", "groq", "openrouter", "nvidia")
+        order = ("groq", "ollama", "gemini", "openrouter", "nvidia")
     else:
-        order = ("gemini", "openrouter", "nvidia", "groq")
+        order = ("groq", "ollama", "gemini", "openrouter", "nvidia")
 
     return [(name, *registry[name]) for name in order if name in registry]
 

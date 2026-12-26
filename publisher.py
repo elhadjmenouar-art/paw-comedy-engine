@@ -6,26 +6,31 @@ Uses OAuth2 refresh-token credentials strictly from environment / GitHub Secrets
 - YOUTUBE_REFRESH_TOKEN
 
 Features:
-- Resumable videos.insert upload (June 2026 granular bucket: 100 uploads/day, 1 unit each)
+- OAuth2 scope verification (--check-oauth) confirming youtube.force-ssl (never prints tokens)
+- Strict physics/math niche-lock pre-upload gate with Telegram failure alerts
+- Resumable videos.insert upload (June 2026 bucket: 100 uploads/day, 1 unit each)
 - Scheduled publishing via status.publishAt (privacyStatus='private' until publishAt)
-- Topic playlist assignment (auto-creates missing playlist within quota)
-- Optional first top-level comment via commentThreads.insert (note: pinning requires Studio UI)
-- Safe retry for transient 5xx/network errors; fails cleanly on quotaExceeded/uploadLimitExceeded
-- Records upload outcome into pipeline_status.json and quota_state.json for Stage 3 digest
+- Automated 9:16 Shorts custom cover upload via thumbnails.set (50 units, retry on processing)
+- Thematic playlist assignment + optional science-emoji first comment
+- Quota ledger tracking (Pacific-Time reset) and pipeline_status.json updates
 """
 
+import argparse
 import datetime
 import glob
-import json
 import os
 import random
 import sys
 import time
 from typing import Optional, Tuple
+import requests
 
 import config
 import engine_facts
+import niche_guard
+import notifier
 import state_store
+import thumbnail_gen
 
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -34,11 +39,12 @@ from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
 YOUTUBE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
+FORCE_SSL_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
 RETRIABLE_STATUS_CODES = {500, 502, 503, 504}
 
 
-def build_youtube_oauth_client():
-    """Build authenticated YouTube Data API v3 client from OAuth2 refresh token."""
+def _build_credentials() -> Credentials:
     if not (
         config.YOUTUBE_CLIENT_ID
         and config.YOUTUBE_CLIENT_SECRET
@@ -47,7 +53,6 @@ def build_youtube_oauth_client():
         raise RuntimeError(
             "Missing YouTube OAuth secrets (YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET / YOUTUBE_REFRESH_TOKEN)."
         )
-
     creds = Credentials(
         token=None,
         refresh_token=config.YOUTUBE_REFRESH_TOKEN,
@@ -56,7 +61,48 @@ def build_youtube_oauth_client():
         client_secret=config.YOUTUBE_CLIENT_SECRET,
     )
     creds.refresh(Request())
+    return creds
+
+
+def build_youtube_oauth_client(creds: Optional[Credentials] = None):
+    creds = creds or _build_credentials()
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
+
+
+def check_oauth_scopes() -> dict:
+    """Verify OAuth token refreshes cleanly and includes youtube.force-ssl (never logs secret values)."""
+    creds = _build_credentials()
+    granted_scopes = set()
+    try:
+        r = requests.get(TOKENINFO_URL, params={"access_token": creds.token}, timeout=15)
+        if r.status_code == 200:
+            scope_str = str((r.json() or {}).get("scope") or "")
+            granted_scopes = {s.strip() for s in scope_str.split() if s.strip()}
+    except Exception as exc:
+        raise RuntimeError(f"OAuth tokeninfo check failed: {str(exc)[:120]}") from exc
+
+    has_force_ssl = FORCE_SSL_SCOPE in granted_scopes
+    youtube = build_youtube_oauth_client(creds)
+    ch_resp = youtube.channels().list(part="id,snippet", mine=True).execute()
+    state_store.record_quota_spend("general_units", 1)
+    items = ch_resp.get("items") or []
+    ch_title = (items[0].get("snippet") or {}).get("title", "unknown") if items else "none"
+    ch_id = items[0].get("id", "none") if items else "none"
+
+    report = {
+        "channel_title": ch_title,
+        "channel_id": ch_id,
+        "has_force_ssl": has_force_ssl,
+        "scopes_count": len(granted_scopes),
+        "granted_youtube_scopes": sorted(s for s in granted_scopes if "youtube" in s),
+    }
+    print(f"[OAuth Check] Channel='{ch_title}' ({ch_id}) | force-ssl={has_force_ssl} | scopes={report['granted_youtube_scopes']}", flush=True)
+    if not has_force_ssl:
+        raise RuntimeError(
+            "OAuth token is missing required scope 'https://www.googleapis.com/auth/youtube.force-ssl' "
+            "needed for direct upload, thumbnails.set, and comment replies."
+        )
+    return report
 
 
 def _check_local_mp4_ftyp(video_path: str) -> bool:
@@ -68,10 +114,8 @@ def _check_local_mp4_ftyp(video_path: str) -> bool:
 
 
 def _resolve_publish_at_utc(preferred_iso: str = "") -> Optional[str]:
-    """Return RFC3339 future timestamp if >= 20 min ahead, else None (immediate public)."""
     now = datetime.datetime.now(datetime.timezone.utc)
     min_future = now + datetime.timedelta(minutes=20)
-
     if preferred_iso:
         try:
             dt = datetime.datetime.fromisoformat(preferred_iso.strip().replace("Z", "+00:00"))
@@ -102,20 +146,25 @@ def _resolve_publish_at_utc(preferred_iso: str = "") -> Optional[str]:
     return None
 
 
-def _load_oldest_queued_item() -> Tuple[Optional[str], Optional[str], Optional[dict]]:
+def _load_oldest_queued_item() -> Tuple[Optional[str], Optional[str], Optional[str], Optional[dict]]:
     if not os.path.isdir(config.QUEUE_DIR):
-        return None, None, None
+        return None, None, None, None
     mp4_files = sorted(glob.glob(os.path.join(config.QUEUE_DIR, "*.mp4")))
     if not mp4_files:
-        return None, None, None
+        return None, None, None, None
 
     video_path = mp4_files[0]
-    meta_path = os.path.splitext(video_path)[0] + ".json"
+    stem = os.path.splitext(video_path)[0]
+    meta_path = stem + ".json"
+    thumb_path = stem + ".jpg"
     metadata = state_store.load_json(meta_path, {}) if os.path.exists(meta_path) else {}
 
-    title = str(metadata.get("title") or os.path.splitext(os.path.basename(video_path))[0]).strip()[:95]
-    desc = str(metadata.get("description") or f"{title}\n\n#shorts #physics #maths #simulation").strip()[:4900]
     engine_id = str(metadata.get("engine_id") or "")
+    raw_title = str(metadata.get("title") or os.path.basename(stem)).strip()
+    title = engine_facts.format_yt_title(raw_title, engine_id, max_len=90) if engine_id else raw_title[:90]
+    emoji = engine_facts.get_science_emoji(engine_id)
+
+    desc = str(metadata.get("description") or f"{title}\n\n#shorts #physics #maths #simulation").strip()[:4900]
     playlist_title = str(metadata.get("playlist_title") or engine_facts.get_playlist_title(engine_id))
     tags = metadata.get("tags") or [
         t.lstrip("#") for t in engine_facts.get_hashtags(engine_id, limit=5) if t.lower() != "#shorts"
@@ -123,12 +172,39 @@ def _load_oldest_queued_item() -> Tuple[Optional[str], Optional[str], Optional[d
     if "shorts" not in [str(t).lower() for t in tags]:
         tags = ["shorts"] + list(tags)
 
+    pinned = str(metadata.get("pinned_comment") or "").strip()
+    if pinned and not pinned.startswith(emoji):
+        pinned = f"{emoji} {pinned}"
+
     metadata["title"] = title
     metadata["description"] = desc
+    metadata["pinned_comment"] = pinned[:260]
     metadata["playlist_title"] = playlist_title
     metadata["tags"] = [str(t)[:30] for t in tags[:10]]
     metadata["resolved_publish_utc"] = _resolve_publish_at_utc(metadata.get("optimal_publish_utc", ""))
-    return video_path, meta_path, metadata
+    return video_path, meta_path, thumb_path, metadata
+
+
+def _ensure_thumbnail(video_path: str, thumb_path: str, meta: dict) -> Optional[str]:
+    if os.path.exists(thumb_path) and 10_000 < os.path.getsize(thumb_path) <= 2_000_000:
+        return thumb_path
+    try:
+        series_num = meta.get("series_number")
+        badge = f"PHYSICS LAB | SIM #{series_num}" if series_num else "PHYSICS LAB"
+        accent = (meta.get("palette") or {}).get("stops_rgb", [[0, 220, 255]])
+        accent_rgb = accent[1] if isinstance(accent, list) and len(accent) > 1 else [0, 220, 255]
+        headline = meta.get("hook_banner") or meta.get("title") or "PHYSICS SIMULATION"
+        thumbnail_gen.generate_shorts_thumbnail(
+            video_path=video_path,
+            out_jpg_path=thumb_path,
+            headline=headline,
+            badge=badge,
+            accent_rgb=accent_rgb,
+        )
+        return thumb_path
+    except Exception as exc:
+        print(f"[Thumbnail] Generation skipped (non-fatal): {str(exc)[:140]}", flush=True)
+        return None
 
 
 def _resumable_upload(youtube, video_path: str, body: dict) -> dict:
@@ -156,7 +232,7 @@ def _resumable_upload(youtube, video_path: str, body: dict) -> dict:
             if err.resp.status in RETRIABLE_STATUS_CODES and retry < max_retries:
                 retry += 1
                 wait = min(30.0, (2 ** retry) + random.random())
-                print(f"[YouTube] Transient HTTP {err.resp.status}; retrying in {wait:.1f}s ({retry}/{max_retries})", flush=True)
+                print(f"[YouTube] Transient HTTP {err.resp.status}; retry {retry}/{max_retries} in {wait:.1f}s", flush=True)
                 time.sleep(wait)
                 continue
             raise
@@ -164,7 +240,7 @@ def _resumable_upload(youtube, video_path: str, body: dict) -> dict:
             if retry < max_retries:
                 retry += 1
                 wait = min(30.0, (2 ** retry) + random.random())
-                print(f"[YouTube] Transient upload error; retrying in {wait:.1f}s ({retry}/{max_retries}): {str(exc)[:100]}", flush=True)
+                print(f"[YouTube] Transient error; retry {retry}/{max_retries} in {wait:.1f}s: {str(exc)[:100]}", flush=True)
                 time.sleep(wait)
                 continue
             raise
@@ -173,8 +249,37 @@ def _resumable_upload(youtube, video_path: str, body: dict) -> dict:
     return response
 
 
+def _upload_custom_thumbnail(youtube, video_id: str, thumb_path: Optional[str]) -> bool:
+    """Upload 9:16 Shorts cover via thumbnails.set (50 general units) with short processing retries."""
+    if not thumb_path or not os.path.exists(thumb_path):
+        return False
+    if not state_store.can_spend_quota("general_units", 50, safety_margin=400):
+        print("[YouTube] Skipping thumbnails.set to protect daily quota margin.", flush=True)
+        return False
+
+    for attempt in range(1, 4):
+        try:
+            media = MediaFileUpload(thumb_path, mimetype="image/jpeg", resumable=False)
+            youtube.thumbnails().set(videoId=video_id, media_body=media).execute()
+            state_store.record_quota_spend("general_units", 50)
+            print(f"[YouTube] Custom 9:16 thumbnail uploaded via thumbnails.set (attempt {attempt}).", flush=True)
+            return True
+        except HttpError as err:
+            txt = str(err)
+            if attempt < 3 and err.resp.status in (400, 404, 429, 500, 503):
+                wait = 6 * attempt
+                print(f"[YouTube] thumbnails.set attempt {attempt}/3 waiting {wait}s (video processing): {txt[:120]}", flush=True)
+                time.sleep(wait)
+                continue
+            print(f"[YouTube] thumbnails.set warning (non-fatal): {txt[:160]}", flush=True)
+            return False
+        except Exception as exc:
+            print(f"[YouTube] thumbnails.set error (non-fatal): {str(exc)[:140]}", flush=True)
+            return False
+    return False
+
+
 def _ensure_and_assign_playlist(youtube, video_id: str, playlist_title: str) -> str:
-    """Assign uploaded video to its thematic Shorts playlist (creates playlist if missing)."""
     if not playlist_title or not state_store.can_spend_quota("general_units", 105, safety_margin=500):
         return ""
     try:
@@ -193,7 +298,7 @@ def _ensure_and_assign_playlist(youtube, video_id: str, playlist_title: str) -> 
                 body={
                     "snippet": {
                         "title": playlist_title[:140],
-                        "description": f"Original 60fps physics & math simulations by {config.CHANNEL_HANDLE}.",
+                        "description": f"⚛️ Original 60fps physics & math simulations by {config.CHANNEL_HANDLE}.",
                         "defaultLanguage": config.CHANNEL_LANGUAGE,
                     },
                     "status": {"privacyStatus": "public"},
@@ -220,7 +325,6 @@ def _ensure_and_assign_playlist(youtube, video_id: str, playlist_title: str) -> 
 
 
 def _post_first_comment(youtube, video_id: str, text: str) -> bool:
-    """Post a top-level discussion prompt (pinning itself must be done manually in YouTube Studio)."""
     if not text or not config.AUTO_PIN_FIRST_COMMENT:
         return False
     if not state_store.can_spend_quota("general_units", 50, safety_margin=500):
@@ -242,14 +346,26 @@ def _post_first_comment(youtube, video_id: str, text: str) -> bool:
         return False
 
 
-def _cleanup_published_files(video_path: str, meta_path: str):
-    for p in (video_path, meta_path):
+def _cleanup_published_files(*paths: str):
+    for p in paths:
         if p and os.path.exists(p):
             os.remove(p)
             print(f"[Cleanup] Removed published file: {p}", flush=True)
 
 
 def main():
+    parser = argparse.ArgumentParser(description="CortexLabYT Direct YouTube Data API v3 Publisher")
+    parser.add_argument("--check-oauth", action="store_true", help="Verify OAuth refresh and youtube.force-ssl scope")
+    args = parser.parse_args()
+
+    if args.check_oauth:
+        try:
+            check_oauth_scopes()
+            return
+        except Exception as exc:
+            notifier.send_telegram_alert("Stage 2 OAuth", "Scope verification failed", str(exc))
+            raise
+
     if config.PAUSE_PIPELINE:
         print("[Publisher] PAUSE_PIPELINE is enabled. Fast Early-Exit.", flush=True)
         state_store.update_pipeline_status("stage2", {"status": "paused", "uploaded": 0})
@@ -260,7 +376,7 @@ def main():
         state_store.update_pipeline_status("stage2", {"status": "skipped_missing_oauth", "uploaded": 0})
         sys.exit(0)
 
-    video_path, meta_path, meta = _load_oldest_queued_item()
+    video_path, meta_path, thumb_path, meta = _load_oldest_queued_item()
     if not video_path:
         print("[Publisher] Ready_To_Publish queue is empty. Fast Early-Exit.", flush=True)
         state_store.update_pipeline_status("stage2", {"status": "skipped_queue_empty", "uploaded": 0})
@@ -269,8 +385,24 @@ def main():
     if not _check_local_mp4_ftyp(video_path):
         err = f"Local video failed MP4 ftyp integrity check: {video_path}"
         state_store.update_pipeline_status("stage2", {"status": "failed", "uploaded": 0, "errors": [err]})
+        notifier.send_telegram_alert("Stage 2", "Blocked corrupted MP4", err)
         raise RuntimeError(err)
 
+    # Strict Niche-Lock gate before touching YouTube API
+    niche_ok, niche_reason = niche_guard.validate_episode_niche_lock(
+        engine_id=str(meta.get("engine_id") or ""),
+        title=meta["title"],
+        description=meta["description"],
+        category_id=config.CHANNEL_CATEGORY_ID,
+        tags=meta.get("tags", []),
+    )
+    if not niche_ok:
+        err = f"Niche-lock blocked upload '{os.path.basename(video_path)}': {niche_reason}"
+        state_store.update_pipeline_status("stage2", {"status": "blocked_niche", "uploaded": 0, "errors": [err]})
+        notifier.send_telegram_alert("Stage 2", "Upload blocked by niche-lock guard", err)
+        raise RuntimeError(err)
+
+    resolved_thumb = _ensure_thumbnail(video_path, thumb_path, meta)
     publish_at = meta["resolved_publish_utc"]
     status_obj = {
         "selfDeclaredMadeForKids": False,
@@ -294,24 +426,26 @@ def main():
     size_mb = os.path.getsize(video_path) / (1024.0 * 1024.0)
     print(
         f"[Publisher] Direct YouTube upload: {os.path.basename(video_path)} ({size_mb:.1f} MB) | "
-        f"Title='{meta['title']}' | Schedule='{publish_at or 'immediate_public'}'",
+        f"Thumb={bool(resolved_thumb)} | Title='{meta['title']}' | Schedule='{publish_at or 'immediate_public'}'",
         flush=True,
     )
 
     if config.DRY_RUN_PUBLISH:
-        print("[Publisher] DRY_RUN_PUBLISH=true; validated payload and skipping remote upload.", flush=True)
+        print("[Publisher] DRY_RUN_PUBLISH=true; validated payload, niche-lock & thumbnail; skipping remote upload.", flush=True)
         state_store.update_pipeline_status(
             "stage2",
             {
                 "status": "dry_run",
                 "uploaded": 0,
                 "title": meta["title"],
+                "thumbnail_ready": bool(resolved_thumb),
                 "publish_at_utc": publish_at or "immediate_public",
             },
         )
         return
 
     try:
+        oauth_info = check_oauth_scopes()
         youtube = build_youtube_oauth_client()
         resp = _resumable_upload(youtube, video_path, body)
         video_id = str(resp.get("id") or "")
@@ -319,15 +453,16 @@ def main():
             raise RuntimeError(f"YouTube videos.insert returned no video ID: {resp}")
 
         video_url = f"https://youtube.com/shorts/{video_id}"
+        thumb_ok = _upload_custom_thumbnail(youtube, video_id, resolved_thumb)
         playlist_name = _ensure_and_assign_playlist(youtube, video_id, meta.get("playlist_title", ""))
         comment_ok = False
         if not publish_at:
             comment_ok = _post_first_comment(youtube, video_id, str(meta.get("pinned_comment") or ""))
 
-        _cleanup_published_files(video_path, meta_path)
+        _cleanup_published_files(video_path, meta_path, resolved_thumb or "")
         print(
-            f"[Publisher] SUCCESS! Video ID={video_id} | URL={video_url} | "
-            f"Playlist='{playlist_name or 'none'}' | FirstComment={comment_ok}",
+            f"[Publisher] SUCCESS! ID={video_id} | URL={video_url} | "
+            f"ThumbSet={thumb_ok} | Playlist='{playlist_name or 'none'}' | FirstComment={comment_ok}",
             flush=True,
         )
         state_store.update_pipeline_status(
@@ -339,8 +474,10 @@ def main():
                 "url": video_url,
                 "title": meta["title"],
                 "publish_at_utc": publish_at or "immediate_public",
+                "thumbnail_set": thumb_ok,
                 "playlist": playlist_name,
                 "first_comment_posted": comment_ok,
+                "oauth_force_ssl": oauth_info["has_force_ssl"],
                 "size_mb": round(size_mb, 2),
                 "errors": [],
             },
@@ -349,13 +486,9 @@ def main():
         err_msg = str(exc)[:240]
         state_store.update_pipeline_status(
             "stage2",
-            {
-                "status": "failed",
-                "uploaded": 0,
-                "title": meta["title"],
-                "errors": [err_msg],
-            },
+            {"status": "failed", "uploaded": 0, "title": meta["title"], "errors": [err_msg]},
         )
+        notifier.send_telegram_alert("Stage 2", f"Upload failed: {meta['title'][:45]}", err_msg)
         raise
 
 

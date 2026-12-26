@@ -6,6 +6,7 @@ import re
 import config
 import engine_facts
 import llm_router
+import niche_guard
 
 STRATEGY_FILE = config.STRATEGY_FILE
 
@@ -583,21 +584,38 @@ def create_audited_episode(exclude_engine_ids: set = None) -> dict:
     combo_key = f"{engine['id']}|{variant}|{palette['id']}"
 
     science_tag = str(engine.get("science_tag") or "GENERATIVE PHYSICS LAB")
+    science_emoji = engine_facts.get_science_emoji(engine["id"])
+    yt_title = engine_facts.format_yt_title(top_hook, engine["id"], max_len=62)
+    yt_comment = (
+        pinned_comment if pinned_comment.startswith(science_emoji) else f"{science_emoji} {pinned_comment}"
+    )[:180]
     tag_line = " ".join(topic_tags)
     description = (
-        f"Physics Sim #{series_num} — {playlist_title}\n\n"
+        f"{science_emoji} Physics Sim #{series_num} — {playlist_title}\n\n"
         f"{desc_lead}\n\n"
         f"Why it happens: {facts['physics_explainer']}\n"
         f"Lab Concept: {engine['name']} ({science_tag})\n\n"
-        f"{pinned_comment}\n\n"
+        f"{yt_comment}\n\n"
         f"{config.CHANNEL_HANDLE}\n{tag_line}"
     )
+
+    tags_clean = [t.lstrip("#") for t in topic_tags if t.lower() != "#shorts"]
+    niche_ok, niche_reason = niche_guard.validate_episode_niche_lock(
+        engine_id=engine["id"],
+        title=yt_title,
+        description=description,
+        category_id=config.CHANNEL_CATEGORY_ID,
+        tags=tags_clean,
+    )
+    if not niche_ok:
+        raise ValueError(f"Niche-lock blocked episode '{engine['id']}': {niche_reason}")
 
     episode = {
         "mode": "original_generative_physics_v2",
         "series_number": series_num,
         "playlist_title": playlist_title,
         "ai_source": ai_source,
+        "science_emoji": science_emoji,
         "engine_id": engine["id"],
         "engine_name": engine["name"],
         "science_tag": science_tag,
@@ -610,12 +628,12 @@ def create_audited_episode(exclude_engine_ids: set = None) -> dict:
         "is_loop": bool(engine.get("is_loop", False)),
         "palette_id": palette["id"],
         "palette": palette,
-        "title": top_hook[:54],
+        "title": yt_title,
         "top_hook": top_hook,
         "end_prompt": end_prompt,
         "description": description,
-        "pinned_comment": pinned_comment,
-        "tags": [t.lstrip("#") for t in topic_tags if t.lower() != "#shorts"],
+        "pinned_comment": yt_comment,
+        "tags": tags_clean,
         "optimal_publish_utc": optimal_utc,
         "recommended_slots_utc": list(config.SCHEDULE_SLOTS_UTC),
         "seed": seed,
@@ -627,6 +645,6 @@ def create_audited_episode(exclude_engine_ids: set = None) -> dict:
     print(
         f"[Gate 1] APPROVED Sim #{series_num} | AI={ai_source} | Engine='{episode['engine_id']}' ({variant}) | "
         f"Palette='{palette['id']}' | Facts='{primary_n} {facts['primary_unit']}' | "
-        f"Hook='{top_hook}' | PeakUTC='{optimal_utc}'"
+        f"Title='{yt_title}' | PeakUTC='{optimal_utc}'"
     )
     return episode

@@ -66,17 +66,18 @@ jobs:
         if: steps.early_check.outputs.should_run == 'true'
         run: pip install --no-cache-dir -r requirements.txt
 
-      - name: Run CortexLab 60FPS Physics Engine & QA Scanner
+      - name: Run CortexLab 60FPS Physics Engine, Thumbnailer & QA Scanner
         if: steps.early_check.outputs.should_run == 'true'
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          OLLAMA_BASE_URL: ${{ vars.OLLAMA_BASE_URL }}
+          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python -u video_and_qa.py
 
-      - name: Commit QA-Approved Video, History & Status
+      - name: Commit QA-Approved Video, Cover, History & Status
         if: steps.early_check.outputs.should_run == 'true'
         run: |
           git config user.name "github-actions[bot]"
@@ -85,7 +86,7 @@ jobs:
           [ -f history.json ] && git add history.json
           [ -f pipeline_status.json ] && git add pipeline_status.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(stage1): add QA-approved CortexLab Short"
+            git commit -m "chore(stage1): add QA-approved CortexLab Short and cover"
             git pull --rebase origin "${GITHUB_REF_NAME}"
             git push
           else

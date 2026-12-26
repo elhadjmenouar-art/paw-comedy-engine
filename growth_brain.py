@@ -1,8 +1,13 @@
-"""Stage 3: CortexLabYT Growth Brain, Title Retester, Safe Comment Responder & Telegram Daily Digest."""
+"""Stage 3: CortexLabYT Growth Brain, Title Retester, Safe Comment Responder & Telegram Digest.
+
+Community Posts are intentionally removed because YouTube Data API v3 provides no official
+endpoint for automated Posts-tab creation.
+"""
 
 import datetime
 import glob
 import html
+import json
 import os
 import re
 import statistics
@@ -12,6 +17,8 @@ import requests
 import config
 import engine_facts
 import llm_router
+import niche_guard
+import notifier
 import state_store
 
 YT_API_BASE = "https://www.googleapis.com/youtube/v3"
@@ -22,8 +29,6 @@ _PROMPT_LEAK_MARKERS = (
     "pinned comment",
     "title_guidance",
     "diagnosis_ar",
-    "community_poll",
-    "community_post",
     "rescue_title",
     "suggested_replies",
     "return only",
@@ -80,8 +85,7 @@ def _is_clean_english(text: str, min_words: int = 3, max_len: int = 165) -> bool
 def _is_clean_arabic(text: str, min_len: int = 35, max_len: int = 520) -> bool:
     s = str(text or "").strip()
     return (
-        len(s) >= min_len
-        and len(s) <= max_len
+        min_len <= len(s) <= max_len
         and llm_router.has_arabic(s)
         and not llm_router.has_cjk(s)
         and not _has_prompt_leak(s)
@@ -89,7 +93,6 @@ def _is_clean_arabic(text: str, min_len: int = 35, max_len: int = 520) -> bool:
 
 
 def _build_oauth_youtube_client():
-    """Return authenticated YouTube client if OAuth secrets exist, else None."""
     if not (
         config.YOUTUBE_CLIENT_ID
         and config.YOUTUBE_CLIENT_SECRET
@@ -281,7 +284,6 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
             "instrument": matched.get("instrument", ""),
         })
 
-    # Ranking strictly uses mature videos (age_hours >= 48) to stop false demotions
     mature = [v for v in enriched if v["age_hours"] >= 48.0]
     all_views = [v["views"] for v in enriched]
     mature_views = [v["views"] for v in mature]
@@ -333,22 +335,13 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
     )
 
     boosted_engines = [
-        e["engine_id"]
-        for e in engine_ranking
-        if e["score"] >= max(250.0, median_views * 0.95)
+        e["engine_id"] for e in engine_ranking if e["score"] >= max(250.0, median_views * 0.95)
     ][:3]
-
-    # Require >= 2 mature videos before placing an engine on watch list
     watch_engines = [
-        e["engine_id"]
-        for e in engine_ranking
-        if e["count"] >= 2 and e["avg_views"] < max(150.0, median_views * 0.40)
+        e["engine_id"] for e in engine_ranking if e["count"] >= 2 and e["avg_views"] < max(150.0, median_views * 0.40)
     ][:4]
-
     boosted_palettes = [
-        p["palette_id"]
-        for p in palette_ranking
-        if p["score"] >= max(250.0, median_views * 0.95)
+        p["palette_id"] for p in palette_ranking if p["score"] >= max(250.0, median_views * 0.95)
     ][:3]
 
     retest_state = state_store.load_json(config.RETEST_STATE_FILE, {})
@@ -374,7 +367,7 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
     if published_last_24h >= 2:
         alerts.append(f"تكدّس نشر ({published_last_24h} فيديوهات خلال 24 ساعة) — التزم بفيديو واحد يومياً.")
     elif recent_stalled_streak >= 3:
-        alerts.append("توقف آخر 3 فيديوهات دون 100 مشاهدة — نُبقيها ولا نحذفها؛ إعادة اختبار العنوان فقط.")
+        alerts.append("توقف آخر 3 فيديوهات دون 100 مشاهدة — نُبقيها ونعيد اختبار العنوان فقط.")
     if queue_count == 0:
         alerts.append("الطابور Ready_To_Publish فارغ — راجع Stage 1.")
     elif queue_count >= 4:
@@ -382,7 +375,7 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
     if enriched and hours_since_last_publish is not None and hours_since_last_publish > 54.0:
         alerts.append(f"مرّ {int(hours_since_last_publish)} ساعة منذ آخر فيديو منشور.")
     if sub_conv_pct < 0.25 and len(enriched) >= 10:
-        alerts.append(f"تحويل الاشتراك منخفض ({sub_conv_pct}%) — أضف CTA سلسلي وتنويع صوتي/بصري.")
+        alerts.append(f"تحويل الاشتراك منخفض ({sub_conv_pct}%) — عزّز السلسلة وخطاف البداية.")
 
     best_hour_utc = None
     if hour_perf:
@@ -415,94 +408,68 @@ def analyze_performance_and_health(yt_data: dict, history: list, spec: dict) -> 
 
 
 # ==============================================================================
-# 3. Coaching, Community Post draft & Title Retest via multi-provider LLM router
+# 3. Coaching, Title Retest & Science Replies (NO Community Posts)
 # ==============================================================================
 def _build_local_fallback(analysis: dict, comments: list) -> dict:
-    day_idx = datetime.datetime.now(datetime.timezone.utc).toordinal()
     top_v = analysis["top_videos"][0] if analysis["top_videos"] else None
     under_v = analysis["underperforming"][0] if analysis["underperforming"] else None
+    latest_v = analysis["enriched_videos"][0] if analysis["enriched_videos"] else None
+    latest_emoji = engine_facts.get_science_emoji(latest_v.get("engine_id", "")) if latest_v else "⚛️"
 
     diag = (
-        f"متوسط القناة {analysis['avg_views']} مشاهدة (وسيط الفيديوهات الناضجة ≥48س: {analysis['median_views']}) "
-        f"ومعدل التحويل لاشتراك {analysis['sub_conversion_pct']}%. "
-        + (f"الأقوى حالياً: '{top_v['title']}' بـ {top_v['views']:,} مشاهدة. " if top_v else "")
-        + "السياسة المعتمدة: عدم حذف أي فيديو صفري بل إعادة اختبار العنوان مرة واحدة فقط بعد 48 ساعة."
+        f"متوسط القناة {analysis['avg_views']} مشاهدة (وسيط الناضجة ≥48س: {analysis['median_views']}) "
+        f"ومعدل تحويل الاشتراك {analysis['sub_conversion_pct']}%. "
+        + (f"الأقوى: '{top_v['title']}' بـ {top_v['views']:,} مشاهدة. " if top_v else "")
+        + "السياسة: إبقاء الفيديوهات الصفرية وإعادة اختبار العنوان مرة واحدة فقط بعد 48 ساعة."
     )
 
     rescue_title = ""
     if under_v:
-        facts = engine_facts.get_engine_facts(under_v.get("engine_id", ""), under_v.get("variant", ""))
-        rescue_title = f"{facts['primary_number']} {facts['primary_unit']}. Watch the hidden pattern."[:52]
+        eid = under_v.get("engine_id", "")
+        facts = engine_facts.get_engine_facts(eid, under_v.get("variant", ""))
+        rescue_title = engine_facts.format_yt_title(
+            f"{facts['primary_number']} {facts['primary_unit']}. Wait for the reveal",
+            eid,
+            max_len=58,
+        )
 
     replies = []
     for c in comments[: config.MAX_AUTO_REPLIES_PER_RUN]:
         vid_match = next((v for v in analysis["enriched_videos"] if v["video_id"] == c["video_id"]), {})
-        facts = engine_facts.get_engine_facts(vid_match.get("engine_id", ""), vid_match.get("variant", ""))
-        replies.append({
-            **c,
-            "reply_en": llm_router.smart_truncate(
-                f"Great catch! {facts['physics_explainer']} Which variation should we test next?",
-                155,
-            ),
-        })
-
-    poll_bank = [
-        {
-            "post_text_en": "Which physics simulation should CortexLab render next at 60fps?",
-            "question_en": "Vote for our next 60fps simulation:",
-            "options_en": [
-                "1,000 Light Rays in a Mirror",
-                "60 Chaos Double Pendulums",
-                "397 Harmonic Lattice Spheres",
-                "24 Orbit Constellation Web",
-            ],
-        },
-        {
-            "post_text_en": "Fun fact: a tiny 0.0002-degree offset splits 60 double pendulums into total chaos in seconds. What next?",
-            "question_en": "Which visual style feels most mesmerizing?",
-            "options_en": [
-                "Seamless Harmonic Loops",
-                "Order Exploding Into Chaos",
-                "Optical Light Caustics",
-                "Growing Orb Resonance",
-            ],
-        },
-    ]
+        eid = vid_match.get("engine_id", "")
+        emoji = engine_facts.get_science_emoji(eid)
+        facts = engine_facts.get_engine_facts(eid, vid_match.get("variant", ""))
+        reply_txt = llm_router.smart_truncate(
+            f"{emoji} Great observation! {facts['physics_explainer']} What experiment should we simulate next?",
+            175,
+        )
+        replies.append({**c, "reply_en": reply_txt})
 
     return {
         "ai_source": "local_fallback",
         "diagnosis_ar": diag,
-        "title_guidance_en": "Lead with exact simulation count and instant visual payoff under 38 chars; no jargon or repeated combos.",
-        "pinned_comment_en": "At what exact second did the pattern lock in for you? Drop the timestamp below!",
-        "community_post": poll_bank[day_idx % len(poll_bank)],
+        "title_guidance_en": "Lead with exact simulation count + 3-second visual payoff under 40 chars; zero jargon.",
+        "pinned_comment_en": f"{latest_emoji} At what exact second did the pattern click for you? Drop the timestamp!",
         "rescue_title_en": rescue_title,
         "suggested_replies": replies,
     }
 
 
 def _validate_coaching_payload(parsed: dict, has_underperforming: bool) -> tuple:
-    diag = str(parsed.get("diagnosis_ar") or "").strip()
-    if not _is_clean_arabic(diag, min_len=35, max_len=520):
+    if not _is_clean_arabic(str(parsed.get("diagnosis_ar") or ""), min_len=35, max_len=520):
         return False, "diagnosis_ar failed Arabic/CJK/anti-leak check"
     if not _is_clean_english(str(parsed.get("title_guidance_en") or ""), min_words=4, max_len=165):
         return False, "title_guidance_en failed clean-English check"
     if not _is_clean_english(str(parsed.get("pinned_comment_en") or ""), min_words=5, max_len=165):
         return False, "pinned_comment_en failed clean-English check"
 
-    poll = parsed.get("community_post")
-    if not isinstance(poll, dict):
-        return False, "community_post missing"
-    opts = poll.get("options_en")
-    if not _is_clean_english(str(poll.get("question_en") or ""), min_words=4, max_len=115) or not isinstance(opts, list) or len(opts) < 2:
-        return False, "community_post invalid"
-    for opt in opts[:4]:
-        if not _is_clean_english(str(opt), min_words=2, max_len=55):
-            return False, "community_post option invalid"
-
     if has_underperforming:
         rescue = str(parsed.get("rescue_title_en") or "").strip()
         if not _is_clean_english(rescue, min_words=3, max_len=58) or any(b in rescue.lower() for b in _BORING_TITLE_PHRASES):
             return False, "rescue_title_en failed quality check"
+        ok_n, r_n = niche_guard.validate_text_in_niche(rescue, require_anchor=True)
+        if not ok_n:
+            return False, f"rescue_title_en failed niche-lock: {r_n}"
     return True, "ok"
 
 
@@ -556,17 +523,15 @@ def generate_growth_coaching(yt_data: dict, analysis: dict) -> dict:
 
     system_msg = (
         "You are a senior YouTube Shorts Growth Strategist for CortexLab (@CortexLabYT), "
-        "a physics and mathematics visual simulation channel.\n"
-        "Respond ONLY with ONE valid JSON object (no markdown, no CJK characters).\n"
+        "STRICTLY locked to physics and mathematics visual simulations.\n"
+        "Respond ONLY with ONE valid JSON object (no markdown, no CJK characters, no off-niche words).\n"
         "Rules:\n"
-        "- diagnosis_ar: 2 concise, grammatically accurate Arabic sentences (under 420 chars) summarizing mature 48h+ performance, subscriber conversion, and what Stage 1 should adjust.\n"
-        "- title_guidance_en: 1 concise English rule (under 140 chars) for punchy visual titles with real numbers.\n"
-        "- pinned_comment_en: 1 short natural English question (under 135 chars) tailored to latest_video.\n"
-        "- community_post: {post_text_en, question_en, options_en (array of 4 short choices)} ready for YouTube Posts tab.\n"
-        "- rescue_title_en: if underperforming_video is present, 1 crisp English Shorts title (under 50 chars) using ONLY its verified_facts numbers; else empty string.\n"
-        "- suggested_replies: array of {comment_id, reply_en} answering each comment naturally with real physics context (under 140 chars, warm, zero spam or links)."
+        "- diagnosis_ar: 2 concise, grammatically accurate Arabic sentences (under 420 chars) summarizing mature 48h+ performance, subscriber conversion, and what Stage 1 should prioritize.\n"
+        "- title_guidance_en: 1 concise English rule (under 140 chars) for high-CTR 3-second hook titles using exact numbers.\n"
+        "- pinned_comment_en: 1 short natural English question (under 135 chars, plain ASCII) tailored to latest_video to drive replays and comments.\n"
+        "- rescue_title_en: if underperforming_video is present, 1 punchy English physics/math Shorts title (under 50 chars, plain ASCII) using ONLY verified_facts; else empty string.\n"
+        "- suggested_replies: array of {comment_id, reply_en} giving warm, accurate physics/math replies (under 140 chars, plain ASCII, zero spam or links)."
     )
-    import json
     user_msg = "Analyze this CortexLabYT snapshot and return the JSON object:\n" + json.dumps(compact_context, ensure_ascii=False)
 
     parsed, source = llm_router.call_json_llm(
@@ -574,7 +539,7 @@ def generate_growth_coaching(yt_data: dict, analysis: dict) -> dict:
         user_msg=user_msg,
         task="analytics_ar",
         temperature=0.55,
-        max_tokens=950,
+        max_tokens=850,
         timeout=30,
         validator=lambda p: _validate_coaching_payload(p, has_underperforming=bool(under_v)),
     )
@@ -585,16 +550,14 @@ def generate_growth_coaching(yt_data: dict, analysis: dict) -> dict:
     out["ai_source"] = source
     out["diagnosis_ar"] = llm_router.smart_truncate(str(parsed["diagnosis_ar"]), 480)
     out["title_guidance_en"] = llm_router.clean_ascii(str(parsed["title_guidance_en"]), 160)
-    out["pinned_comment_en"] = llm_router.clean_ascii(str(parsed["pinned_comment_en"]), 160)
 
-    cp = parsed["community_post"]
-    out["community_post"] = {
-        "post_text_en": llm_router.clean_ascii(str(cp.get("post_text_en") or cp.get("question_en")), 220),
-        "question_en": llm_router.clean_ascii(str(cp["question_en"]), 110),
-        "options_en": [llm_router.clean_ascii(str(x), 52) for x in cp["options_en"][:4]],
-    }
+    latest_emoji = engine_facts.get_science_emoji(latest_v.get("engine_id", "")) if latest_v else "⚛️"
+    raw_pinned = llm_router.clean_ascii(str(parsed["pinned_comment_en"]), 150)
+    out["pinned_comment_en"] = f"{latest_emoji} {raw_pinned}"
+
     if under_v:
-        out["rescue_title_en"] = llm_router.clean_ascii(str(parsed.get("rescue_title_en") or ""), 56)
+        rescue_ascii = llm_router.clean_ascii(str(parsed.get("rescue_title_en") or ""), 52)
+        out["rescue_title_en"] = engine_facts.format_yt_title(rescue_ascii, under_v.get("engine_id", ""), max_len=58)
 
     raw_reps = parsed.get("suggested_replies")
     if isinstance(raw_reps, list) and comments:
@@ -604,9 +567,17 @@ def generate_growth_coaching(yt_data: dict, analysis: dict) -> dict:
             if not isinstance(rep, dict):
                 continue
             cid = str(rep.get("comment_id") or "")
-            r_en = str(rep.get("reply_en") or "").strip()
-            if cid in by_id and _is_clean_english(r_en, min_words=4, max_len=155) and not _SPAM_COMMENT_PATTERNS.search(r_en):
-                cleaned.append({**by_id[cid], "reply_en": llm_router.clean_ascii(r_en, 155)})
+            r_en = llm_router.clean_ascii(str(rep.get("reply_en") or ""), 145)
+            if cid not in by_id or not _is_clean_english(r_en, min_words=4, max_len=150):
+                continue
+            if _SPAM_COMMENT_PATTERNS.search(r_en):
+                continue
+            ok_n, _ = niche_guard.validate_text_in_niche(r_en, require_anchor=False)
+            if not ok_n:
+                continue
+            vid_m = next((v for v in analysis["enriched_videos"] if v["video_id"] == by_id[cid]["video_id"]), {})
+            emoji = engine_facts.get_science_emoji(vid_m.get("engine_id", ""))
+            cleaned.append({**by_id[cid], "reply_en": f"{emoji} {r_en}"})
         if cleaned:
             out["suggested_replies"] = cleaned
 
@@ -617,7 +588,6 @@ def generate_growth_coaching(yt_data: dict, analysis: dict) -> dict:
 # 4. Safe rate-limited comment replies & optional one-time title retest
 # ==============================================================================
 def execute_safe_comment_replies(youtube, replies: list) -> dict:
-    """Reply safely (dedup + rate limit <= 3/run + opt-in AUTO_REPLY_COMMENTS flag)."""
     replied_store = state_store.load_json(config.REPLIED_COMMENTS_FILE, {})
     if not isinstance(replied_store, dict):
         replied_store = {}
@@ -626,16 +596,15 @@ def execute_safe_comment_replies(youtube, replies: list) -> dict:
     fresh = fresh[: config.MAX_AUTO_REPLIES_PER_RUN]
     result = {"drafted": len(fresh), "posted": 0, "skipped_mode": "draft_only"}
 
-    if not fresh:
-        return result
-    if not config.AUTO_REPLY_COMMENTS or youtube is None:
+    if not fresh or not config.AUTO_REPLY_COMMENTS or youtube is None:
         return result
 
     result["skipped_mode"] = "auto_live"
     now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for rep in fresh:
-        if not state_store.can_spend_quota("general_units", 50, safety_margin=500):
-            break
+        ok_n, _ = niche_guard.validate_text_in_niche(rep["reply_en"], require_anchor=False)
+        if not ok_n or not state_store.can_spend_quota("general_units", 50, safety_margin=500):
+            continue
         try:
             youtube.comments().insert(
                 part="snippet",
@@ -657,7 +626,6 @@ def execute_safe_comment_replies(youtube, replies: list) -> dict:
 
 
 def execute_safe_title_retest(youtube, under_v: Optional[dict], new_title: str) -> dict:
-    """One-time title retest for mature stalled videos (never auto-deletes any video)."""
     if not under_v or not new_title:
         return {"status": "none"}
 
@@ -668,8 +636,11 @@ def execute_safe_title_retest(youtube, under_v: Optional[dict], new_title: str) 
     if vid_id in retest_store:
         return {"status": "already_retested", "video_id": vid_id}
 
-    clean_new = llm_router.clean_ascii(new_title, 56)
-    if not clean_new or llm_router.normalize_for_dedup(clean_new) == llm_router.normalize_for_dedup(under_v["title"]):
+    clean_new = str(new_title).strip()[:62]
+    ok_n, r_n = niche_guard.validate_text_in_niche(clean_new, require_anchor=True)
+    if not ok_n:
+        return {"status": "blocked_niche", "video_id": vid_id, "reason": r_n}
+    if llm_router.normalize_for_dedup(clean_new) == llm_router.normalize_for_dedup(under_v["title"]):
         return {"status": "unchanged"}
 
     if not config.AUTO_RETEST_TITLES or youtube is None:
@@ -692,7 +663,7 @@ def execute_safe_title_retest(youtube, under_v: Optional[dict], new_title: str) 
                     "title": clean_new,
                     "description": under_v.get("description", ""),
                     "tags": under_v.get("tags") or [],
-                    "categoryId": under_v.get("category_id", config.CHANNEL_CATEGORY_ID),
+                    "categoryId": config.CHANNEL_CATEGORY_ID,
                 },
             },
         ).execute()
@@ -738,12 +709,11 @@ def save_strategy_and_report(yt_data: dict, analysis: dict, coaching: dict, rete
     state_store.save_json(config.STRATEGY_FILE, strategy)
 
     ch = yt_data.get("channel", {})
-    cp = coaching["community_post"]
     lines = [
         f"# CortexLab Growth Brain Report ({now_iso})",
         f"- AI Source: {coaching.get('ai_source', 'local_fallback')}",
         f"- Subscribers: {ch.get('subscribers', 0)} ({analysis['sub_conversion_pct']}%) | Views: {ch.get('total_views', 0)} | Videos: {ch.get('video_count', 0)}",
-        f"- Mature (≥48h): {analysis['mature_count']} | Avg: {analysis['avg_views']} | Median(48h+): {analysis['median_views']}",
+        f"- Mature (>=48h): {analysis['mature_count']} | Avg: {analysis['avg_views']} | Median(48h+): {analysis['median_views']}",
         f"- Best Hour UTC: {analysis['best_hour_utc']} | Queue: {analysis['queue_count']} | Quota: {state_store.format_quota_summary()}",
         f"- Auto-Delete Zero-View: DISABLED (keep & retest once after 48h)",
         f"- Title Retest: {retest_res.get('status')} | Replies: {reply_res.get('posted')}/{reply_res.get('drafted')} ({reply_res.get('skipped_mode')})",
@@ -758,12 +728,7 @@ def save_strategy_and_report(yt_data: dict, analysis: dict, coaching: dict, rete
         "",
         "## Ready First Comment",
         coaching["pinned_comment_en"],
-        "",
-        "## Community Post Draft (YouTube Posts tab — manual post; API has no poll endpoint)",
-        cp.get("post_text_en", ""),
-        cp["question_en"],
-    ] + [f"- {opt}" for opt in cp["options_en"]]
-
+    ]
     with open(config.REPORT_FILE, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
@@ -782,20 +747,17 @@ def build_telegram_digest(yt_data: dict, analysis: dict, coaching: dict, retest_
     s1_line = f"{s1.get('status', 'n/a')} (produced: {s1.get('produced', 0)}, queue: {analysis['queue_count']})"
     s2_line = f"{s2.get('status', 'n/a')} (uploaded: {s2.get('uploaded', 0)}"
     if s2.get("video_id"):
-        s2_line += f", id: {s2['video_id']}"
+        s2_line += f", id: {s2['video_id']}, thumb: {s2.get('thumbnail_set', False)}"
     s2_line += ")"
 
-    all_errors = list(analysis["alerts"])
-    all_errors.extend(s1.get("errors") or [])
-    all_errors.extend(s2.get("errors") or [])
-
+    all_errors = list(analysis["alerts"]) + list(s1.get("errors") or []) + list(s2.get("errors") or [])
     best_hr_lbl = f"{analysis['best_hour_utc']:02d}:00" if isinstance(analysis.get("best_hour_utc"), int) else "n/a"
 
     parts = [
-        f"🧠 <b>CortexLabYT Daily Digest</b> ({today})",
+        f"⚛️ <b>CortexLabYT Daily Digest</b> ({today})",
         f"📊 {ch.get('subscribers', 0)} subs ({analysis['sub_conversion_pct']}%) | {ch.get('total_views', 0):,} views | {ch.get('video_count', 0)} vids",
         f"📈 Median(48h+): {analysis['median_views']} | Best UTC: {best_hr_lbl} | AI: <code>{_esc(coaching['ai_source'])}</code>",
-        f"🏭 <b>Stage 1:</b> {_esc(s1_line)}",
+        f"🔬 <b>Stage 1:</b> {_esc(s1_line)}",
         f"🚀 <b>Stage 2:</b> {_esc(s2_line)}",
         f"🔋 <b>Quota:</b> {_esc(state_store.format_quota_summary())}",
         f"💬 <b>Replies:</b> {reply_res.get('posted', 0)} posted / {reply_res.get('drafted', 0)} drafted ({reply_res.get('skipped_mode')})",
@@ -813,65 +775,45 @@ def build_telegram_digest(yt_data: dict, analysis: dict, coaching: dict, retest_
     parts.append(f"\n🎯 {_esc(coaching['diagnosis_ar'])}")
     parts.append(f"\n📌 <b>First Comment:</b> <code>{_esc(coaching['pinned_comment_en'])}</code>")
 
-    cp = coaching["community_post"]
-    opts = "\n".join(f"{i+1}) {o}" for i, o in enumerate(cp["options_en"]))
-    parts.append(f"\n📣 <b>Community Post Draft:</b>\n<code>{_esc(cp['question_en'])}\n{_esc(opts)}</code>")
-
     full_text = "\n".join(parts)
     return [full_text[i : i + 3800] for i in range(0, len(full_text), 3800)] or [full_text]
 
 
-def send_telegram_report(messages: list):
-    token, chat_id = config.TELEGRAM_BOT_TOKEN, config.TELEGRAM_CHAT_ID
-    if not token or not chat_id:
-        print("[Stage 3 Telegram] Credentials missing; skipping send.", flush=True)
-        return
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    for idx, msg in enumerate(messages, 1):
-        try:
-            r = requests.post(
-                url,
-                json={"chat_id": chat_id, "text": msg, "parse_mode": "HTML", "disable_web_page_preview": True},
-                timeout=20,
-            )
-            if r.status_code == 200:
-                print(f"[Stage 3 Telegram] Sent digest {idx}/{len(messages)}.", flush=True)
-            else:
-                print(f"[Stage 3 Telegram] HTTP {r.status_code}: {r.text[:160]}", flush=True)
-        except Exception as exc:
-            print(f"[Stage 3 Telegram] Send error: {str(exc)[:120]}", flush=True)
-
-
 def main():
-    print("=== Stage 3: CortexLab Growth Brain v2 Starting ===", flush=True)
-    spec = state_store.load_json(config.SPEC_FILE, {})
-    history = state_store.load_json(config.HISTORY_FILE, [])
-    if not isinstance(history, list):
-        history = []
+    print("=== Stage 3: CortexLab Growth Brain v3 Starting ===", flush=True)
+    try:
+        spec = state_store.load_json(config.SPEC_FILE, {})
+        history = state_store.load_json(config.HISTORY_FILE, [])
+        if not isinstance(history, list):
+            history = []
 
-    handle = str(spec.get("channel_handle") or config.CHANNEL_HANDLE)
-    yt_data = fetch_youtube_channel_data(config.YOUTUBE_API_KEY, handle)
-    analysis = analyze_performance_and_health(yt_data, history, spec)
-    coaching = generate_growth_coaching(yt_data, analysis)
+        handle = str(spec.get("channel_handle") or config.CHANNEL_HANDLE)
+        yt_data = fetch_youtube_channel_data(config.YOUTUBE_API_KEY, handle)
+        analysis = analyze_performance_and_health(yt_data, history, spec)
+        coaching = generate_growth_coaching(yt_data, analysis)
 
-    youtube_oauth = _build_oauth_youtube_client() if (config.AUTO_REPLY_COMMENTS or config.AUTO_RETEST_TITLES) else None
-    reply_res = execute_safe_comment_replies(youtube_oauth, coaching.get("suggested_replies", []))
-    under_v = analysis["underperforming"][0] if analysis["underperforming"] else None
-    retest_res = execute_safe_title_retest(youtube_oauth, under_v, coaching.get("rescue_title_en", ""))
+        youtube_oauth = _build_oauth_youtube_client() if (config.AUTO_REPLY_COMMENTS or config.AUTO_RETEST_TITLES) else None
+        reply_res = execute_safe_comment_replies(youtube_oauth, coaching.get("suggested_replies", []))
+        under_v = analysis["underperforming"][0] if analysis["underperforming"] else None
+        retest_res = execute_safe_title_retest(youtube_oauth, under_v, coaching.get("rescue_title_en", ""))
 
-    save_strategy_and_report(yt_data, analysis, coaching, retest_res, reply_res)
-    state_store.update_pipeline_status(
-        "stage3",
-        {
-            "status": "ok" if analysis["health_ok"] else "warn",
-            "ai_source": coaching.get("ai_source"),
-            "alerts_count": len(analysis["alerts"]),
-            "replies": reply_res,
-            "retest": retest_res.get("status"),
-        },
-    )
-    send_telegram_report(build_telegram_digest(yt_data, analysis, coaching, retest_res, reply_res))
-    print("=== Stage 3 Completed Successfully ===", flush=True)
+        save_strategy_and_report(yt_data, analysis, coaching, retest_res, reply_res)
+        state_store.update_pipeline_status(
+            "stage3",
+            {
+                "status": "ok" if analysis["health_ok"] else "warn",
+                "ai_source": coaching.get("ai_source"),
+                "alerts_count": len(analysis["alerts"]),
+                "replies": reply_res,
+                "retest": retest_res.get("status"),
+            },
+        )
+        for msg in build_telegram_digest(yt_data, analysis, coaching, retest_res, reply_res):
+            notifier.send_telegram_message(msg)
+        print("=== Stage 3 Completed Successfully ===", flush=True)
+    except Exception as exc:
+        notifier.send_telegram_alert("Stage 3", "Growth Brain crashed", str(exc))
+        raise
 
 
 if __name__ == "__main__":

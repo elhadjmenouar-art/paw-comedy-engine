@@ -145,3 +145,31 @@ def get_hashtags(engine_id: str, limit: int = 5) -> list:
     if "#shorts" not in tags:
         tags.insert(0, "#shorts")
     return tags[:limit]
+
+
+ENGINE_EMOJIS = {
+    "optical_caustics_chamber": "🔬",
+    "ellipse_focal_convergence": "📐",
+    "chaos_butterfly_pendulums": "⚛️",
+    "growth_resonance_arena": "⚛️",
+    "harmonic_hex_prism": "🌌",
+    "fractal_polygon_dive": "📐",
+    "gravity_portal_mirror": "🌌",
+    "orbital_constellation_web": "🌌",
+    "harmonic_dna_ribbon": "🔬",
+    "quantum_bounce_chamber": "⚛️",
+}
+
+
+def get_science_emoji(engine_id: str) -> str:
+    """Return one clean, professional science emoji (zero spam clutter)."""
+    return ENGINE_EMOJIS.get(engine_id, "⚛️")
+
+
+def format_yt_title(hook_ascii: str, engine_id: str, max_len: int = 62) -> str:
+    """Format high-CTR YouTube Shorts title with at most one leading science emoji."""
+    emoji = get_science_emoji(engine_id)
+    base = " ".join(str(hook_ascii or "").split()).strip()
+    candidate = f"{emoji} {base}" if base and not base.startswith(emoji) else base
+    return candidate[:max_len].strip()
+

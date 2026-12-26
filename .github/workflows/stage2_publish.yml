@@ -68,7 +68,17 @@ jobs:
         if: steps.early_check.outputs.should_run == 'true'
         run: pip install --no-cache-dir -r requirements.txt
 
-      - name: Run Direct YouTube Resumable Publisher
+      - name: Verify YouTube OAuth Scope (youtube.force-ssl)
+        if: steps.early_check.outputs.should_run == 'true'
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -u publisher.py --check-oauth
+
+      - name: Run Direct YouTube Resumable Publisher & Thumbnail Uploader
         if: steps.early_check.outputs.should_run == 'true'
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
@@ -78,6 +88,8 @@ jobs:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python -u publisher.py
 
       - name: Commit Queue Cleanup, Quota & Pipeline Status
@@ -89,7 +101,7 @@ jobs:
           [ -f quota_state.json ] && git add quota_state.json
           [ -f pipeline_status.json ] && git add pipeline_status.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(stage2): publish Short via YouTube API v3 and update state"
+            git commit -m "chore(stage2): publish Short, set cover, and update state"
             git pull --rebase origin "${GITHUB_REF_NAME}"
             git push
           else

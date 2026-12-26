@@ -11,7 +11,10 @@ import numpy as np
 import config
 import brain_and_research as brain
 import media_engine as media
+import niche_guard
+import notifier
 import state_store
+import thumbnail_gen
 
 # محركات مستقرّة 100% ومجربة تُستخدم كشبكة أمان مضمونة في المحاولة الثالثة فقط عند الحاجة
 _ROCK_SOLID_FALLBACKS = {
@@ -204,21 +207,51 @@ def produce_and_queue_video(run_idx: int, exclude_engine_ids: set) -> tuple:
             print(f"[Scanner Gate 4] BLOCKED VIDEO: {qa_result}")
             return False, chosen_engine_id, str(qa_result)
 
+        niche_ok, niche_reason = niche_guard.validate_episode_niche_lock(
+            engine_id=episode["engine_id"],
+            title=episode["title"],
+            description=episode["description"],
+            category_id=config.CHANNEL_CATEGORY_ID,
+            tags=episode.get("tags", []),
+        )
+        if not niche_ok:
+            print(f"[Niche Guard] BLOCKED VIDEO: {niche_reason}")
+            notifier.send_telegram_alert("Stage 1", "Blocked off-niche candidate", f"{episode['engine_id']}: {niche_reason}")
+            return False, chosen_engine_id, f"Niche-lock blocked: {niche_reason}"
+
         os.makedirs(config.QUEUE_DIR, exist_ok=True)
         ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
         base_name = f"sim_{ts}_{_slugify(episode['engine_id'])}"
         queued_mp4 = os.path.join(config.QUEUE_DIR, f"{base_name}.mp4")
+        queued_jpg = os.path.join(config.QUEUE_DIR, f"{base_name}.jpg")
         queued_meta = os.path.join(config.QUEUE_DIR, f"{base_name}.json")
 
         shutil.move(candidate_mp4, queued_mp4)
 
+        thumb_meta = {}
+        try:
+            series_badge = f"PHYSICS LAB | SIM #{episode.get('series_number') or ''}".strip(" |")
+            accent = (episode.get("palette") or {}).get("stops_rgb", [[0, 220, 255]])[1]
+            thumb_meta = thumbnail_gen.generate_shorts_thumbnail(
+                video_path=queued_mp4,
+                out_jpg_path=queued_jpg,
+                headline=episode.get("top_hook") or episode["title"],
+                badge=series_badge,
+                accent_rgb=accent,
+            )
+        except Exception as tex:
+            print(f"[Thumbnail] Warning (non-fatal): {str(tex)[:140]}", flush=True)
+
         metadata = {
             "filename": f"{base_name}.mp4",
+            "thumbnail": f"{base_name}.jpg" if thumb_meta else "",
+            "thumbnail_bytes": thumb_meta.get("size_bytes", 0) if thumb_meta else 0,
             "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "mode": episode["mode"],
             "series_number": episode.get("series_number"),
             "playlist_title": episode.get("playlist_title", ""),
             "ai_source": episode.get("ai_source", "local_fallback"),
+            "science_emoji": episode.get("science_emoji", "⚛️"),
             "engine_id": episode["engine_id"],
             "engine_name": episode["engine_name"],
             "science_tag": episode["science_tag"],
@@ -249,7 +282,7 @@ def produce_and_queue_video(run_idx: int, exclude_engine_ids: set) -> tuple:
 
         brain.record_episode_history(episode, f"{base_name}.mp4")
         print(
-            f"[Queue] SAVED 60FPS LAB SHORT: {queued_mp4} | "
+            f"[Queue] SAVED 60FPS LAB SHORT: {queued_mp4} | Thumb={bool(thumb_meta)} | "
             f"Engine='{episode['engine_id']}' ({episode['variant']}) | NextPeak='{episode['optimal_publish_utc']}'"
         )
         return True, chosen_engine_id, f"{base_name}.mp4 | {episode['title']} ({episode.get('ai_source', 'local')})"
@@ -326,6 +359,11 @@ def main():
     )
 
     if produced == 0:
+        notifier.send_telegram_alert(
+            "Stage 1",
+            "Failed to produce any QA-approved Short",
+            " | ".join(errors[:3]) or "Unknown render error",
+        )
         raise RuntimeError("Stage 1 failed to queue any QA-approved video.")
 
 
