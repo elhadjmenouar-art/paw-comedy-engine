@@ -26,6 +26,8 @@ _SCIENCE_ANCHORS = (
     "bounce", "reflection", "spectrum", "quantum", "frequency", "phase",
     "mandala", "portal", "differential", "convergence", "interference", "angle",
     "degree", "degrees", "layer", "layers", "sync", "loop", "spiral", "curve",
+    "light", "beam", "beams", "crystal", "pattern", "patterns", "shape", "shapes",
+    "dna", "star", "laser", "prism",
 )
 
 _OFF_NICHE_RE = re.compile(

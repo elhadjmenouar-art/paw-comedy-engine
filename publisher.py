@@ -18,8 +18,10 @@ Features:
 import argparse
 import datetime
 import glob
+import html
 import os
 import random
+import shutil
 import sys
 import time
 from typing import Optional, Tuple
@@ -249,39 +251,48 @@ def _resumable_upload(youtube, video_path: str, body: dict) -> dict:
     return response
 
 
-def _upload_custom_thumbnail(youtube, video_id: str, thumb_path: Optional[str]) -> bool:
-    """Upload 9:16 Shorts cover via thumbnails.set (50 general units) with short processing retries."""
+def _upload_custom_thumbnail(youtube, video_id: str, thumb_path: Optional[str]) -> Tuple[bool, str]:
+    """Upload 9:16 Shorts cover via thumbnails.set (50 units) and return (ok, exact_error)."""
     if not thumb_path or not os.path.exists(thumb_path):
-        return False
+        return False, "thumbnail file missing"
     if not state_store.can_spend_quota("general_units", 50, safety_margin=400):
-        print("[YouTube] Skipping thumbnails.set to protect daily quota margin.", flush=True)
-        return False
+        return False, "skipped to protect daily quota margin"
 
+    last_err = ""
     for attempt in range(1, 4):
         try:
             media = MediaFileUpload(thumb_path, mimetype="image/jpeg", resumable=False)
             youtube.thumbnails().set(videoId=video_id, media_body=media).execute()
             state_store.record_quota_spend("general_units", 50)
             print(f"[YouTube] Custom 9:16 thumbnail uploaded via thumbnails.set (attempt {attempt}).", flush=True)
-            return True
+            return True, ""
         except HttpError as err:
-            txt = str(err)
+            last_err = str(err)[:220]
+            if err.resp.status == 403 and any(
+                k in last_err.lower() for k in ("forbidden", "custom", "verify", "phone", "ineligible")
+            ):
+                print(f"[YouTube] thumbnails.set blocked (likely Studio verification): {last_err}", flush=True)
+                return False, last_err
             if attempt < 3 and err.resp.status in (400, 404, 429, 500, 503):
                 wait = 6 * attempt
-                print(f"[YouTube] thumbnails.set attempt {attempt}/3 waiting {wait}s (video processing): {txt[:120]}", flush=True)
+                print(f"[YouTube] thumbnails.set attempt {attempt}/3 waiting {wait}s (video processing): {last_err[:120]}", flush=True)
                 time.sleep(wait)
                 continue
-            print(f"[YouTube] thumbnails.set warning (non-fatal): {txt[:160]}", flush=True)
-            return False
+            print(f"[YouTube] thumbnails.set warning: {last_err}", flush=True)
+            return False, last_err
         except Exception as exc:
-            print(f"[YouTube] thumbnails.set error (non-fatal): {str(exc)[:140]}", flush=True)
-            return False
-    return False
+            last_err = str(exc)[:220]
+            print(f"[YouTube] thumbnails.set error: {last_err}", flush=True)
+            return False, last_err
+    return False, last_err
 
 
-def _ensure_and_assign_playlist(youtube, video_id: str, playlist_title: str) -> str:
-    if not playlist_title or not state_store.can_spend_quota("general_units", 105, safety_margin=500):
-        return ""
+def _ensure_and_assign_playlist(youtube, video_id: str, playlist_title: str) -> Tuple[str, str]:
+    """Ensure playlist exists and attach video; return (playlist_title_or_empty, exact_error)."""
+    if not playlist_title:
+        return "", "playlist_title empty"
+    if not state_store.can_spend_quota("general_units", 105, safety_margin=500):
+        return "", "skipped to protect daily quota margin"
     try:
         resp = youtube.playlists().list(part="snippet", mine=True, maxResults=50).execute()
         state_store.record_quota_spend("general_units", 1)
@@ -307,28 +318,31 @@ def _ensure_and_assign_playlist(youtube, video_id: str, playlist_title: str) -> 
             state_store.record_quota_spend("general_units", 50)
             playlist_id = create_resp.get("id", "")
 
-        if playlist_id:
-            youtube.playlistItems().insert(
-                part="snippet",
-                body={
-                    "snippet": {
-                        "playlistId": playlist_id,
-                        "resourceId": {"kind": "youtube#video", "videoId": video_id},
-                    }
-                },
-            ).execute()
-            state_store.record_quota_spend("general_units", 50)
-            return playlist_title
+        if not playlist_id:
+            return "", "playlists.insert returned empty playlist id"
+
+        youtube.playlistItems().insert(
+            part="snippet",
+            body={
+                "snippet": {
+                    "playlistId": playlist_id,
+                    "resourceId": {"kind": "youtube#video", "videoId": video_id},
+                }
+            },
+        ).execute()
+        state_store.record_quota_spend("general_units", 50)
+        return playlist_title, ""
     except Exception as exc:
-        print(f"[YouTube] Playlist assignment skipped (non-fatal): {str(exc)[:140]}", flush=True)
-    return ""
+        err = str(exc)[:220]
+        print(f"[YouTube] Playlist assignment error (non-fatal): {err}", flush=True)
+        return "", err
 
 
-def _post_first_comment(youtube, video_id: str, text: str) -> bool:
+def _post_first_comment(youtube, video_id: str, text: str) -> Tuple[bool, str]:
     if not text or not config.AUTO_PIN_FIRST_COMMENT:
-        return False
+        return False, "disabled or empty"
     if not state_store.can_spend_quota("general_units", 50, safety_margin=500):
-        return False
+        return False, "skipped to protect daily quota margin"
     try:
         youtube.commentThreads().insert(
             part="snippet",
@@ -340,10 +354,50 @@ def _post_first_comment(youtube, video_id: str, text: str) -> bool:
             },
         ).execute()
         state_store.record_quota_spend("general_units", 50)
-        return True
+        return True, ""
     except Exception as exc:
-        print(f"[YouTube] First comment skipped (non-fatal): {str(exc)[:140]}", flush=True)
-        return False
+        err = str(exc)[:220]
+        print(f"[YouTube] First comment error (non-fatal): {err}", flush=True)
+        return False, err
+
+
+def _send_upload_success_telegram(
+    title: str,
+    video_id: str,
+    video_url: str,
+    publish_at: Optional[str],
+    size_mb: float,
+    thumb_ok: bool,
+    thumb_err: str,
+    playlist_name: str,
+    playlist_err: str,
+    comment_ok: bool,
+    comment_deferred: bool,
+) -> bool:
+    sched_lbl = publish_at or "Immediate (public)"
+    thumb_lbl = "✅ Set" if thumb_ok else f"⏳ Pending retry ({thumb_err[:90] or 'processing'})"
+    pl_lbl = f"✅ {playlist_name}" if playlist_name else f"⏳ Pending retry ({playlist_err[:90] or 'error'})"
+    cmt_lbl = "✅ Posted" if comment_ok else ("⏳ Deferred until public" if comment_deferred else "Skipped")
+    msg = (
+        f"✅ <b>CortexLabYT Upload Successful</b>\n"
+        f"<b>Title:</b> {html.escape(title, quote=False)}\n"
+        f"<b>Link:</b> {html.escape(video_url, quote=False)} (<code>{video_id}</code>)\n"
+        f"<b>Schedule:</b> <code>{html.escape(sched_lbl, quote=False)}</code> | <b>Size:</b> {size_mb:.2f} MB\n"
+        f"<b>Thumbnail:</b> {html.escape(thumb_lbl, quote=False)}\n"
+        f"<b>Playlist:</b> {html.escape(pl_lbl, quote=False)}\n"
+        f"<b>First Comment:</b> {html.escape(cmt_lbl, quote=False)}\n"
+        f"<b>Quota:</b> {html.escape(state_store.format_quota_summary(), quote=False)}"
+    )
+    return notifier.send_telegram_message(msg)
+
+
+def _preserve_pending_thumbnail(video_id: str, thumb_path: Optional[str]) -> str:
+    if not thumb_path or not os.path.exists(thumb_path):
+        return ""
+    os.makedirs(config.PENDING_THUMBS_DIR, exist_ok=True)
+    dest = os.path.join(config.PENDING_THUMBS_DIR, f"{video_id}.jpg")
+    shutil.copy2(thumb_path, dest)
+    return dest
 
 
 def _cleanup_published_files(*paths: str):
@@ -453,16 +507,62 @@ def main():
             raise RuntimeError(f"YouTube videos.insert returned no video ID: {resp}")
 
         video_url = f"https://youtube.com/shorts/{video_id}"
-        thumb_ok = _upload_custom_thumbnail(youtube, video_id, resolved_thumb)
-        playlist_name = _ensure_and_assign_playlist(youtube, video_id, meta.get("playlist_title", ""))
-        comment_ok = False
-        if not publish_at:
-            comment_ok = _post_first_comment(youtube, video_id, str(meta.get("pinned_comment") or ""))
+        thumb_ok, thumb_err = _upload_custom_thumbnail(youtube, video_id, resolved_thumb)
+        playlist_name, playlist_err = _ensure_and_assign_playlist(youtube, video_id, meta.get("playlist_title", ""))
+
+        comment_ok, comment_err = False, ""
+        comment_deferred = False
+        first_comment_text = str(meta.get("pinned_comment") or "").strip()
+        if not publish_at and first_comment_text and config.AUTO_PIN_FIRST_COMMENT:
+            comment_ok, comment_err = _post_first_comment(youtube, video_id, first_comment_text)
+        elif publish_at and first_comment_text and config.AUTO_PIN_FIRST_COMMENT:
+            comment_deferred = True
+
+        # Enqueue unresolved post-publish tasks for Stage 3 retry after YouTube finishes processing
+        need_thumb = (not thumb_ok) and bool(resolved_thumb and os.path.exists(resolved_thumb))
+        need_playlist = not bool(playlist_name) and bool(meta.get("playlist_title"))
+        need_comment = comment_deferred or (
+            not comment_ok and bool(first_comment_text and config.AUTO_PIN_FIRST_COMMENT)
+        )
+        pending_thumb_path = _preserve_pending_thumbnail(video_id, resolved_thumb) if need_thumb else ""
+        if need_thumb or need_playlist or need_comment:
+            state_store.enqueue_pending_post_publish(
+                {
+                    "video_id": video_id,
+                    "title": meta["title"],
+                    "playlist_title": meta.get("playlist_title", ""),
+                    "pinned_comment": first_comment_text,
+                    "publish_at_utc": publish_at or "",
+                    "thumb_path": pending_thumb_path,
+                    "need_thumbnail": need_thumb,
+                    "need_playlist": need_playlist,
+                    "need_first_comment": need_comment,
+                    "thumbnail_error": thumb_err,
+                    "playlist_error": playlist_err,
+                    "first_comment_error": comment_err,
+                    "attempts": 0,
+                    "created_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            )
 
         _cleanup_published_files(video_path, meta_path, resolved_thumb or "")
+        tg_ok = _send_upload_success_telegram(
+            title=meta["title"],
+            video_id=video_id,
+            video_url=video_url,
+            publish_at=publish_at,
+            size_mb=size_mb,
+            thumb_ok=thumb_ok,
+            thumb_err=thumb_err,
+            playlist_name=playlist_name,
+            playlist_err=playlist_err,
+            comment_ok=comment_ok,
+            comment_deferred=comment_deferred,
+        )
         print(
             f"[Publisher] SUCCESS! ID={video_id} | URL={video_url} | "
-            f"ThumbSet={thumb_ok} | Playlist='{playlist_name or 'none'}' | FirstComment={comment_ok}",
+            f"ThumbSet={thumb_ok} | Playlist='{playlist_name or 'none'}' | "
+            f"FirstComment={comment_ok} (deferred={comment_deferred}) | Telegram={tg_ok}",
             flush=True,
         )
         state_store.update_pipeline_status(
@@ -475,8 +575,13 @@ def main():
                 "title": meta["title"],
                 "publish_at_utc": publish_at or "immediate_public",
                 "thumbnail_set": thumb_ok,
+                "thumbnail_error": thumb_err,
                 "playlist": playlist_name,
+                "playlist_error": playlist_err,
                 "first_comment_posted": comment_ok,
+                "first_comment_deferred": comment_deferred,
+                "first_comment_error": comment_err,
+                "telegram_confirmed": tg_ok,
                 "oauth_force_ssl": oauth_info["has_force_ssl"],
                 "size_mb": round(size_mb, 2),
                 "errors": [],
