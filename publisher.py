@@ -251,6 +251,12 @@ def _resumable_upload(youtube, video_path: str, body: dict) -> dict:
     return response
 
 
+def _is_permanent_thumbnail_error(err_text: str) -> bool:
+    low = str(err_text or "").lower()
+    is_403 = ("403" in low) or ("forbidden" in low)
+    return is_403 and any(k in low for k in ("forbidden", "custom", "verify", "phone", "ineligible"))
+
+
 def _upload_custom_thumbnail(youtube, video_id: str, thumb_path: Optional[str]) -> Tuple[bool, str]:
     """Upload 9:16 Shorts cover via thumbnails.set (50 units) and return (ok, exact_error)."""
     if not thumb_path or not os.path.exists(thumb_path):
@@ -268,9 +274,7 @@ def _upload_custom_thumbnail(youtube, video_id: str, thumb_path: Optional[str]) 
             return True, ""
         except HttpError as err:
             last_err = str(err)[:220]
-            if err.resp.status == 403 and any(
-                k in last_err.lower() for k in ("forbidden", "custom", "verify", "phone", "ineligible")
-            ):
+            if err.resp.status == 403 and _is_permanent_thumbnail_error(last_err):
                 print(f"[YouTube] thumbnails.set blocked (likely Studio verification): {last_err}", flush=True)
                 return False, last_err
             if attempt < 3 and err.resp.status in (400, 404, 429, 500, 503):
@@ -375,7 +379,12 @@ def _send_upload_success_telegram(
     comment_deferred: bool,
 ) -> bool:
     sched_lbl = publish_at or "Immediate (public)"
-    thumb_lbl = "✅ Set" if thumb_ok else f"⏳ Pending retry ({thumb_err[:90] or 'processing'})"
+    if thumb_ok:
+        thumb_lbl = "✅ Set"
+    elif _is_permanent_thumbnail_error(thumb_err):
+        thumb_lbl = "Skipped (403 — Intermediate features unverified)"
+    else:
+        thumb_lbl = f"⏳ Pending retry ({thumb_err[:90] or 'processing'})"
     pl_lbl = f"✅ {playlist_name}" if playlist_name else f"⏳ Pending retry ({playlist_err[:90] or 'error'})"
     cmt_lbl = "✅ Posted" if comment_ok else ("⏳ Deferred until public" if comment_deferred else "Skipped")
     msg = (
@@ -519,7 +528,11 @@ def main():
             comment_deferred = True
 
         # Enqueue unresolved post-publish tasks for Stage 3 retry after YouTube finishes processing
-        need_thumb = (not thumb_ok) and bool(resolved_thumb and os.path.exists(resolved_thumb))
+        need_thumb = (
+            (not thumb_ok)
+            and (not _is_permanent_thumbnail_error(thumb_err))
+            and bool(resolved_thumb and os.path.exists(resolved_thumb))
+        )
         need_playlist = not bool(playlist_name) and bool(meta.get("playlist_title"))
         need_comment = comment_deferred or (
             not comment_ok and bool(first_comment_text and config.AUTO_PIN_FIRST_COMMENT)
