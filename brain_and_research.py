@@ -3,44 +3,12 @@ import json
 import os
 import random
 import re
-import requests
 import config
+import engine_facts
+import llm_router
+import niche_guard
 
-GROQ_BASE_URL = "https://api.groq.com/openai/v1"
-GROQ_CHAT_URL = f"{GROQ_BASE_URL}/chat/completions"
-GROQ_MODELS_URL = f"{GROQ_BASE_URL}/models"
-STRATEGY_FILE = "growth_strategy.json"
-
-_BANNED_MODEL_SUBSTRINGS = (
-    "whisper",
-    "guard",
-    "safeguard",
-    "orpheus",
-    "playai",
-    "tts",
-    "stt",
-    "audio",
-    "speech",
-    "vision",
-    "embed",
-    "rerank",
-    "moderation",
-    "compound",
-    "allam",
-    "distil",
-    "gpt-oss-20b",
-)
-
-_PREFERRED_MODELS = (
-    "openai/gpt-oss-120b",
-    "moonshotai/kimi-k2-instruct-0905",
-    "moonshotai/kimi-k2-instruct",
-    "meta-llama/llama-4-maverick-17b-128e-instruct",
-    "meta-llama/llama-4-scout-17b-16e-instruct",
-    "qwen/qwen3-32b",
-    "llama-3.3-70b-versatile",
-    "llama-3.1-8b-instant",
-)
+STRATEGY_FILE = config.STRATEGY_FILE
 
 # عبارات تقنية أو مدرسية ترفع نسبة التمرير السريع في YouTube Shorts
 _BANNED_BORING_HOOK_PHRASES = (
@@ -59,9 +27,9 @@ _BANNED_BORING_HOOK_PHRASES = (
     "pinned comment",
     "top_hook",
     "end_prompt",
+    "phase snaps",
 )
 
-# أولوية عرض المحركات العلمية الأربع الجديدة أولاً إذا لم تُنتج بعد في سجل القناة
 _PRIORITY_NEW_ENGINES = [
     "optical_caustics_chamber",
     "ellipse_focal_convergence",
@@ -69,40 +37,40 @@ _PRIORITY_NEW_ENGINES = [
     "growth_resonance_arena",
 ]
 
-# بنك عناوين أرقام وفضول بصري عالي الاحتفاظ لجميع المحركات العشرة
+# بنك عناوين أرقام وفضول بصري مضبوط بالأرقام الفعلية لكل محرك
 _LOCAL_CREATIVE_COPY = {
     "optical_caustics_chamber": {
         "hooks": [
             "1,000 rays trapped in one mirror",
             "Watch 1,000 beams carve pure light",
             "1 ray turns into 1,000 glowing arcs",
-            "Trapping 1,000 light beams inside glass",
+            "Trapping 1,000 light beams in glass",
         ],
         "end_prompts": [
             "Did you expect that light shape?",
-            "Try 2,500 rays in the next test?",
+            "Try 2,500 rays next? Subscribe!",
             "Which bounce looked sharpest?",
         ],
         "comments": [
-            "Notice how 1,000 straight rays naturally curve into a razor-sharp shape of light! Should we try 2,500 rays next?",
+            "Notice how 1,000 straight rays naturally curve into a razor-sharp shape of light! Should we test 2,500 rays next?",
             "Watch the glow sharpen as the ray count climbs — which mirror shape should CortexLab test next?",
         ],
     },
     "ellipse_focal_convergence": {
         "hooks": [
-            "375 orbs hit the exact same spot",
+            "{n} orbs hit the exact same spot",
             "Every bounce meets one tiny target",
-            "375 paths. One impossible collision.",
-            "Watch 375 orbs lock onto one dot",
+            "{n} paths. One impossible collision.",
+            "Watch {n} orbs lock onto one dot",
         ],
         "end_prompts": [
             "Notice they hit at the exact instant?",
             "Should we launch 500 orbs next?",
-            "375 paths. Zero missed targets.",
+            "{n} paths. Zero missed targets.",
         ],
         "comments": [
-            "Every orb fires in a different direction, yet all 375 collide at the exact same millisecond! Did you spot the second focus?",
-            "Each bounce plays a live note before every orb meets at one point. Try 500 orbs next?",
+            "Every orb fires in a different direction, yet all {n} collide at the exact same instant! Did you spot the second focus?",
+            "Each bounce plays a live note before all {n} orbs meet at one point. Try 500 orbs next?",
         ],
     },
     "chaos_butterfly_pendulums": {
@@ -114,7 +82,7 @@ _LOCAL_CREATIVE_COPY = {
         ],
         "end_prompts": [
             "At what second did they break apart?",
-            "Should we run 120 pendulums next?",
+            "Part 2: 120 pendulums? Follow!",
             "Tiny shift. Massive explosion.",
         ],
         "comments": [
@@ -159,9 +127,9 @@ _LOCAL_CREATIVE_COPY = {
     "fractal_polygon_dive": {
         "hooks": [
             "Watch the zoom-out at the end",
-            "Diving inside rotating neon layers",
+            "9 rotating neon layers deep dive",
             "Wait for the full fractal reveal",
-            "Every corner rings a crystal note",
+            "9 layers ringing crystal notes",
         ],
         "end_prompts": [
             "Should we dive twice as deep next?",
@@ -174,17 +142,17 @@ _LOCAL_CREATIVE_COPY = {
     },
     "gravity_portal_mirror": {
         "hooks": [
-            "One curved mirror. 100% portal hits.",
+            "{n} orbs hit one curved mirror",
             "Charging the portal to 100% nonstop",
-            "Zero missed shots into one portal",
-            "Wait until the portal hits 100%",
+            "{n} shots. Zero missed targets.",
+            "Wait until all {n} charge the portal",
         ],
         "end_prompts": [
             "Did you catch how the mirror aims?",
-            "Next portal target: 100 or 150 orbs?",
+            "Next portal test: 150 orbs? Subscribe!",
         ],
         "comments": [
-            "Notice how the mirror curve steers every single falling orb right into the portal! Try 120 orbs next?",
+            "Notice how the mirror curve steers all {n} falling orbs right into the portal! Should we try 150 orbs next?",
             "100% charge with zero wasted bounces. What gravity puzzle should we test next?",
         ],
     },
@@ -225,7 +193,7 @@ _LOCAL_CREATIVE_COPY = {
             "Straight lines creating pure curves",
             "14 bouncing orbs blooming into flowers",
             "Watch straight paths draw neon curves",
-            "14 chords ringing inside one chamber",
+            "14 paths weave a blooming star",
         ],
         "end_prompts": [
             "Notice every ball moves straight?",
@@ -250,15 +218,8 @@ def load_history() -> list:
         return []
 
 
-def _has_arabic(text: str) -> bool:
-    return bool(re.search(r"[\u0600-\u06FF]", str(text or "")))
-
-
 def _load_growth_strategy() -> dict:
-    """
-    يقرأ توجيهات العقل الذكي (Stage 3) بشكل معزول وآمن 100%.
-    يرفض تلقائياً أي نص غير صالح أو قديم (> 14 يوماً) حتى لا يتعطل Stage 1 أبداً.
-    """
+    """Safely load Stage 3 strategy guidance (including best_hour_utc), ignoring stale (>14d) data."""
     if not os.path.exists(STRATEGY_FILE):
         return {}
     try:
@@ -274,13 +235,26 @@ def _load_growth_strategy() -> dict:
                 return {}
 
         raw_guidance = str(data.get("title_guidance") or "").strip()[:160]
-        if _has_arabic(raw_guidance) or any(b in raw_guidance.lower() for b in _BANNED_BORING_HOOK_PHRASES):
+        if (
+            llm_router.has_arabic(raw_guidance)
+            or llm_router.has_cjk(raw_guidance)
+            or any(b in raw_guidance.lower() for b in _BANNED_BORING_HOOK_PHRASES)
+        ):
             raw_guidance = ""
+
+        best_hour = data.get("best_hour_utc")
+        try:
+            best_hour = int(best_hour) if best_hour is not None else None
+            if best_hour is not None and not (0 <= best_hour <= 23):
+                best_hour = None
+        except Exception:
+            best_hour = None
 
         return {
             "boosted_engines": [str(x) for x in (data.get("boosted_engines") or [])][:3],
             "watch_engines": [str(x) for x in (data.get("watch_engines") or [])][:4],
             "boosted_palettes": [str(x) for x in (data.get("boosted_palettes") or [])][:3],
+            "best_hour_utc": best_hour,
             "title_guidance": raw_guidance,
         }
     except Exception:
@@ -292,7 +266,8 @@ def record_episode_history(episode: dict, filename: str):
     history.append({
         "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         "filename": filename,
-        "mode": episode.get("mode", "original_generative_physics"),
+        "mode": episode.get("mode", "original_generative_physics_v2"),
+        "series_number": episode.get("series_number"),
         "engine_id": episode.get("engine_id", ""),
         "variant": episode.get("variant", ""),
         "palette_id": episode.get("palette_id", ""),
@@ -300,6 +275,7 @@ def record_episode_history(episode: dict, filename: str):
         "scale_id": episode.get("scale_id", ""),
         "combo_key": episode.get("combo_key", ""),
         "title": episode.get("title", ""),
+        "ai_source": episode.get("ai_source", "local_fallback"),
         "optimal_publish_utc": episode.get("optimal_publish_utc", ""),
         "source_platform": "cortexlab_procedural_engine_v2",
         "topic_fingerprint": episode.get("topic_fingerprint", ""),
@@ -308,13 +284,27 @@ def record_episode_history(episode: dict, filename: str):
         json.dump(history[-300:], f, indent=2, ensure_ascii=False)
 
 
-def _compute_next_optimal_publish_utc(history: list) -> str:
+def _compute_next_optimal_publish_utc(history: list, best_hour_utc=None) -> str:
+    """Schedule using Stage 3 best_hour_utc first, falling back to configured slots without stacking."""
     now = datetime.datetime.now(datetime.timezone.utc)
+    used_dates = {
+        str(h.get("optimal_publish_utc") or "")[:10]
+        for h in history[-20:]
+        if h.get("optimal_publish_utc")
+    }
     used_slots = {str(h.get("optimal_publish_utc") or "") for h in history[-20:]}
-    slots = list(config.SCHEDULE_SLOTS_UTC) or ["14:00", "18:00", "22:00"]
 
-    for day_offset in range(0, 7):
+    slots = list(config.SCHEDULE_SLOTS_UTC) or ["18:00", "14:00", "22:00"]
+    if best_hour_utc is not None:
+        preferred_slot = f"{int(best_hour_utc):02d}:00"
+        slots = [preferred_slot] + [s for s in slots if s != preferred_slot]
+
+    # Prefer strictly 1 Short per UTC calendar day at the winning hour
+    for day_offset in range(0, 10):
         day = (now + datetime.timedelta(days=day_offset)).date()
+        day_str = day.strftime("%Y-%m-%d")
+        if day_str in used_dates:
+            continue
         for slot in slots:
             try:
                 hh, mm = [int(x) for x in slot.split(":")]
@@ -329,23 +319,7 @@ def _compute_next_optimal_publish_utc(history: list) -> str:
             if iso_str not in used_slots:
                 return iso_str
 
-    return (now + datetime.timedelta(hours=4)).strftime("%Y-%m-%dT%H:00:00Z")
-
-
-def _clean_ascii(text: str, max_len: int = 80) -> str:
-    txt = str(text or "")
-    for bad, good in (
-        ("\u2019", "'"),
-        ("\u2018", "'"),
-        ("\u201c", '"'),
-        ("\u201d", '"'),
-        ("\u2014", " - "),
-        ("\u2013", "-"),
-    ):
-        txt = txt.replace(bad, good)
-    txt = re.sub(r"[^\x20-\x7E]", " ", txt)
-    txt = re.sub(r"\s+", " ", txt).strip()
-    return txt[:max_len].strip()
+    return (now + datetime.timedelta(hours=24)).strftime("%Y-%m-%dT18:00:00Z")
 
 
 def _is_original_text(text: str) -> bool:
@@ -354,11 +328,25 @@ def _is_original_text(text: str) -> bool:
     return not any(b in low for b in banned)
 
 
+def _is_duplicate_title(candidate: str, used_titles: list, threshold: float = 0.60) -> bool:
+    cand_norm = llm_router.normalize_for_dedup(candidate)
+    if not cand_norm:
+        return True
+    for old in used_titles:
+        if llm_router.normalize_for_dedup(old) == cand_norm:
+            return True
+        if llm_router.jaccard_similarity(candidate, old) >= threshold:
+            return True
+    return False
+
+
 def _is_high_retention_hook(hook: str) -> bool:
-    s = _clean_ascii(hook, 42)
+    s = llm_router.clean_ascii(hook, 42)
     low = s.lower()
     words = s.split()
     if len(words) < 3 or len(words) > 8 or len(s) < 14:
+        return False
+    if llm_router.has_cjk(s) or llm_router.has_arabic(s):
         return False
     if not _is_original_text(s):
         return False
@@ -367,40 +355,16 @@ def _is_high_retention_hook(hook: str) -> bool:
     return True
 
 
-def _discover_groq_models(headers: dict) -> list:
-    discovered = []
-    try:
-        r = requests.get(GROQ_MODELS_URL, headers=headers, timeout=12)
-        if r.status_code == 200:
-            available = []
-            for m in (r.json().get("data") or []):
-                mid = str(m.get("id") or "").strip()
-                low = mid.lower()
-                if mid and not any(bad in low for bad in _BANNED_MODEL_SUBSTRINGS):
-                    available.append(mid)
-            for pref in _PREFERRED_MODELS:
-                if pref in available and pref not in discovered:
-                    discovered.append(pref)
-            for mid in available:
-                if mid not in discovered:
-                    discovered.append(mid)
-    except Exception:
-        pass
-    return (discovered or list(_PREFERRED_MODELS))[:4]
-
-
-def _invent_copy_with_groq(
+def _invent_copy_with_router(
     engine: dict,
     variant: str,
     palette_name: str,
-    used_titles: set,
+    facts: dict,
+    used_titles: list,
     title_guidance: str = "",
-) -> dict:
-    if not config.GROQ_API_KEY:
-        return {}
-
+) -> tuple:
     banned = config.SPEC.get("banned_reference_phrases", [])
-    recent_list = list(used_titles)[-12:]
+    recent_list = used_titles[-15:]
     guidance_line = (
         f"Performance tip from channel analytics: {title_guidance}\n"
         if title_guidance
@@ -411,87 +375,63 @@ def _invent_copy_with_groq(
         f"You are the creative director for the visual physics YouTube Shorts channel '{config.CHANNEL_NAME}' ({config.CHANNEL_HANDLE}).\n"
         "Return ONLY one valid JSON object with keys: top_hook, end_prompt, pinned_comment, description_lead.\n"
         "CRITICAL RULES:\n"
-        "- Clean ASCII English only (no emojis in top_hook/end_prompt, no markdown).\n"
-        "- top_hook: 4 to 6 punchy words (max 36 chars) using concrete numbers or instant visual curiosity (like '397 spheres. Watch chaos dissolve.' or 'Straight lines creating pure curves').\n"
-        "- NEVER use boring coding or textbook phrases like 'coded from scratch', 'reflection law', 'in Python', 'equation', 'formula', or 'tutorial' in top_hook.\n"
-        "- end_prompt: 4 to 7 crisp words (max 40 chars) encouraging a replay or timestamp comment.\n"
+        "- Clean ASCII English only (no emojis in top_hook/end_prompt, no markdown, no CJK).\n"
+        "- Use ONLY the EXACT numerical facts provided below. NEVER invent different orb/ray/sphere counts.\n"
+        "- top_hook: 4 to 6 punchy words (max 38 chars) using the real number and instant visual curiosity.\n"
+        "- NEVER use boring phrases like 'coded from scratch', 'reflection law', 'in Python', 'equation', 'formula', 'tutorial', or 'phase snaps'.\n"
+        "- end_prompt: 4 to 7 crisp words (max 42 chars) encouraging replay, timestamp comment, or following the series.\n"
         "- pinned_comment: 1 short natural English question (max 140 chars) about the visual moment.\n"
-        "- description_lead: 2 short original sentences explaining the real physics/math beauty shown.\n"
+        "- description_lead: 2 crisp original sentences explaining the real physics/math beauty shown.\n"
         f"- NEVER use any of these phrases: {banned}."
     )
 
     user_msg = (
-        f"Simulation: {engine['name']} (science: {engine.get('science_tag', '')}, variant: {variant}, colors: {palette_name}, seamless_loop={engine.get('is_loop')}).\n"
-        f"Concept: {engine['concept']}\n"
+        f"Simulation: {engine['name']} (science: {engine.get('science_tag', '')}, variant: {variant}, "
+        f"colors: {palette_name}, seamless_loop={engine.get('is_loop')}).\n"
+        f"EXACT VERIFIED FACTS (must match!): {facts['summary']}\n"
+        f"Physics insight: {facts['physics_explainer']}\n"
         f"{guidance_line}"
         f"Do NOT repeat or closely paraphrase these already-used titles: {recent_list}"
     )
 
-    headers = {
-        "Authorization": f"Bearer {config.GROQ_API_KEY}",
-        "Content-Type": "application/json",
-    }
-    for model_name in _discover_groq_models(headers):
-        try:
-            resp = requests.post(
-                GROQ_CHAT_URL,
-                headers=headers,
-                json={
-                    "model": model_name,
-                    "messages": [
-                        {"role": "system", "content": system_msg},
-                        {"role": "user", "content": user_msg},
-                    ],
-                    "temperature": 0.82,
-                    "max_tokens": 450,
-                    "response_format": {"type": "json_object"},
-                },
-                timeout=20,
-            )
-            if resp.status_code != 200:
-                continue
-            raw = re.sub(
-                r"<think>.*?</think>",
-                "",
-                resp.json()["choices"][0]["message"]["content"],
-                flags=re.S | re.I,
-            )
-            s, e = raw.find("{"), raw.rfind("}")
-            if s == -1 or e <= s:
-                continue
-            parsed = json.loads(raw[s:e + 1], strict=False)
+    def _validate(parsed: dict) -> tuple:
+        top_hook = llm_router.clean_ascii(parsed.get("top_hook"), 38)
+        end_prompt = llm_router.clean_ascii(parsed.get("end_prompt"), 42)
+        pinned = llm_router.clean_ascii(parsed.get("pinned_comment"), 145)
+        lead = llm_router.clean_ascii(parsed.get("description_lead"), 260)
 
-            top_hook = _clean_ascii(parsed.get("top_hook"), 38)
-            end_prompt = _clean_ascii(parsed.get("end_prompt"), 42)
-            pinned = _clean_ascii(parsed.get("pinned_comment"), 145)
-            lead = _clean_ascii(parsed.get("description_lead"), 260)
+        if not _is_high_retention_hook(top_hook):
+            return False, "top_hook failed retention/style check"
+        if _is_duplicate_title(top_hook, used_titles):
+            return False, f"top_hook too similar to existing title ({top_hook})"
+        if len(end_prompt.split()) < 3 or len(pinned.split()) < 5 or len(lead.split()) < 6:
+            return False, "copy field too short"
+        if not _is_original_text(f"{top_hook} {end_prompt} {pinned} {lead}"):
+            return False, "banned reference phrase detected"
+        return True, "ok"
 
-            if (
-                _is_high_retention_hook(top_hook)
-                and len(end_prompt.split()) >= 3
-                and len(pinned.split()) >= 5
-                and top_hook.lower() not in used_titles
-                and _is_original_text(f"{top_hook} {end_prompt} {pinned} {lead}")
-            ):
-                print(f"[Brain] Invented high-retention copy via Groq ({model_name}).")
-                return {
-                    "top_hook": top_hook,
-                    "end_prompt": end_prompt,
-                    "pinned_comment": pinned,
-                    "description_lead": lead,
-                }
-        except Exception as e:
-            print(f"[Brain] Groq optional copy note ({model_name}): {str(e)[:90]}")
-    return {}
+    parsed, source = llm_router.call_json_llm(
+        system_msg=system_msg,
+        user_msg=user_msg,
+        task="creative_en",
+        temperature=0.78,
+        max_tokens=450,
+        timeout=22,
+        validator=_validate,
+    )
+    if not parsed:
+        return {}, "local_fallback"
+
+    return {
+        "top_hook": llm_router.clean_ascii(parsed.get("top_hook"), 38),
+        "end_prompt": llm_router.clean_ascii(parsed.get("end_prompt"), 42),
+        "pinned_comment": llm_router.clean_ascii(parsed.get("pinned_comment"), 145),
+        "description_lead": llm_router.clean_ascii(parsed.get("description_lead"), 260),
+    }, source
 
 
 def _pick_fresh_combo(history: list, exclude_engine_ids: set = None, strategy: dict = None) -> tuple:
-    """
-    ذاكرة صارمة ضد التكرار (Anti-Repetition Memory v2 + Stage 3 Guidance):
-    1) تمنع إعادة أي محرك قبل استكمال بقية المحركات (حماية YPP).
-    2) تعطي أولوية للمحركات العلمية الجديدة التي لم تُعرض بعد.
-    3) تستفيد من توجيهات Stage 3 (تعزيز الفائزين وتأجيل المتعثرين مؤقتاً) دون كسر التنوع.
-    """
+    """Anti-repetition memory v3: prevents engine+palette fatigue and applies Stage 3 guidance safely."""
     exclude_ids = set(exclude_engine_ids or set())
     strategy = strategy or {}
     boosted_eng_ids = set(strategy.get("boosted_engines") or [])
@@ -527,10 +467,15 @@ def _pick_fresh_combo(history: list, exclude_engine_ids: set = None, strategy: d
         boosted_fresh = [e for e in candidate_pool if e["id"] in boosted_eng_ids]
         if boosted_fresh and random.random() < 0.70:
             chosen_engine = random.choice(boosted_fresh)
-            print(f"[Brain] Stage 3 Boost applied safely (diversity preserved): '{chosen_engine['id']}'.")
+            print(f"[Brain] Stage 3 Boost applied safely: '{chosen_engine['id']}'.")
         else:
             chosen_engine = random.choice(candidate_pool)
 
+    # Strong pattern-fatigue guard: avoid repeating same (engine_id, palette_id) in last 10 videos
+    recent_engine_pal = {
+        (str(h.get("engine_id") or ""), str(h.get("palette_id") or ""))
+        for h in history[-10:]
+    }
     seen_combos = set()
     for h in history:
         ck = str(h.get("combo_key") or "")
@@ -551,6 +496,8 @@ def _pick_fresh_combo(history: list, exclude_engine_ids: set = None, strategy: d
         for p in palettes:
             if p["id"] in recent_palettes:
                 continue
+            if (chosen_engine["id"], p["id"]) in recent_engine_pal:
+                continue
             key = f"{chosen_engine['id']}|{v}|{p['id']}"
             if key not in seen_combos:
                 fresh_pairs.append((v, p))
@@ -558,19 +505,22 @@ def _pick_fresh_combo(history: list, exclude_engine_ids: set = None, strategy: d
     if not fresh_pairs:
         for v in all_vars:
             for p in palettes:
+                if (chosen_engine["id"], p["id"]) in recent_engine_pal:
+                    continue
                 key = f"{chosen_engine['id']}|{v}|{p['id']}"
                 if key not in seen_combos:
                     fresh_pairs.append((v, p))
 
-    if fresh_pairs:
-        boosted_pairs = [vp for vp in fresh_pairs if vp[1]["id"] in boosted_pal_ids]
-        if boosted_pairs and random.random() < 0.60:
-            chosen_variant, chosen_palette = random.choice(boosted_pairs)
-        else:
-            chosen_variant, chosen_palette = random.choice(fresh_pairs)
+    if not fresh_pairs:
+        for v in all_vars:
+            for p in palettes:
+                fresh_pairs.append((v, p))
+
+    boosted_pairs = [vp for vp in fresh_pairs if vp[1]["id"] in boosted_pal_ids]
+    if boosted_pairs and random.random() < 0.60:
+        chosen_variant, chosen_palette = random.choice(boosted_pairs)
     else:
-        chosen_variant = random.choice(fresh_vars)
-        chosen_palette = random.choice([p for p in palettes if p["id"] not in recent_palettes] or palettes)
+        chosen_variant, chosen_palette = random.choice(fresh_pairs)
 
     chosen_inst = random.choice(list(chosen_engine.get("instruments") or ["marimba"]))
     return chosen_engine, chosen_variant, chosen_palette, chosen_inst
@@ -585,27 +535,39 @@ def create_audited_episode(exclude_engine_ids: set = None) -> dict:
         strategy=strategy,
     )
 
+    facts = engine_facts.get_engine_facts(engine["id"], variant)
+    primary_n = facts.get("primary_number", "")
+    series_num = len(history) + 1
+    playlist_title = engine_facts.get_playlist_title(engine["id"])
+    topic_tags = engine_facts.get_hashtags(engine["id"], limit=5)
+
     seed = random.randint(10000, 999999)
     rng = random.Random(seed)
-    used_titles = {str(h.get("title") or "").strip().lower() for h in history if h.get("title")}
+    used_titles = [str(h.get("title") or "").strip() for h in history if h.get("title")]
 
-    ai_copy = _invent_copy_with_groq(
-        engine,
-        variant,
-        palette["name"],
-        used_titles,
+    ai_copy, ai_source = _invent_copy_with_router(
+        engine=engine,
+        variant=variant,
+        palette_name=palette["name"],
+        facts=facts,
+        used_titles=used_titles,
         title_guidance=strategy.get("title_guidance", ""),
     )
+
     local_bank = _LOCAL_CREATIVE_COPY.get(engine["id"], _LOCAL_CREATIVE_COPY["harmonic_hex_prism"])
+    rendered_hooks = [h.format(n=primary_n) for h in local_bank["hooks"]]
+    rendered_ends = [e.format(n=primary_n) for e in local_bank["end_prompts"]]
+    rendered_comments = [c.format(n=primary_n) for c in local_bank["comments"]]
 
     fresh_local_hooks = [
-        h for h in local_bank["hooks"]
-        if h.lower() not in used_titles and _is_high_retention_hook(h)
-    ] or local_bank["hooks"]
+        h for h in rendered_hooks
+        if not _is_duplicate_title(h, used_titles) and _is_high_retention_hook(h)
+    ] or rendered_hooks
+
     top_hook = ai_copy.get("top_hook") or rng.choice(fresh_local_hooks)
-    end_prompt = ai_copy.get("end_prompt") or rng.choice(local_bank["end_prompts"])
-    pinned_comment = ai_copy.get("pinned_comment") or rng.choice(local_bank["comments"])
-    desc_lead = ai_copy.get("description_lead") or engine["concept"]
+    end_prompt = ai_copy.get("end_prompt") or rng.choice(rendered_ends)
+    pinned_comment = ai_copy.get("pinned_comment") or rng.choice(rendered_comments)
+    desc_lead = ai_copy.get("description_lead") or facts["summary"]
 
     scale_choice = rng.choice([
         "c_major_pent",
@@ -615,47 +577,74 @@ def create_audited_episode(exclude_engine_ids: set = None) -> dict:
         "g_major_pent",
         "e_minor_pent",
     ])
-    optimal_utc = _compute_next_optimal_publish_utc(history)
+    optimal_utc = _compute_next_optimal_publish_utc(
+        history,
+        best_hour_utc=strategy.get("best_hour_utc"),
+    )
     combo_key = f"{engine['id']}|{variant}|{palette['id']}"
 
     science_tag = str(engine.get("science_tag") or "GENERATIVE PHYSICS LAB")
-    tags = "#shorts #physics #maths #satisfying #simulation #generativeart"
+    science_emoji = engine_facts.get_science_emoji(engine["id"])
+    yt_title = engine_facts.format_yt_title(top_hook, engine["id"], max_len=62)
+    yt_comment = (
+        pinned_comment if pinned_comment.startswith(science_emoji) else f"{science_emoji} {pinned_comment}"
+    )[:180]
+    tag_line = " ".join(topic_tags)
     description = (
+        f"{science_emoji} Physics Sim #{series_num} — {playlist_title}\n\n"
         f"{desc_lead}\n\n"
-        f"Lab Concept: {engine['name']} ({science_tag})\n"
-        f"100% original Python physics simulation & synthesized audio — zero reused footage.\n\n"
-        f"{pinned_comment}\n\n"
-        f"{config.CHANNEL_HANDLE}\n{tags}"
+        f"Why it happens: {facts['physics_explainer']}\n"
+        f"Lab Concept: {engine['name']} ({science_tag})\n\n"
+        f"{yt_comment}\n\n"
+        f"{config.CHANNEL_HANDLE}\n{tag_line}"
     )
+
+    tags_clean = [t.lstrip("#") for t in topic_tags if t.lower() != "#shorts"]
+    niche_ok, niche_reason = niche_guard.validate_episode_niche_lock(
+        engine_id=engine["id"],
+        title=yt_title,
+        description=description,
+        category_id=config.CHANNEL_CATEGORY_ID,
+        tags=tags_clean,
+    )
+    if not niche_ok:
+        raise ValueError(f"Niche-lock blocked episode '{engine['id']}': {niche_reason}")
 
     episode = {
         "mode": "original_generative_physics_v2",
+        "series_number": series_num,
+        "playlist_title": playlist_title,
+        "ai_source": ai_source,
+        "science_emoji": science_emoji,
         "engine_id": engine["id"],
         "engine_name": engine["name"],
         "science_tag": science_tag,
         "variant": variant,
         "combo_key": combo_key,
+        "engine_facts": facts,
         "duration_sec": float(engine["duration_sec"]),
         "instrument": instrument,
         "scale_id": scale_choice,
         "is_loop": bool(engine.get("is_loop", False)),
         "palette_id": palette["id"],
         "palette": palette,
-        "title": top_hook[:54],
+        "title": yt_title,
         "top_hook": top_hook,
         "end_prompt": end_prompt,
         "description": description,
-        "pinned_comment": pinned_comment,
+        "pinned_comment": yt_comment,
+        "tags": tags_clean,
         "optimal_publish_utc": optimal_utc,
         "recommended_slots_utc": list(config.SCHEDULE_SLOTS_UTC),
         "seed": seed,
         "topic_fingerprint": f"{engine['id']}_{variant}_{palette['id']}_{scale_choice}_{seed}",
         "brain_qa_score": 10,
-        "brain_qa_notes": f"100% original CortexLab scientific simulation ({combo_key})",
+        "brain_qa_notes": f"100% original CortexLab scientific simulation ({combo_key}, facts={facts['primary_number']} {facts['primary_unit']})",
     }
 
     print(
-        f"[Gate 1] ORIGINAL LAB CREATION APPROVED | Engine='{episode['engine_id']}' ({variant}) | "
-        f"Palette='{palette['id']}' | Inst='{instrument}' | Hook='{top_hook}' | PeakUTC='{optimal_utc}'"
+        f"[Gate 1] APPROVED Sim #{series_num} | AI={ai_source} | Engine='{episode['engine_id']}' ({variant}) | "
+        f"Palette='{palette['id']}' | Facts='{primary_n} {facts['primary_unit']}' | "
+        f"Title='{yt_title}' | PeakUTC='{optimal_utc}'"
     )
     return episode

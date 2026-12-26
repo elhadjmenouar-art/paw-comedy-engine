@@ -3,7 +3,7 @@ name: Stage 1 - Produce & QA Scan Shorts
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 18 * * *' # 18:00 UTC يومياً (قبل Stage 2 بساعتين)
+    - cron: '0 18 * * *'
 
 permissions:
   contents: write
@@ -20,6 +20,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Secret Scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Fast Early-Exit Check (Save GitHub Minutes)
         id: early_check
@@ -54,37 +61,33 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
 
-      - name: Install Lightweight Simulation Dependencies
+      - name: Install Pinned Python Dependencies
         if: steps.early_check.outputs.should_run == 'true'
-        run: pip install requests opencv-python-headless numpy pillow
+        run: pip install --no-cache-dir -r requirements.txt
 
-      - name: Run CortexLab 60FPS Physics Engine & QA Scanner
+      - name: Run CortexLab 60FPS Physics Engine, Thumbnailer & QA Scanner
         if: steps.early_check.outputs.should_run == 'true'
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OLLAMA_BASE_URL: ${{ vars.OLLAMA_BASE_URL }}
+          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python -u video_and_qa.py
 
-      - name: Commit QA-Approved Video & History to Queue
+      - name: Commit QA-Approved Video, Cover, History & Status
         if: steps.early_check.outputs.should_run == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           [ -d Ready_To_Publish ] && git add Ready_To_Publish
           [ -f history.json ] && git add history.json
+          [ -f pipeline_status.json ] && git add pipeline_status.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(stage1): add QA-approved CortexLab Short"
+            git commit -m "chore(stage1): add QA-approved CortexLab Short and cover"
             git pull --rebase origin "${GITHUB_REF_NAME}"
             git push
           else
             echo "No new queue changes to commit."
           fi
-
-      - name: Upload Preview Artifact
-        if: steps.early_check.outputs.should_run == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ready-to-publish-preview
-          path: Ready_To_Publish/
-          if-no-files-found: warn
-          retention-days: 5
