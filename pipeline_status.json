@@ -16,7 +16,7 @@
   },
   "stage3": {
     "status": "warn",
-    "ai_source": "local_fallback",
+    "ai_source": "groq:qwen/qwen3.8-27b",
     "alerts_count": 1,
     "replies": {
       "drafted": 3,
@@ -24,6 +24,13 @@
       "skipped_mode": "draft_only"
     },
     "retest": "draft_ready",
-    "updated_at_utc": "2026-12-26T02:20:15Z"
+    "post_publish": {
+      "pending": 0,
+      "thumbs_set": 0,
+      "playlists_attached": 0,
+      "comments_posted": 0,
+      "errors": []
+    },
+    "updated_at_utc": "2026-12-26T16:24:21Z"
   }
 }

@@ -1,6 +1,6 @@
 {
-  "updated_at_utc": "2026-12-26T02:20:15Z",
-  "ai_source": "local_fallback",
+  "updated_at_utc": "2026-12-26T16:24:21Z",
+  "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "auto_delete_zero_view_videos": false,
   "boosted_engines": [
@@ -15,23 +15,23 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 12.3,
-  "published_last_24h": 1,
+  "hours_since_last_publish": 26.4,
+  "published_last_24h": 0,
   "cooldown_recommended": false,
-  "title_guidance": "Lead with exact simulation count + 3-second visual payoff under 40 chars; zero jargon.",
+  "title_guidance": "Lead with the exact count and the singular outcome, e.g., '1200 lines. One perfect circle.'",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
-    "total_views": 23493,
+    "total_views": 23656,
     "video_count": 23
   },
-  "avg_views": 1028.4,
-  "median_views": 1184,
-  "mature_count_48h": 21,
-  "sub_conversion_pct": 0.102,
-  "queue_count": 2,
+  "avg_views": 1028.6,
+  "median_views": 1226.0,
+  "mature_count_48h": 22,
+  "sub_conversion_pct": 0.101,
+  "queue_count": 1,
   "alerts": [
-    "تحويل الاشتراك منخفض (0.102%) — عزّز السلسلة وخطاف البداية."
+    "تحويل الاشتراك منخفض (0.101%) — عزّز السلسلة وخطاف البداية."
   ]
 }
