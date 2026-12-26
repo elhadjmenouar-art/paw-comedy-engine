@@ -11,6 +11,7 @@ import numpy as np
 import config
 import brain_and_research as brain
 import media_engine as media
+import state_store
 
 # محركات مستقرّة 100% ومجربة تُستخدم كشبكة أمان مضمونة في المحاولة الثالثة فقط عند الحاجة
 _ROCK_SOLID_FALLBACKS = {
@@ -38,10 +39,6 @@ def count_queued_videos() -> int:
 def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", text.lower()).strip("_")
     return slug[:36] or "physics_sim"
-
-
-def _effective_min_brightness() -> float:
-    return min(float(config.MIN_ROI_BRIGHTNESS), 2.0)
 
 
 def _check_mp4_ftyp_signature(video_path: str) -> bool:
@@ -88,10 +85,9 @@ def _opencv_final_scan(video_path: str, duration: float) -> tuple:
         avg_center_b = float(np.mean(center_means))
         avg_center_m = float(np.mean(center_motions)) if center_motions else 0.0
 
-        min_b = _effective_min_brightness()
         if avg_header < 1.8:
             return False, f"Top hook header missing/blank (header_b={avg_header:.2f})."
-        if avg_center_b < min_b:
+        if avg_center_b < config.MIN_ROI_BRIGHTNESS:
             return False, f"Simulation area too dim/blank (brightness={avg_center_b:.2f})."
         if avg_center_m < config.MIN_ROI_MOTION:
             return False, f"Simulation appears static/frozen (motion={avg_center_m:.2f})."
@@ -220,6 +216,9 @@ def produce_and_queue_video(run_idx: int, exclude_engine_ids: set) -> tuple:
             "filename": f"{base_name}.mp4",
             "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "mode": episode["mode"],
+            "series_number": episode.get("series_number"),
+            "playlist_title": episode.get("playlist_title", ""),
+            "ai_source": episode.get("ai_source", "local_fallback"),
             "engine_id": episode["engine_id"],
             "engine_name": episode["engine_name"],
             "science_tag": episode["science_tag"],
@@ -235,6 +234,7 @@ def produce_and_queue_video(run_idx: int, exclude_engine_ids: set) -> tuple:
             "pinned_comment": episode["pinned_comment"],
             "optimal_publish_utc": episode["optimal_publish_utc"],
             "recommended_slots_utc": episode["recommended_slots_utc"],
+            "tags": episode.get("tags", []),
             "source_platform": "cortexlab_procedural_engine_v2",
             "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
             "clip_start": 0.0,
@@ -252,7 +252,7 @@ def produce_and_queue_video(run_idx: int, exclude_engine_ids: set) -> tuple:
             f"[Queue] SAVED 60FPS LAB SHORT: {queued_mp4} | "
             f"Engine='{episode['engine_id']}' ({episode['variant']}) | NextPeak='{episode['optimal_publish_utc']}'"
         )
-        return True, chosen_engine_id, "ok"
+        return True, chosen_engine_id, f"{base_name}.mp4 | {episode['title']} ({episode.get('ai_source', 'local')})"
     except Exception as e:
         return False, chosen_engine_id, str(e)
     finally:
@@ -262,6 +262,7 @@ def produce_and_queue_video(run_idx: int, exclude_engine_ids: set) -> tuple:
 def main():
     if config.PAUSE_PIPELINE:
         print("[Pipeline] PAUSE_PIPELINE is enabled. Fast Early-Exit.")
+        state_store.update_pipeline_status("stage1", {"status": "paused", "produced": 0})
         sys.exit(0)
 
     media.preflight_check()
@@ -269,6 +270,7 @@ def main():
     existing = count_queued_videos()
     if existing >= config.MAX_QUEUE_SIZE:
         print(f"[Pipeline] Queue full ({existing}/{config.MAX_QUEUE_SIZE}). Fast Early-Exit.")
+        state_store.update_pipeline_status("stage1", {"status": "skipped_queue_full", "queue_count": existing})
         sys.exit(0)
 
     to_produce = min(config.VIDEOS_PER_RUN, config.MAX_QUEUE_SIZE - existing)
@@ -276,27 +278,30 @@ def main():
 
     all_engine_ids = {str(e.get("id") or "") for e in config.SPEC.get("engines", []) if e.get("id")}
     produced = 0
+    details = []
+    errors = []
 
     for i in range(1, to_produce + 1):
         success = False
         failed_engines = set()
         for attempt in range(1, 4):
             exclude_now = set(failed_engines)
-            # في المحاولة الثالثة فقط: الانتقال تلقائياً إلى شبكة الأمان المضمونة لمنع أي توقف يومي
             if attempt == 3:
                 non_fallback = all_engine_ids - _ROCK_SOLID_FALLBACKS
                 if _ROCK_SOLID_FALLBACKS - failed_engines:
                     exclude_now |= non_fallback
-                    print(f"[Pipeline] Attempt 3/3 engaging Zero-Fail fallback pool...")
+                    print("[Pipeline] Attempt 3/3 engaging Zero-Fail fallback pool...")
 
             ok, eng_id, reason = produce_and_queue_video(i, exclude_engine_ids=exclude_now)
             if ok:
                 produced += 1
                 success = True
+                details.append(reason)
                 break
 
             if eng_id:
                 failed_engines.add(eng_id)
+            errors.append(f"{eng_id or 'unknown'} (a{attempt}): {str(reason)[:120]}")
             print(
                 f"[Pipeline] Candidate #{i} failed on '{eng_id or 'unknown'}' "
                 f"(attempt {attempt}/3): {reason} | Switching to fresh engine..."
@@ -306,7 +311,19 @@ def main():
             print(f"[Pipeline] Could not produce a QA-approved video for slot #{i} after 3 attempts.")
 
     shutil.rmtree(config.WORK_DIR, ignore_errors=True)
-    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} CortexLab v2.1 Short(s) queued ===")
+    print(f"\n=== Stage 1 Summary: {produced}/{to_produce} CortexLab v2.2 Short(s) queued ===")
+
+    state_store.update_pipeline_status(
+        "stage1",
+        {
+            "status": "ok" if produced > 0 else "failed",
+            "produced": produced,
+            "target": to_produce,
+            "queue_count": count_queued_videos(),
+            "details": details[:3],
+            "errors": errors[:3],
+        },
+    )
 
     if produced == 0:
         raise RuntimeError("Stage 1 failed to queue any QA-approved video.")

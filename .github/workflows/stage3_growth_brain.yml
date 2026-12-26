@@ -1,16 +1,17 @@
-name: Stage 3 - Growth Brain & Telegram Coach
+name: Stage 3 - Growth Brain & Telegram Digest
 
 on:
   schedule:
-    # يعمل مرتين يومياً بتوقيت الجزائر:
-    # 1) 11:15 صباحاً (10:15 UTC) لاصطياد التعليقات الجديدة ومراقبة انطلاقة الفيديو
     - cron: '15 10 * * *'
-    # 2) 23:15 مساءً (22:15 UTC) بعد النشر بـ 15 دقيقة لإرسال التعليق المثبّت في الساعة الذهبية
     - cron: '15 22 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: cortexlab-stage3-growth
+  cancel-in-progress: false
 
 jobs:
   growth-brain:
@@ -21,32 +22,50 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+
+      - name: Secret Scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
 
-      - name: Install lightweight dependencies
-        run: pip install --quiet requests
+      - name: Install Pinned Python Dependencies
+        run: pip install --no-cache-dir -r requirements.txt
 
       - name: Run CortexLab Stage 3 Growth Brain
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python growth_brain.py
+          AUTO_REPLY_COMMENTS: ${{ vars.AUTO_REPLY_COMMENTS }}
+          AUTO_RETEST_TITLES: ${{ vars.AUTO_RETEST_TITLES }}
+        run: python -u growth_brain.py
 
-      - name: Commit Updated Strategy & Report
+      - name: Commit Updated Strategy, Report & State
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add growth_strategy.json growth_report.md
+          [ -f quota_state.json ] && git add quota_state.json
+          [ -f pipeline_status.json ] && git add pipeline_status.json
+          [ -f replied_comments.json ] && git add replied_comments.json
+          [ -f retest_state.json ] && git add retest_state.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(stage3): update growth strategy and analytics report"
-            git pull --rebase --autostash origin main
+            git commit -m "chore(stage3): update growth strategy, state and digest report"
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
             git push
           else
             echo "No strategy changes to commit."
