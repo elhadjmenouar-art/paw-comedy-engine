@@ -2,17 +2,22 @@
   "stage2": {
     "status": "ok",
     "uploaded": 1,
-    "video_id": "Sp7oku8zFNM",
-    "url": "https://youtube.com/shorts/Sp7oku8zFNM",
-    "title": "📐 300 orbs. 1 millisecond sync.",
-    "publish_at_utc": "2026-12-26T18:00:00Z",
+    "video_id": "e05N7Em0sK0",
+    "url": "https://youtube.com/shorts/e05N7Em0sK0",
+    "title": "⚛️ 60 pendulums. 0.0002 degrees.",
+    "publish_at_utc": "2026-12-27T18:00:00Z",
     "thumbnail_set": false,
+    "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=e05N7Em0sK0&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
     "playlist": "",
+    "playlist_error": "<HttpError 409 when requesting https://youtube.googleapis.com/youtube/v3/playlistItems?part=snippet&alt=json returned \"Requested entity already exists\". Details: \"[{'message': 'Requested entity already exists', 'domain':",
     "first_comment_posted": false,
+    "first_comment_deferred": false,
+    "first_comment_error": "",
+    "telegram_confirmed": true,
     "oauth_force_ssl": true,
-    "size_mb": 4.45,
+    "size_mb": 73.94,
     "errors": [],
-    "updated_at_utc": "2026-12-26T10:34:45Z"
+    "updated_at_utc": "2026-12-26T23:14:25Z"
   },
   "stage3": {
     "status": "warn",

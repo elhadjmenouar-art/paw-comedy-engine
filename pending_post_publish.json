@@ -1,0 +1,18 @@
+[
+  {
+    "video_id": "e05N7Em0sK0",
+    "title": "⚛️ 60 pendulums. 0.0002 degrees.",
+    "playlist_title": "Chaos Theory & Pendulums",
+    "pinned_comment": "⚛️ At what second does the unified swing completely break apart?",
+    "publish_at_utc": "2026-12-27T18:00:00Z",
+    "thumb_path": "pending_thumbnails/e05N7Em0sK0.jpg",
+    "need_thumbnail": true,
+    "need_playlist": true,
+    "need_first_comment": false,
+    "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=e05N7Em0sK0&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
+    "playlist_error": "<HttpError 409 when requesting https://youtube.googleapis.com/youtube/v3/playlistItems?part=snippet&alt=json returned \"Requested entity already exists\". Details: \"[{'message': 'Requested entity already exists', 'domain':",
+    "first_comment_error": "",
+    "attempts": 0,
+    "created_at_utc": "2026-12-26T23:14:25Z"
+  }
+]
