@@ -2,12 +2,12 @@
   "stage2": {
     "status": "ok",
     "uploaded": 1,
-    "video_id": "e05N7Em0sK0",
-    "url": "https://youtube.com/shorts/e05N7Em0sK0",
-    "title": "⚛️ 60 pendulums. 0.0002 degrees.",
-    "publish_at_utc": "2026-12-27T18:00:00Z",
+    "video_id": "gC6cgkULVGk",
+    "url": "https://youtube.com/shorts/gC6cgkULVGk",
+    "title": "⚛️ 1 orb expands to 100%.",
+    "publish_at_utc": "2026-12-28T18:00:00Z",
     "thumbnail_set": false,
-    "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=e05N7Em0sK0&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
+    "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=gC6cgkULVGk&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
     "playlist": "",
     "playlist_error": "<HttpError 409 when requesting https://youtube.googleapis.com/youtube/v3/playlistItems?part=snippet&alt=json returned \"Requested entity already exists\". Details: \"[{'message': 'Requested entity already exists', 'domain':",
     "first_comment_posted": false,
@@ -15,9 +15,9 @@
     "first_comment_error": "",
     "telegram_confirmed": true,
     "oauth_force_ssl": true,
-    "size_mb": 73.94,
+    "size_mb": 6.21,
     "errors": [],
-    "updated_at_utc": "2026-12-26T23:14:25Z"
+    "updated_at_utc": "2026-12-27T23:24:17Z"
   },
   "stage3": {
     "status": "warn",
