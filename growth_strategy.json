@@ -1,12 +1,12 @@
 {
-  "updated_at_utc": "2026-12-27T01:29:17Z",
+  "updated_at_utc": "2026-12-27T16:58:16Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "auto_delete_zero_view_videos": false,
   "boosted_engines": [
     "orbital_constellation_web",
-    "optical_caustics_chamber",
-    "quantum_bounce_chamber"
+    "quantum_bounce_chamber",
+    "harmonic_hex_prism"
   ],
   "watch_engines": [],
   "boosted_palettes": [
@@ -15,24 +15,24 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 7.5,
+  "hours_since_last_publish": 23.0,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use exact integers and a single physics noun (e.g., '1000 rays') to create a 3-second visual hook.",
+  "title_guidance": "Use exact counts and time scales in titles to trigger instant pattern recognition within 3 seconds.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
-    "total_views": 23656,
+    "total_views": 25257,
     "video_count": 24
   },
-  "avg_views": 1041.0,
-  "median_views": 1226.0,
-  "mature_count_48h": 22,
-  "sub_conversion_pct": 0.101,
+  "avg_views": 1056.9,
+  "median_views": 1184,
+  "mature_count_48h": 23,
+  "sub_conversion_pct": 0.095,
   "queue_count": 0,
   "alerts": [
     "الطابور Ready_To_Publish فارغ — راجع Stage 1.",
-    "تحويل الاشتراك منخفض (0.101%) — عزّز السلسلة وخطاف البداية."
+    "تحويل الاشتراك منخفض (0.095%) — عزّز السلسلة وخطاف البداية."
   ]
 }

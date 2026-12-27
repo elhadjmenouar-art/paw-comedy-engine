@@ -32,13 +32,13 @@
     "post_publish": {
       "pending": 1,
       "thumbs_set": 0,
-      "playlists_attached": 1,
+      "playlists_attached": 0,
       "comments_posted": 0,
       "errors": [
         "thumb(e05N7Em0sK0): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails"
       ],
       "remaining": 1
     },
-    "updated_at_utc": "2026-12-27T01:29:17Z"
+    "updated_at_utc": "2026-12-27T16:58:16Z"
   }
 }
