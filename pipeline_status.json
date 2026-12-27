@@ -22,7 +22,7 @@
   "stage3": {
     "status": "warn",
     "ai_source": "groq:qwen/qwen3.8-27b",
-    "alerts_count": 1,
+    "alerts_count": 2,
     "replies": {
       "drafted": 3,
       "posted": 0,
@@ -30,12 +30,15 @@
     },
     "retest": "draft_ready",
     "post_publish": {
-      "pending": 0,
+      "pending": 1,
       "thumbs_set": 0,
-      "playlists_attached": 0,
+      "playlists_attached": 1,
       "comments_posted": 0,
-      "errors": []
+      "errors": [
+        "thumb(e05N7Em0sK0): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails"
+      ],
+      "remaining": 1
     },
-    "updated_at_utc": "2026-12-26T16:24:21Z"
+    "updated_at_utc": "2026-12-27T01:29:17Z"
   }
 }
