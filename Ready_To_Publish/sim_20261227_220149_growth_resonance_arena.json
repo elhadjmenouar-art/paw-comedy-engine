@@ -1,0 +1,73 @@
+{
+  "filename": "sim_20261227_220149_growth_resonance_arena.mp4",
+  "thumbnail": "sim_20261227_220149_growth_resonance_arena.jpg",
+  "thumbnail_bytes": 203232,
+  "created_at": "2026-12-27 22:01 UTC",
+  "mode": "original_generative_physics_v2",
+  "series_number": 28,
+  "playlist_title": "Physics Growth Simulations",
+  "ai_source": "groq:qwen/qwen3.8-27b",
+  "science_emoji": "⚛️",
+  "engine_id": "growth_resonance_arena",
+  "engine_name": "Expanding Resonance Chamber",
+  "science_tag": "ELASTIC GROWTH PHYSICS  |  0% TO 100%",
+  "variant": "harmonic_ring_bloom",
+  "combo_key": "growth_resonance_arena|harmonic_ring_bloom|amber_teal",
+  "palette_id": "amber_teal",
+  "instrument": "tactile_pop",
+  "scale_id": "e_minor_pent",
+  "is_loop": false,
+  "title": "⚛️ 1 orb expands to 100%.",
+  "hook_banner": "1 orb expands to 100%.",
+  "description": "⚛️ Physics Sim #28 — Physics Growth Simulations\n\nGravity drives a single orb that grows after every elastic bounce. Shrinking free space accelerates impacts, creating a nonlinear musical rise.\n\nWhy it happens: As the orb grows, its free travel distance shrinks, raising bounce frequency and musical pitch nonlinearly.\nLab Concept: Expanding Resonance Chamber (ELASTIC GROWTH PHYSICS  |  0% TO 100%)\n\n⚛️ Did the rising pitch feel like a real instrument tuning up?\n\n@CortexLabYT\n#shorts #physics #satisfying #resonance #simulation",
+  "pinned_comment": "⚛️ Did the rising pitch feel like a real instrument tuning up?",
+  "optimal_publish_utc": "2026-12-28T18:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "tags": [
+    "physics",
+    "satisfying",
+    "resonance",
+    "simulation"
+  ],
+  "source_platform": "cortexlab_procedural_engine_v2",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 27.78,
+  "topic_fingerprint": "growth_resonance_arena_harmonic_ring_bloom_amber_teal_e_minor_pent_100196",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "growth_resonance_arena",
+    "variant": "harmonic_ring_bloom",
+    "palette_id": "amber_teal",
+    "fps": 60,
+    "frames": 1667,
+    "duration_sec": 27.78,
+    "avg_roi_brightness": 23.35,
+    "avg_roi_motion": 13.56,
+    "audio_events": 61,
+    "probe_info": {
+      "probe_header_b": 14.08,
+      "probe_roi_b": 12.09,
+      "probe_motion": 5.83,
+      "auto_gain": 1.0
+    },
+    "audio_healed": [],
+    "pre_mux_visual": {
+      "blank_samples": 0,
+      "max_freeze_sec": 0.0
+    }
+  },
+  "qa_report": {
+    "duration_sec": 27.78,
+    "ftyp_ok": true,
+    "mean_volume_db": -20.6,
+    "max_volume_db": -1.2,
+    "final_header_brightness": 13.99,
+    "final_center_brightness": 21.1,
+    "final_center_motion": 13.3
+  }
+}

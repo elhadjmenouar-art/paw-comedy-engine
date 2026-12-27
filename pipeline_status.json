@@ -40,5 +40,18 @@
       "remaining": 1
     },
     "updated_at_utc": "2026-12-27T16:58:16Z"
+  },
+  "stage1": {
+    "status": "ok",
+    "produced": 1,
+    "target": 1,
+    "queue_count": 1,
+    "details": [
+      "sim_20261227_220149_growth_resonance_arena.mp4 | ⚛️ 1 orb expands to 100%. (groq:qwen/qwen3.8-27b)"
+    ],
+    "errors": [
+      "unknown (a1): Niche-lock blocked episode 'growth_resonance_arena': Title failed niche-lock: Missing physics/math domain anchor."
+    ],
+    "updated_at_utc": "2026-12-27T22:01:50Z"
   }
 }

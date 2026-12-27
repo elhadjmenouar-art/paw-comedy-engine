@@ -395,5 +395,22 @@
     "optimal_publish_utc": "2026-12-26T14:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "chaos_butterfly_pendulums_harmonic_curtain_arctic_neon_g_major_pent_913785"
+  },
+  {
+    "date": "2026-12-27",
+    "filename": "sim_20261227_220149_growth_resonance_arena.mp4",
+    "mode": "original_generative_physics_v2",
+    "series_number": 28,
+    "engine_id": "growth_resonance_arena",
+    "variant": "harmonic_ring_bloom",
+    "palette_id": "amber_teal",
+    "instrument": "tactile_pop",
+    "scale_id": "e_minor_pent",
+    "combo_key": "growth_resonance_arena|harmonic_ring_bloom|amber_teal",
+    "title": "⚛️ 1 orb expands to 100%.",
+    "ai_source": "groq:qwen/qwen3.8-27b",
+    "optimal_publish_utc": "2026-12-28T18:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "growth_resonance_arena_harmonic_ring_bloom_amber_teal_e_minor_pent_100196"
   }
 ]
