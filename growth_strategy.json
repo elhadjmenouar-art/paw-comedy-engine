@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-27T16:58:16Z",
+  "updated_at_utc": "2026-12-28T02:08:11Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "auto_delete_zero_view_videos": false,
@@ -15,18 +15,18 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 23.0,
+  "hours_since_last_publish": 8.1,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use exact counts and time scales in titles to trigger instant pattern recognition within 3 seconds.",
+  "title_guidance": "Start with the exact count of elements followed by the precise mathematical outcome to maximize the 3-second hook CTR.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
     "total_views": 25257,
-    "video_count": 24
+    "video_count": 25
   },
-  "avg_views": 1056.9,
+  "avg_views": 1019.6,
   "median_views": 1184,
   "mature_count_48h": 23,
   "sub_conversion_pct": 0.095,
