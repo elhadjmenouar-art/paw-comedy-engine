@@ -1,12 +1,12 @@
 {
-  "updated_at_utc": "2026-12-28T02:08:11Z",
+  "updated_at_utc": "2026-12-28T20:49:29Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "auto_delete_zero_view_videos": false,
   "boosted_engines": [
     "orbital_constellation_web",
     "quantum_bounce_chamber",
-    "harmonic_hex_prism"
+    "growth_resonance_arena"
   ],
   "watch_engines": [],
   "boosted_palettes": [
@@ -15,24 +15,24 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 8.1,
+  "hours_since_last_publish": 2.8,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Start with the exact count of elements followed by the precise mathematical outcome to maximize the 3-second hook CTR.",
+  "title_guidance": "Lead with exact particle counts and a single physical outcome to hook viewers in 3 seconds.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
-    "total_views": 25257,
-    "video_count": 25
+    "total_views": 25565,
+    "video_count": 26
   },
-  "avg_views": 1019.6,
-  "median_views": 1184,
-  "mature_count_48h": 23,
-  "sub_conversion_pct": 0.095,
+  "avg_views": 1019.3,
+  "median_views": 1230.5,
+  "mature_count_48h": 24,
+  "sub_conversion_pct": 0.094,
   "queue_count": 0,
   "alerts": [
     "الطابور Ready_To_Publish فارغ — راجع Stage 1.",
-    "تحويل الاشتراك منخفض (0.095%) — عزّز السلسلة وخطاف البداية."
+    "تحويل الاشتراك منخفض (0.094%) — عزّز السلسلة وخطاف البداية."
   ]
 }

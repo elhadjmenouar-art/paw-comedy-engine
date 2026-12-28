@@ -24,7 +24,7 @@
     "ai_source": "groq:qwen/qwen3.8-27b",
     "alerts_count": 2,
     "replies": {
-      "drafted": 3,
+      "drafted": 2,
       "posted": 0,
       "skipped_mode": "draft_only"
     },
@@ -32,7 +32,7 @@
     "post_publish": {
       "pending": 2,
       "thumbs_set": 0,
-      "playlists_attached": 1,
+      "playlists_attached": 0,
       "comments_posted": 0,
       "errors": [
         "thumb(e05N7Em0sK0): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails",
@@ -40,7 +40,7 @@
       ],
       "remaining": 2
     },
-    "updated_at_utc": "2026-12-28T02:08:11Z"
+    "updated_at_utc": "2026-12-28T20:49:29Z"
   },
   "stage1": {
     "status": "ok",
