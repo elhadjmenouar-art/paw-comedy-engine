@@ -48,11 +48,12 @@
     "target": 1,
     "queue_count": 1,
     "details": [
-      "sim_20261227_220149_growth_resonance_arena.mp4 | ⚛️ 1 orb expands to 100%. (groq:qwen/qwen3.8-27b)"
+      "sim_20261229_014119_orbital_constellation_web.mp4 | 🌌 24 rings. One fleeting mandala. (groq:qwen/qwen3.8-27b)"
     ],
     "errors": [
-      "unknown (a1): Niche-lock blocked episode 'growth_resonance_arena': Title failed niche-lock: Missing physics/math domain anchor."
+      "unknown (a1): Niche-lock blocked episode 'orbital_constellation_web': Title failed niche-lock: Missing physics/math domain anchor.",
+      "unknown (a2): Niche-lock blocked episode 'orbital_constellation_web': Title failed niche-lock: Missing physics/math domain anchor."
     ],
-    "updated_at_utc": "2026-12-27T22:01:50Z"
+    "updated_at_utc": "2026-12-29T01:41:20Z"
   }
 }

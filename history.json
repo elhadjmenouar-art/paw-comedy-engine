@@ -412,5 +412,22 @@
     "optimal_publish_utc": "2026-12-28T18:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "growth_resonance_arena_harmonic_ring_bloom_amber_teal_e_minor_pent_100196"
+  },
+  {
+    "date": "2026-12-29",
+    "filename": "sim_20261229_014119_orbital_constellation_web.mp4",
+    "mode": "original_generative_physics_v2",
+    "series_number": 29,
+    "engine_id": "orbital_constellation_web",
+    "variant": "elliptic_constellation",
+    "palette_id": "crimson_violet",
+    "instrument": "crystal_bell",
+    "scale_id": "e_minor_pent",
+    "combo_key": "orbital_constellation_web|elliptic_constellation|crimson_violet",
+    "title": "🌌 24 rings. One fleeting mandala.",
+    "ai_source": "groq:qwen/qwen3.8-27b",
+    "optimal_publish_utc": "2026-12-29T18:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "orbital_constellation_web_elliptic_constellation_crimson_violet_e_minor_pent_366391"
   }
 ]

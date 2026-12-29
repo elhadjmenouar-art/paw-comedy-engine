@@ -1,0 +1,73 @@
+{
+  "filename": "sim_20261229_014119_orbital_constellation_web.mp4",
+  "thumbnail": "sim_20261229_014119_orbital_constellation_web.jpg",
+  "thumbnail_bytes": 137507,
+  "created_at": "2026-12-29 01:41 UTC",
+  "mode": "original_generative_physics_v2",
+  "series_number": 29,
+  "playlist_title": "Harmonic Loops & Polyrhythms",
+  "ai_source": "groq:qwen/qwen3.8-27b",
+  "science_emoji": "🌌",
+  "engine_id": "orbital_constellation_web",
+  "engine_name": "Harmonic Constellation Orbits",
+  "science_tag": "ORBITAL FREQUENCY RESONANCE  |  24 RINGS",
+  "variant": "elliptic_constellation",
+  "combo_key": "orbital_constellation_web|elliptic_constellation|crimson_violet",
+  "palette_id": "crimson_violet",
+  "instrument": "crystal_bell",
+  "scale_id": "e_minor_pent",
+  "is_loop": true,
+  "title": "🌌 24 rings. One fleeting mandala.",
+  "hook_banner": "24 rings. One fleeting mandala.",
+  "description": "🌌 Physics Sim #29 — Harmonic Loops & Polyrhythms\n\nInteger frequency ratios drive 24 concentric harmonic orbits into temporary geometric constellations. These fleeting alignments create a seamless loop of pure orbital resonance.\n\nWhy it happens: Integer frequency ratios guarantee temporary geometric alignments (mandalas) at fractional cycles before returning to the start state.\nLab Concept: Harmonic Constellation Orbits (ORBITAL FREQUENCY RESONANCE  |  24 RINGS)\n\n🌌 Do you think the 24 orbits will ever align perfectly at the same time?\n\n@CortexLabYT\n#shorts #polyrhythm #orbits #harmonic #maths",
+  "pinned_comment": "🌌 Do you think the 24 orbits will ever align perfectly at the same time?",
+  "optimal_publish_utc": "2026-12-29T18:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "tags": [
+    "polyrhythm",
+    "orbits",
+    "harmonic",
+    "maths"
+  ],
+  "source_platform": "cortexlab_procedural_engine_v2",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 33.0,
+  "topic_fingerprint": "orbital_constellation_web_elliptic_constellation_crimson_violet_e_minor_pent_366391",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "orbital_constellation_web",
+    "variant": "elliptic_constellation",
+    "palette_id": "crimson_violet",
+    "fps": 60,
+    "frames": 1980,
+    "duration_sec": 33.0,
+    "avg_roi_brightness": 6.66,
+    "avg_roi_motion": 5.71,
+    "audio_events": 936,
+    "probe_info": {
+      "probe_header_b": 19.09,
+      "probe_roi_b": 3.0,
+      "probe_motion": 4.45,
+      "auto_gain": 1.55
+    },
+    "audio_healed": [],
+    "pre_mux_visual": {
+      "blank_samples": 0,
+      "max_freeze_sec": 0.0
+    }
+  },
+  "qa_report": {
+    "duration_sec": 33.0,
+    "ftyp_ok": true,
+    "mean_volume_db": -16.0,
+    "max_volume_db": -1.5,
+    "final_header_brightness": 18.94,
+    "final_center_brightness": 5.59,
+    "final_center_motion": 5.39
+  }
+}
