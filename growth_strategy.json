@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-28T20:49:29Z",
+  "updated_at_utc": "2026-12-29T04:13:25Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "auto_delete_zero_view_videos": false,
@@ -15,24 +15,24 @@
     "cortex_emerald_cyan"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 2.8,
+  "hours_since_last_publish": 10.2,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Lead with exact particle counts and a single physical outcome to hook viewers in 3 seconds.",
+  "title_guidance": "Lead with exact integer counts and a single physical outcome to maximize 3-second CTR.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
-    "total_views": 25565,
+    "total_views": 26791,
     "video_count": 26
   },
-  "avg_views": 1019.3,
-  "median_views": 1230.5,
+  "avg_views": 1031.5,
+  "median_views": 1232.5,
   "mature_count_48h": 24,
-  "sub_conversion_pct": 0.094,
+  "sub_conversion_pct": 0.09,
   "queue_count": 0,
   "alerts": [
     "الطابور Ready_To_Publish فارغ — راجع Stage 1.",
-    "تحويل الاشتراك منخفض (0.094%) — عزّز السلسلة وخطاف البداية."
+    "تحويل الاشتراك منخفض (0.09%) — عزّز السلسلة وخطاف البداية."
   ]
 }

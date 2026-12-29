@@ -30,17 +30,18 @@
     },
     "retest": "draft_ready",
     "post_publish": {
-      "pending": 2,
+      "pending": 3,
       "thumbs_set": 0,
-      "playlists_attached": 0,
+      "playlists_attached": 1,
       "comments_posted": 0,
       "errors": [
         "thumb(e05N7Em0sK0): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails",
-        "thumb(gC6cgkULVGk): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails"
+        "thumb(gC6cgkULVGk): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails",
+        "thumb(g1Xrv88fqZQ): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails"
       ],
-      "remaining": 2
+      "remaining": 3
     },
-    "updated_at_utc": "2026-12-28T20:49:29Z"
+    "updated_at_utc": "2026-12-29T04:13:25Z"
   },
   "stage1": {
     "status": "ok",
