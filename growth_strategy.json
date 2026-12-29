@@ -1,38 +1,38 @@
 {
-  "updated_at_utc": "2026-12-29T04:13:25Z",
+  "updated_at_utc": "2026-12-29T17:59:50Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "auto_delete_zero_view_videos": false,
   "boosted_engines": [
     "orbital_constellation_web",
     "quantum_bounce_chamber",
-    "growth_resonance_arena"
+    "harmonic_hex_prism"
   ],
   "watch_engines": [],
   "boosted_palettes": [
     "plasma_lime",
-    "arctic_neon",
-    "cortex_emerald_cyan"
+    "cortex_emerald_cyan",
+    "crimson_violet"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 10.2,
+  "hours_since_last_publish": 24.0,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Lead with exact integer counts and a single physical outcome to maximize 3-second CTR.",
+  "title_guidance": "Use exact integer counts and specific physics outcomes to create a 3-second visual hook.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
-    "total_views": 26791,
+    "total_views": 26916,
     "video_count": 26
   },
-  "avg_views": 1031.5,
-  "median_views": 1232.5,
-  "mature_count_48h": 24,
-  "sub_conversion_pct": 0.09,
+  "avg_views": 1036.2,
+  "median_views": 1200,
+  "mature_count_48h": 25,
+  "sub_conversion_pct": 0.089,
   "queue_count": 0,
   "alerts": [
     "الطابور Ready_To_Publish فارغ — راجع Stage 1.",
-    "تحويل الاشتراك منخفض (0.09%) — عزّز السلسلة وخطاف البداية."
+    "تحويل الاشتراك منخفض (0.089%) — عزّز السلسلة وخطاف البداية."
   ]
 }
