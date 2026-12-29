@@ -429,5 +429,22 @@
     "optimal_publish_utc": "2026-12-29T18:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "orbital_constellation_web_elliptic_constellation_crimson_violet_e_minor_pent_366391"
+  },
+  {
+    "date": "2026-12-29",
+    "filename": "sim_20261229_232053_gravity_portal_mirror.mp4",
+    "mode": "original_generative_physics_v2",
+    "series_number": 30,
+    "engine_id": "gravity_portal_mirror",
+    "variant": "fibonacci_pulse",
+    "palette_id": "cortex_emerald_cyan",
+    "instrument": "portal_chime",
+    "scale_id": "e_minor_pent",
+    "combo_key": "gravity_portal_mirror|fibonacci_pulse|cortex_emerald_cyan",
+    "title": "🌌 80 orbs hit the portal.",
+    "ai_source": "groq:qwen/qwen3.8-27b",
+    "optimal_publish_utc": "2026-12-30T18:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "gravity_portal_mirror_fibonacci_pulse_cortex_emerald_cyan_e_minor_pent_922506"
   }
 ]
