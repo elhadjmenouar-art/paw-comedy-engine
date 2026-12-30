@@ -32,5 +32,21 @@
     "attempts": 2,
     "created_at_utc": "2026-12-29T02:42:46Z",
     "last_attempt_utc": "2026-12-29T17:59:49Z"
+  },
+  {
+    "video_id": "dqz_SlQJwBY",
+    "title": "🌌 80 orbs hit the portal.",
+    "playlist_title": "Geometry & Reflection Proofs",
+    "pinned_comment": "🌌 Which wave delivered the most energy to the center?",
+    "publish_at_utc": "2026-12-30T18:00:00Z",
+    "thumb_path": "pending_thumbnails/dqz_SlQJwBY.jpg",
+    "need_thumbnail": true,
+    "need_playlist": false,
+    "need_first_comment": false,
+    "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=dqz_SlQJwBY&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
+    "playlist_error": "",
+    "first_comment_error": "",
+    "attempts": 0,
+    "created_at_utc": "2026-12-30T01:00:33Z"
   }
 ]
