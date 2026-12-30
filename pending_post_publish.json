@@ -1,22 +1,5 @@
 [
   {
-    "video_id": "gC6cgkULVGk",
-    "title": "⚛️ 1 orb expands to 100%.",
-    "playlist_title": "Physics Growth Simulations",
-    "pinned_comment": "⚛️ Did the rising pitch feel like a real instrument tuning up?",
-    "publish_at_utc": "2026-12-28T18:00:00Z",
-    "thumb_path": "pending_thumbnails/gC6cgkULVGk.jpg",
-    "need_thumbnail": true,
-    "need_playlist": false,
-    "need_first_comment": false,
-    "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=gC6cgkULVGk&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
-    "playlist_error": "",
-    "first_comment_error": "",
-    "attempts": 5,
-    "created_at_utc": "2026-12-27T23:24:16Z",
-    "last_attempt_utc": "2026-12-30T02:41:40Z"
-  },
-  {
     "video_id": "g1Xrv88fqZQ",
     "title": "🌌 24 rings. One fleeting mandala.",
     "playlist_title": "Harmonic Loops & Polyrhythms",
@@ -29,9 +12,9 @@
     "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=g1Xrv88fqZQ&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
     "playlist_error": "",
     "first_comment_error": "",
-    "attempts": 3,
+    "attempts": 4,
     "created_at_utc": "2026-12-29T02:42:46Z",
-    "last_attempt_utc": "2026-12-30T02:41:40Z"
+    "last_attempt_utc": "2026-12-30T17:40:32Z"
   },
   {
     "video_id": "dqz_SlQJwBY",
@@ -46,8 +29,8 @@
     "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=dqz_SlQJwBY&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
     "playlist_error": "",
     "first_comment_error": "",
-    "attempts": 1,
+    "attempts": 2,
     "created_at_utc": "2026-12-30T01:00:33Z",
-    "last_attempt_utc": "2026-12-30T02:41:40Z"
+    "last_attempt_utc": "2026-12-30T17:40:32Z"
   }
 ]
