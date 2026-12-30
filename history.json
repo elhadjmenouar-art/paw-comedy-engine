@@ -446,5 +446,22 @@
     "optimal_publish_utc": "2026-12-30T18:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "gravity_portal_mirror_fibonacci_pulse_cortex_emerald_cyan_e_minor_pent_922506"
+  },
+  {
+    "date": "2026-12-30",
+    "filename": "sim_20261230_232855_harmonic_hex_prism.mp4",
+    "mode": "original_generative_physics_v2",
+    "series_number": 31,
+    "engine_id": "harmonic_hex_prism",
+    "variant": "spiral_vortex",
+    "palette_id": "plasma_lime",
+    "instrument": "marimba",
+    "scale_id": "d_major_pent",
+    "combo_key": "harmonic_hex_prism|spiral_vortex|plasma_lime",
+    "title": "🌌 397 spheres. Total hex sync.",
+    "ai_source": "groq:qwen/qwen3.8-27b",
+    "optimal_publish_utc": "2026-12-31T18:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "harmonic_hex_prism_spiral_vortex_plasma_lime_d_major_pent_519644"
   }
 ]

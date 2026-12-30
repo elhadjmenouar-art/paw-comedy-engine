@@ -1,0 +1,73 @@
+{
+  "filename": "sim_20261230_232855_harmonic_hex_prism.mp4",
+  "thumbnail": "sim_20261230_232855_harmonic_hex_prism.jpg",
+  "thumbnail_bytes": 219802,
+  "created_at": "2026-12-30 23:28 UTC",
+  "mode": "original_generative_physics_v2",
+  "series_number": 31,
+  "playlist_title": "Harmonic Loops & Polyrhythms",
+  "ai_source": "groq:qwen/qwen3.8-27b",
+  "science_emoji": "🌌",
+  "engine_id": "harmonic_hex_prism",
+  "engine_name": "3D Hexagonal Crystal Lattice",
+  "science_tag": "3D HARMONIC POLYRHYTHM  |  397 SPHERES",
+  "variant": "spiral_vortex",
+  "combo_key": "harmonic_hex_prism|spiral_vortex|plasma_lime",
+  "palette_id": "plasma_lime",
+  "instrument": "marimba",
+  "scale_id": "d_major_pent",
+  "is_loop": true,
+  "title": "🌌 397 spheres. Total hex sync.",
+  "hook_banner": "397 spheres. Total hex sync.",
+  "description": "🌌 Physics Sim #31 — Harmonic Loops & Polyrhythms\n\nThree hundred ninety-seven spheres oscillate in integer harmonic frequencies to form a seamless spiral vortex. Phase drift builds visible waves before every group snaps back into perfect hexagonal alignment.\n\nWhy it happens: Each group completes an integer number of bounces per cycle, so phase drift creates waves before snapping back into perfect alignment.\nLab Concept: 3D Hexagonal Crystal Lattice (3D HARMONIC POLYRHYTHM  |  397 SPHERES)\n\n🌌 Which layer creates the most intense vortex pattern?\n\n@CortexLabYT\n#shorts #polyrhythm #physics #satisfying #harmonic",
+  "pinned_comment": "🌌 Which layer creates the most intense vortex pattern?",
+  "optimal_publish_utc": "2026-12-31T18:00:00Z",
+  "recommended_slots_utc": [
+    "14:00",
+    "18:00",
+    "22:00"
+  ],
+  "tags": [
+    "polyrhythm",
+    "physics",
+    "satisfying",
+    "harmonic"
+  ],
+  "source_platform": "cortexlab_procedural_engine_v2",
+  "source_license": "100% Original Procedural Physics Visuals & Synthesized Audio",
+  "clip_start": 0.0,
+  "clip_end": 34.0,
+  "topic_fingerprint": "harmonic_hex_prism_spiral_vortex_plasma_lime_d_major_pent_519644",
+  "brain_qa_score": 10,
+  "render_stats": {
+    "engine_id": "harmonic_hex_prism",
+    "variant": "spiral_vortex",
+    "palette_id": "plasma_lime",
+    "fps": 60,
+    "frames": 2040,
+    "duration_sec": 34.0,
+    "avg_roi_brightness": 52.99,
+    "avg_roi_motion": 32.66,
+    "audio_events": 299,
+    "probe_info": {
+      "probe_header_b": 16.58,
+      "probe_roi_b": 30.75,
+      "probe_motion": 42.88,
+      "auto_gain": 1.0
+    },
+    "audio_healed": [],
+    "pre_mux_visual": {
+      "blank_samples": 0,
+      "max_freeze_sec": 0.0
+    }
+  },
+  "qa_report": {
+    "duration_sec": 34.0,
+    "ftyp_ok": true,
+    "mean_volume_db": -16.7,
+    "max_volume_db": -1.3,
+    "final_header_brightness": 16.45,
+    "final_center_brightness": 43.63,
+    "final_center_motion": 33.35
+  }
+}
