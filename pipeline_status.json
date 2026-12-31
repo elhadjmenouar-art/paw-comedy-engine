@@ -49,9 +49,11 @@
     "target": 1,
     "queue_count": 1,
     "details": [
-      "sim_20261230_232855_harmonic_hex_prism.mp4 | 🌌 397 spheres. Total hex sync. (groq:qwen/qwen3.8-27b)"
+      "sim_20261231_232221_fractal_polygon_dive.mp4 | 📐 9 chambers. Exponential spiral. (groq:qwen/qwen3.8-27b)"
     ],
-    "errors": [],
-    "updated_at_utc": "2026-12-30T23:28:57Z"
+    "errors": [
+      "unknown (a1): Niche-lock blocked episode 'fractal_polygon_dive': Title failed niche-lock: Missing physics/math domain anchor."
+    ],
+    "updated_at_utc": "2026-12-31T23:22:23Z"
   }
 }

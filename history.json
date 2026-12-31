@@ -463,5 +463,22 @@
     "optimal_publish_utc": "2026-12-31T18:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "harmonic_hex_prism_spiral_vortex_plasma_lime_d_major_pent_519644"
+  },
+  {
+    "date": "2026-12-31",
+    "filename": "sim_20261231_232221_fractal_polygon_dive.mp4",
+    "mode": "original_generative_physics_v2",
+    "series_number": 32,
+    "engine_id": "fractal_polygon_dive",
+    "variant": "crystal_polygons",
+    "palette_id": "cyber_mint_violet",
+    "instrument": "kalimba",
+    "scale_id": "f_lydian_pent",
+    "combo_key": "fractal_polygon_dive|crystal_polygons|cyber_mint_violet",
+    "title": "📐 9 chambers. Exponential spiral.",
+    "ai_source": "groq:qwen/qwen3.8-27b",
+    "optimal_publish_utc": "2027-01-01T18:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "fractal_polygon_dive_crystal_polygons_cyber_mint_violet_f_lydian_pent_68256"
   }
 ]
