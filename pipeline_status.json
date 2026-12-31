@@ -28,7 +28,7 @@
       "posted": 0,
       "skipped_mode": "draft_only"
     },
-    "retest": "unchanged",
+    "retest": "draft_ready",
     "post_publish": {
       "pending": 3,
       "thumbs_set": 0,
@@ -39,9 +39,9 @@
         "thumb(dqz_SlQJwBY): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails",
         "thumb(KrRo9zMUNlM): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails"
       ],
-      "remaining": 3
+      "remaining": 2
     },
-    "updated_at_utc": "2026-12-31T02:39:46Z"
+    "updated_at_utc": "2026-12-31T17:54:14Z"
   },
   "stage1": {
     "status": "ok",
