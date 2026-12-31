@@ -12,9 +12,9 @@
     "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=g1Xrv88fqZQ&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
     "playlist_error": "",
     "first_comment_error": "",
-    "attempts": 4,
+    "attempts": 5,
     "created_at_utc": "2026-12-29T02:42:46Z",
-    "last_attempt_utc": "2026-12-30T17:40:32Z"
+    "last_attempt_utc": "2026-12-31T02:39:44Z"
   },
   {
     "video_id": "dqz_SlQJwBY",
@@ -29,9 +29,9 @@
     "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=dqz_SlQJwBY&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
     "playlist_error": "",
     "first_comment_error": "",
-    "attempts": 2,
+    "attempts": 3,
     "created_at_utc": "2026-12-30T01:00:33Z",
-    "last_attempt_utc": "2026-12-30T17:40:32Z"
+    "last_attempt_utc": "2026-12-31T02:39:44Z"
   },
   {
     "video_id": "KrRo9zMUNlM",
@@ -46,7 +46,8 @@
     "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=KrRo9zMUNlM&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
     "playlist_error": "",
     "first_comment_error": "",
-    "attempts": 0,
-    "created_at_utc": "2026-12-31T00:45:21Z"
+    "attempts": 1,
+    "created_at_utc": "2026-12-31T00:45:21Z",
+    "last_attempt_utc": "2026-12-31T02:39:44Z"
   }
 ]

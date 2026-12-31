@@ -24,24 +24,24 @@
     "ai_source": "groq:qwen/qwen3.8-27b",
     "alerts_count": 2,
     "replies": {
-      "drafted": 1,
+      "drafted": 0,
       "posted": 0,
       "skipped_mode": "draft_only"
     },
-    "retest": "draft_ready",
+    "retest": "unchanged",
     "post_publish": {
       "pending": 3,
       "thumbs_set": 0,
       "playlists_attached": 0,
       "comments_posted": 0,
       "errors": [
-        "thumb(gC6cgkULVGk): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails",
         "thumb(g1Xrv88fqZQ): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails",
-        "thumb(dqz_SlQJwBY): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails"
+        "thumb(dqz_SlQJwBY): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails",
+        "thumb(KrRo9zMUNlM): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails"
       ],
-      "remaining": 2
+      "remaining": 3
     },
-    "updated_at_utc": "2026-12-30T17:40:33Z"
+    "updated_at_utc": "2026-12-31T02:39:46Z"
   },
   "stage1": {
     "status": "ok",

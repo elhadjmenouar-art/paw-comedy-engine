@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-30T17:40:33Z",
+  "updated_at_utc": "2026-12-31T02:39:46Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "auto_delete_zero_view_videos": false,
@@ -12,23 +12,23 @@
   "boosted_palettes": [
     "plasma_lime",
     "cortex_emerald_cyan",
-    "crimson_violet"
+    "amber_teal"
   ],
   "best_hour_utc": 18,
-  "hours_since_last_publish": 23.7,
+  "hours_since_last_publish": 8.7,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Lead with exact count and time unit in first 3 seconds to trigger curiosity.",
+  "title_guidance": "Lead with exact integer counts (e.g., 24, 1000) and one sharp physics outcome to hook viewers in 3 seconds.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
     "total_views": 27007,
-    "video_count": 27
+    "video_count": 28
   },
-  "avg_views": 1000.6,
-  "median_views": 1208,
-  "mature_count_48h": 25,
+  "avg_views": 965.3,
+  "median_views": 1228.5,
+  "mature_count_48h": 26,
   "sub_conversion_pct": 0.089,
   "queue_count": 0,
   "alerts": [
