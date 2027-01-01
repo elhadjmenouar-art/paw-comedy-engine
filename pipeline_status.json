@@ -39,9 +39,9 @@
         "thumb(KrRo9zMUNlM): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails",
         "thumb(reENgcTmmRc): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails"
       ],
-      "remaining": 3
+      "remaining": 2
     },
-    "updated_at_utc": "2027-01-01T02:43:34Z"
+    "updated_at_utc": "2027-01-01T18:12:33Z"
   },
   "stage1": {
     "status": "ok",

@@ -1,22 +1,5 @@
 [
   {
-    "video_id": "dqz_SlQJwBY",
-    "title": "🌌 80 orbs hit the portal.",
-    "playlist_title": "Geometry & Reflection Proofs",
-    "pinned_comment": "🌌 Which wave delivered the most energy to the center?",
-    "publish_at_utc": "2026-12-30T18:00:00Z",
-    "thumb_path": "pending_thumbnails/dqz_SlQJwBY.jpg",
-    "need_thumbnail": true,
-    "need_playlist": false,
-    "need_first_comment": false,
-    "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=dqz_SlQJwBY&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
-    "playlist_error": "",
-    "first_comment_error": "",
-    "attempts": 5,
-    "created_at_utc": "2026-12-30T01:00:33Z",
-    "last_attempt_utc": "2027-01-01T02:43:33Z"
-  },
-  {
     "video_id": "KrRo9zMUNlM",
     "title": "🌌 397 spheres. Total hex sync.",
     "playlist_title": "Harmonic Loops & Polyrhythms",
@@ -29,9 +12,9 @@
     "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=KrRo9zMUNlM&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
     "playlist_error": "",
     "first_comment_error": "",
-    "attempts": 3,
+    "attempts": 4,
     "created_at_utc": "2026-12-31T00:45:21Z",
-    "last_attempt_utc": "2027-01-01T02:43:33Z"
+    "last_attempt_utc": "2027-01-01T18:12:31Z"
   },
   {
     "video_id": "reENgcTmmRc",
@@ -46,8 +29,8 @@
     "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=reENgcTmmRc&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
     "playlist_error": "",
     "first_comment_error": "",
-    "attempts": 1,
+    "attempts": 2,
     "created_at_utc": "2027-01-01T01:01:43Z",
-    "last_attempt_utc": "2027-01-01T02:43:33Z"
+    "last_attempt_utc": "2027-01-01T18:12:31Z"
   }
 ]
