@@ -49,11 +49,9 @@
     "target": 1,
     "queue_count": 1,
     "details": [
-      "sim_20261231_232221_fractal_polygon_dive.mp4 | 📐 9 chambers. Exponential spiral. (groq:qwen/qwen3.8-27b)"
+      "sim_20270101_232707_quantum_bounce_chamber.mp4 | ⚛️ 14 spheres. Wild flower shapes. (groq:qwen/qwen3.8-27b)"
     ],
-    "errors": [
-      "unknown (a1): Niche-lock blocked episode 'fractal_polygon_dive': Title failed niche-lock: Missing physics/math domain anchor."
-    ],
-    "updated_at_utc": "2026-12-31T23:22:23Z"
+    "errors": [],
+    "updated_at_utc": "2027-01-01T23:27:09Z"
   }
 }

@@ -480,5 +480,22 @@
     "optimal_publish_utc": "2027-01-01T18:00:00Z",
     "source_platform": "cortexlab_procedural_engine_v2",
     "topic_fingerprint": "fractal_polygon_dive_crystal_polygons_cyber_mint_violet_f_lydian_pent_68256"
+  },
+  {
+    "date": "2027-01-01",
+    "filename": "sim_20270101_232707_quantum_bounce_chamber.mp4",
+    "mode": "original_generative_physics_v2",
+    "series_number": 33,
+    "engine_id": "quantum_bounce_chamber",
+    "variant": "deca_chamber",
+    "palette_id": "amber_teal",
+    "instrument": "crystal_bell",
+    "scale_id": "g_major_pent",
+    "combo_key": "quantum_bounce_chamber|deca_chamber|amber_teal",
+    "title": "⚛️ 14 spheres. Wild flower shapes.",
+    "ai_source": "groq:qwen/qwen3.8-27b",
+    "optimal_publish_utc": "2027-01-02T22:00:00Z",
+    "source_platform": "cortexlab_procedural_engine_v2",
+    "topic_fingerprint": "quantum_bounce_chamber_deca_chamber_amber_teal_g_major_pent_916932"
   }
 ]
