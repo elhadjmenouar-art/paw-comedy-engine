@@ -1,12 +1,12 @@
 {
-  "updated_at_utc": "2026-12-31T17:54:14Z",
+  "updated_at_utc": "2027-01-01T02:43:34Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "auto_delete_zero_view_videos": false,
   "boosted_engines": [
-    "orbital_constellation_web",
     "quantum_bounce_chamber",
-    "harmonic_hex_prism"
+    "harmonic_hex_prism",
+    "growth_resonance_arena"
   ],
   "watch_engines": [],
   "boosted_palettes": [
@@ -14,21 +14,21 @@
     "cortex_emerald_cyan",
     "amber_teal"
   ],
-  "best_hour_utc": 18,
-  "hours_since_last_publish": 23.9,
+  "best_hour_utc": 22,
+  "hours_since_last_publish": 8.7,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Lead with the exact object count and a specific time or angle metric to trigger instant curiosity in the first 3 seconds.",
+  "title_guidance": "Lead with the exact object count and a specific time or frequency metric to hook viewers instantly.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
     "subscribers": 24,
     "total_views": 27044,
-    "video_count": 28
+    "video_count": 29
   },
-  "avg_views": 965.9,
-  "median_views": 1231.0,
-  "mature_count_48h": 26,
+  "avg_views": 932.8,
+  "median_views": 1208,
+  "mature_count_48h": 27,
   "sub_conversion_pct": 0.089,
   "queue_count": 0,
   "alerts": [
