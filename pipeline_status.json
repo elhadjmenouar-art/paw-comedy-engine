@@ -34,14 +34,9 @@
       "thumbs_set": 0,
       "playlists_attached": 0,
       "comments_posted": 0,
-      "errors": [
-        "thumb(dqz_SlQJwBY): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails",
-        "thumb(KrRo9zMUNlM): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails",
-        "thumb(reENgcTmmRc): <HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails"
-      ],
-      "remaining": 2
+      "errors": []
     },
-    "updated_at_utc": "2027-01-01T18:12:33Z"
+    "updated_at_utc": "2027-01-02T02:41:29Z"
   },
   "stage1": {
     "status": "ok",

@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2027-01-01T18:12:33Z",
+  "updated_at_utc": "2027-01-02T02:41:29Z",
   "ai_source": "groq:qwen/qwen3.8-27b",
   "ypp_diversity_guard": true,
   "auto_delete_zero_view_videos": false,
@@ -15,10 +15,10 @@
     "solar_gold_prism"
   ],
   "best_hour_utc": 22,
-  "hours_since_last_publish": 0.2,
+  "hours_since_last_publish": 8.7,
   "published_last_24h": 1,
   "cooldown_recommended": false,
-  "title_guidance": "Use exact counts like '24 orbits' or '1000 rays' in the first 3 seconds for high CTR.",
+  "title_guidance": "Lead with the exact count of objects or time unit to create an immediate visual promise for the viewer.",
   "channel_snapshot": {
     "channel_id": "UCSurbnWx7lH4i7yTnwt_sWg",
     "title": "CortexLabYT",
@@ -26,7 +26,7 @@
     "total_views": 27065,
     "video_count": 30
   },
-  "avg_views": 902.4,
+  "avg_views": 902.7,
   "median_views": 1199.5,
   "mature_count_48h": 28,
   "sub_conversion_pct": 0.089,
