@@ -32,5 +32,21 @@
     "attempts": 2,
     "created_at_utc": "2027-01-01T01:01:43Z",
     "last_attempt_utc": "2027-01-01T18:12:31Z"
+  },
+  {
+    "video_id": "bETeQz7v7jM",
+    "title": "⚛️ 14 spheres. Wild flower shapes.",
+    "playlist_title": "Harmonic Loops & Polyrhythms",
+    "pinned_comment": "⚛️ Do you see the hidden circular orbit in the middle of the bloom?",
+    "publish_at_utc": "2027-01-02T22:00:00Z",
+    "thumb_path": "pending_thumbnails/bETeQz7v7jM.jpg",
+    "need_thumbnail": true,
+    "need_playlist": false,
+    "need_first_comment": false,
+    "thumbnail_error": "<HttpError 403 when requesting https://youtube.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=bETeQz7v7jM&alt=json&uploadType=media returned \"The authenticated user doesn't have permissions to upload and set cus",
+    "playlist_error": "",
+    "first_comment_error": "",
+    "attempts": 0,
+    "created_at_utc": "2027-01-02T00:59:59Z"
   }
 ]
